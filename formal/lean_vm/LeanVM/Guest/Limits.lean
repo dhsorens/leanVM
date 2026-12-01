@@ -8,6 +8,7 @@
 
 module
 
+public import LeanVM.Guest.Batch.Def
 public import LeanVM.Guest.Hints
 public import LeanVM.Protocol.Verifier.DeferredShape
 public import Statement.LeanVmGuest
@@ -17,7 +18,7 @@ public import LeanVM.Guest.AcceptableChild
 /-!
 # The limits of the guest's completeness
 
-`NodeRelation bytecode seed s w` (`Statement/LeanVmGuest.lean`) admits witnesses on which the
+`NodeRelation bytecode iv s w` (`Statement/LeanVmGuest.lean`) admits witnesses on which the
 deployed guest (`guests/lean_ethereum.py`) does not run to completion.
 Completeness assumes two hypotheses beside `NodeRelation`, each a precise predicate on the witness:
 
@@ -28,7 +29,7 @@ Completeness assumes two hypotheses beside `NodeRelation`, each a precise predic
   completeness does not cover it. An honest prover within them is never refused. The guest's proofs
   take them with `NodeRelation`'s signature claims held and the coverage table below `2^23`
   (`GuestLimits`), which their caps give.
-* **`ChildrenOk bytecode seed w`, every child one the guest accepts** (`AcceptableChild`,
+* **`ChildrenOk bytecode iv w`, every child one the guest accepts** (`AcceptableChild`,
   `LeanVM/Guest/AcceptableChild.lean`): besides `NodeRelation`'s conditions, a child's stack log at
   least `20` and its proof stream at most `8192` scalars, both of which `NodeRelation`'s acceptance
   gives (`Child/Accepted.lean`); its openings agree in the guest's Merkle caps (the guest writes
@@ -55,12 +56,43 @@ open Limits
 
 /-! ## The deployed limits and the coverage table -/
 
+/-- **The deployed limits with what `NodeRelation` adds**: at most `maxRecursions` children
+(`batch`'s check) and a blob matrix of at most `LeanDa.maxRows` rows (`MatrixWitness.Opens`). -/
+structure DeployedLimitsB (statement : NodeStatement) (witness : NodeWitness) : Prop
+    extends DeployedLimits statement witness where
+  /-- At most `maxRecursions` children. -/
+  atMostSixteenChildren : witness.children.length ≤ Batch.maxRecursions
+  /-- At most `LeanDa.maxRows` rows in the blob matrix checked directly. -/
+  atMostMaxRows : ∀ p ∈ witness.daMatrix, p.2.rows.length ≤ LeanDa.maxRows
+
+/-- The deployed limits of a node `NodeRelation` admits. -/
+theorem DeployedLimits.toB {bytecode : List K} {iv : Digest256} {statement : NodeStatement}
+    {witness : NodeWitness} (hl : DeployedLimits statement witness)
+    (hN : NodeRelation bytecode iv statement witness) : DeployedLimitsB statement witness where
+  toDeployedLimits := hl
+  atMostSixteenChildren := by
+    have hb := hN.2.2.2
+    unfold DeferredClaimBatched at hb
+    split at hb
+    · simp [*]
+    · simpa [NodeWitness.childClaims] using (Batch.batch_eq_some_iff.mp hb).1.1
+  atMostMaxRows := by
+    rintro ⟨c, mx⟩ hp
+    have hd := hN.2.1
+    simp only [DaDigestHeld, Option.mem_def.mp hp] at hd
+    exact hd.2.2.1
+
+/-- The child count's cap, at `maxRecursions = 16`. -/
+theorem DeployedLimitsB.children_le_sixteen {statement : NodeStatement} {witness : NodeWitness}
+    (hl : DeployedLimitsB statement witness) : witness.children.length ≤ 16 :=
+  hl.atMostSixteenChildren
+
 /-- **The deployed limits, the signature claims held, the coverage table below `2^23`**: the
 multiplicities of the declared claims (`SignatureClaimsHeld`, of `NodeRelation`) and the bound on
 `coverageSlots` the guest's proofs use (every count of `meta` and of a child's lists is at most it),
 below the guest's memory of at least `2^23` words. -/
 structure GuestLimits (statement : NodeStatement) (witness : NodeWitness) : Prop
-    extends DeployedLimits statement witness where
+    extends DeployedLimitsB statement witness where
   /-- The signature claims held, with their multiplicities. -/
   signatureClaimsHeld : SignatureClaimsHeld statement witness
   /-- The coverage table below `2^23`. -/
@@ -81,8 +113,8 @@ theorem GuestLimits.childClaimListsBelow2Pow23 {statement : NodeStatement} {witn
 /-! ## The children's hypotheses -/
 
 /-- **Every child is one the guest accepts.** -/
-abbrev ChildrenOk (bytecode : List K) (seed : Digest) (w : NodeWitness) : Prop :=
-  ∀ c ∈ w.children, AcceptableChild bytecode seed c
+abbrev ChildrenOk (bytecode : List K) (iv : Digest256) (w : NodeWitness) : Prop :=
+  ∀ c ∈ w.children, AcceptableChild bytecode iv c
 
 end
 end LeanVM.Guest

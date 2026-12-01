@@ -27,8 +27,10 @@ def load():
         fns[nm]=dict(name=nm,entry=entry,count=cnt,code=code,pack=pack,ns=name)
     for b in sorted(glob.glob(ROOT+'/Pack/*/Sig.lean')):
         s=open(b).read()
-        for m in re.finditer(r'def sig : Check.Sig :=\s*⟨"([^"]*)", (\d+|Fn\.«[^»]+»\.entry), (\d+), (\d+),',s):
-            fns[m.group(1)]['nargs']=int(m.group(3)); fns[m.group(1)]['nret']=int(m.group(4))
+        # each signature by its function's index (`Check.Sig.id`)
+        for m in re.finditer(r'def sig : Check.Sig :=\s*⟨(\d+), (\d+|Fn\.«[^»]+»\.entry), (\d+), (\d+),',s):
+            nm=BD.fn_name(int(m.group(1)))
+            fns[nm]['nargs']=int(m.group(3)); fns[nm]['nret']=int(m.group(4))
     # the hints by pc, as the bridge reads them (`data.isa_hint`)
     hints = {pc: hs for A in BD.advice().values() for pc, hs in A['hints']}
     g = open(os.path.join(ROOT, 'Data', 'Pows.lean')).read()
@@ -37,7 +39,8 @@ def load():
     blk = t[t.index('def f0c0'):]
     t0 = open(os.path.join(ROOT, 'Data', 'Functions.lean')).read()
     n0 = int(re.search(r'def f0 : CompiledFunction :=\s*⟨"[^"]*", \d+, (\d+)', t0).group(1))
-    f0 = [(int(a), int(b)) for a, b, _ in re.findall(r'\.set (\d+) (\d+) (\d+)', blk)][:n0]
+    f0 = [(int(a), int(b)) for a, b, _ in re.findall(r'\.setConstant \(a (\d+)\) \(k (\d+) (\d+)\)', blk)][:n0]
+    assert len(f0) == n0, 'the jump table is not the first %d instructions of Bytecode00 as SETs' % n0
     jt = {s: pows.get(k) for s, k in f0}
     return dict(fns=fns, hints=hints, pows=pows, jt=jt)
 

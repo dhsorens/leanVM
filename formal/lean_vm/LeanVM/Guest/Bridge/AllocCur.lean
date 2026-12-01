@@ -512,18 +512,6 @@ theorem armTgtsOk_at {X : AlignCtx} {P : B2C.Plumb} {code : List OffsetInstructi
   simp only [ht, Bool.not_eq_true'] at this
   exact this
 
-/-- `cntL` of a statement. -/
-noncomputable def cntS : Stmt → ℕ :=
-  Stmt.rec (motive_1 := fun _ ↦ ℕ) (motive_2 := fun _ ↦ ℕ) (motive_3 := fun _ ↦ ℕ)
-    (fun a ↦ bif allocAtom a then 1 else 0) (fun _ _ _ hz hn ↦ hz + hn) (fun _ _ ha ↦ ha) (fun _ _ _ ↦ 0)
-    (fun _ _ _ ↦ 0) (fun _ _ _ _ ↦ 0) (fun _ ↦ 0) 0 (fun _ _ hs hss ↦ hs + hss) 0 (fun _ _ ha has ↦ ha + has)
-
-/-- `cntL` of arms. -/
-noncomputable def cntA : List (List Stmt) → ℕ :=
-  Stmt.rec_2 (motive_1 := fun _ ↦ ℕ) (motive_2 := fun _ ↦ ℕ) (motive_3 := fun _ ↦ ℕ)
-    (fun a ↦ bif allocAtom a then 1 else 0) (fun _ _ _ hz hn ↦ hz + hn) (fun _ _ ha ↦ ha) (fun _ _ _ ↦ 0)
-    (fun _ _ _ ↦ 0) (fun _ _ _ _ ↦ 0) (fun _ ↦ 0) 0 (fun _ _ hs hss ↦ hs + hss) 0 (fun _ _ ha has ↦ ha + has)
-
 section Cnt
 
 variable {σ : Val}
@@ -546,7 +534,7 @@ theorem nA_seq (k : Out) : ∀ o : Out, (allocDsts (evs (o.seq k))).length ≤
   | .stuck => by simp [Out.seq, evs, allocDsts]
 
 theorem nA_pick {x : V} {args rets : List V} :
-    ∀ (fs : List String) (j : ℕ), (allocDsts (evs (pick σ x args rets j fs))).length = 0
+    ∀ (fs : List FnId) (j : ℕ), (allocDsts (evs (pick σ x args rets j fs))).length = 0
   | [], _ => by simp [pick, evs, allocDsts]
   | f :: fs, j => by
     rw [pick]
