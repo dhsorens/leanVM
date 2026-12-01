@@ -294,6 +294,11 @@ opaque = [
   "crate::opt::block_end",  # Lean: unknown identifier `core.slice.slice.partition_point`
   "crate::opt::block_starts",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
   "crate::opt::drop_dead",  # Lean: unknown identifier `core.mem.take`
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::parser::expr::non_ascii_code",  # Aeneas: internal error: please file an issue
+  "crate::parser::expr::python_string_mismatch",  # Aeneas: unimplemented
 ]
 exclude = [
   # Signatures Aeneas does not translate, so not even opaque: an `impl Iterator` result, and

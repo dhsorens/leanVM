@@ -116,7 +116,7 @@ opaque = [
   "crate::deferred::absorb_round",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
   "crate::deferred::bytecode_vars",  # Lean: type mismatch
   "crate::guest::GUEST_SOURCE",  # Lean: invalid escape sequence
-  "crate::guest::fs_seed",  # Lean: type mismatch
+  "crate::guest::fiat_shamir_iv_scalars",  # Lean: type mismatch
   "crate::guest::unified_guest",  # Lean: unknown identifier `std.sync.once_lock.oncelock.get_or_init`
   "crate::guest::unified_guest::GUEST",  # Lean: unknown identifier `std.sync.once_lock.oncelock`
   "crate::node::sorted_claims",  # Lean: type mismatch
