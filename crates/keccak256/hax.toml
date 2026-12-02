@@ -7,7 +7,8 @@ backend = "lean"
 exclude = [
   # The multi-way permutation: the vector lane types, one module per instruction set, and what
   # only they are for, the batching generic over a lane type. The permutation itself is extracted,
-  # for the one lane type every host has, `u64`.
+  # for the one lane type every host has, `u64`, in both its forms: in place, and on two states
+  # (patch 06), which are proved equal.
   "crate::lanes::arm",
   "crate::lanes::x86",
   "crate::lanes::Batch",

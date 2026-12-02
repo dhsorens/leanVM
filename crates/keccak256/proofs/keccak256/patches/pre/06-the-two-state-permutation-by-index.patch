@@ -1,0 +1,131 @@
+Gap: x86-64's `permute`, which patch 04 keeps for tests only as `permute_two_states` - it is not in the extraction, and its `for &[rc0, rc1] in RC.as_chunks::<2>().0` has no model (`as_chunks`, and a loop over a slice's iterator)
+`permute_two_states` and `round` become ordinary code, so that they are extracted, and the loop
+over the round constants goes by index: pair `pair` takes `RC[2 * pair]` and `RC[2 * pair + 1]`,
+which are the two halves of the chunk `as_chunks::<2>()` gives at `pair`, for the `RC.len() / 2`
+chunks it gives (`RC.len()` is even, by the source's own assertion). The two rounds of a pair are
+the source's. Adds `keccak_f_two_states`, the two-state permutation on `u64`, which is what
+`keccak_f` is in an x86-64 build without AVX-512; it is public so that the item is used outside
+the tests. With this, that the two-state permutation is the one every host is given (04 (a)), on
+`u64`, is proved (formal/extraction/proofs/keccak256, `TwoStates.lean`): what is left to the tests
+is this loop header, and the vector lane types.
+Tests: the_two_state_permutation_matches_the_source_on_every_backend (no branch on its input), on
+`u64` and on each vector backend the CPU runs, from the zero state, the all-ones state and 16
+states whose lanes all differ: `permute_two_states` against the source's loop by chunks, copied;
+and `keccak_f_two_states` against the same on 16 states. Run on aarch64 and, with
+`--target x86_64-apple-darwin`, on x86-64 under Rosetta, where the CPU reports no AVX2, so that
+run compared `u64` alone.
+mutation (run on aarch64): both rounds of a pair on its second constant -> it fails; one pair short
+(`0..RC.len() / 2 - 1`) -> it fails; the constants of a pair swapped -> it fails; the constants at
+`pair` and `pair + 1` -> it fails.
+
+diff --git a/crates/keccak256/src/lanes.rs b/crates/keccak256/src/lanes.rs
+index e87d7ff768..4d4dbe0490 100644
+--- a/crates/keccak256/src/lanes.rs
++++ b/crates/keccak256/src/lanes.rs
+@@ -211,14 +211,13 @@ pub const _ASSERT_8D708A96: () = assert!(RC.len().is_multiple_of(2));
+ /// from where π takes them, then χ, then the row is stored and folded into the next round's column parities. A row
+ /// at a time keeps about sixteen values live, which fits AVX2's sixteen registers, where forming all twenty-five lanes
+ /// before χ spills.
+-#[cfg(test)]
+ #[inline(always)]
+ pub(crate) fn permute_two_states<S: Lane>(a: &mut [S; STATE_LANES]) {
+     let mut c = parities(a);
+     let mut e = *a;
+-    for &[rc0, rc1] in RC.as_chunks::<2>().0 {
+-        round::<S, 5>(a, &mut e, &mut c, rc0);
+-        round::<S, 5>(&e, a, &mut c, rc1);
++    for pair in 0..RC.len() / 2 {
++        round::<S, 5>(a, &mut e, &mut c, RC[2 * pair]);
++        round::<S, 5>(&e, a, &mut c, RC[2 * pair + 1]);
+     }
+ }
+ 
+@@ -239,7 +238,6 @@ pub(crate) fn permute_first_row_two_states<S: Lane>(a: &mut [S; STATE_LANES]) {
+ 
+ /// One round from `a` into the first `ROWS` rows of `out`, `c` holding the column parities of `a` on entry and, for a
+ /// whole round, of `out` on exit.
+-#[cfg(test)]
+ #[inline(always)]
+ fn round<S: Lane, const ROWS: usize>(a: &[S; STATE_LANES], out: &mut [S; STATE_LANES], c: &mut [S; 5], rc: u64) {
+     let d = theta(c);
+@@ -999,6 +997,64 @@ mod tests {
+         }
+     }
+ 
++    /// `permute_two_states` as the source has it, where it is x86-64's `permute`: the round constants two at a time,
++    /// by `as_chunks`.
++    fn permute_two_states_by_chunks<S: Lane>(a: &mut [S; STATE_LANES]) {
++        let mut c = parities(a);
++        let mut e = *a;
++        for &[rc0, rc1] in RC.as_chunks::<2>().0 {
++            round::<S, 5>(a, &mut e, &mut c, rc0);
++            round::<S, 5>(&e, a, &mut c, rc1);
++        }
++    }
++
++    /// On backend `S`, the two-state permutation by index against the source's, by chunks (no branch on its input).
++    fn the_two_state_permutation_matches_the_source<S: Lane>() {
++        let name = core::any::type_name::<S>();
++        let word = |s: u64, i: usize, l: usize| {
++            (s << 40 | (l as u64) << 32 | (i as u64 + 1)).wrapping_mul(0xD6E8_FEB8_6659_FD93)
++        };
++        let mut inputs = vec![[S::splat(0); STATE_LANES], [S::splat(u64::MAX); STATE_LANES]];
++        inputs.extend((0..16).map(|s| core::array::from_fn(|i| gather(|l| word(s, i, l)))));
++        for input in inputs {
++            let (mut got, mut want) = (input, input);
++            permute_two_states(&mut got);
++            permute_two_states_by_chunks(&mut want);
++            assert_eq!(words(&got), words(&want), "{name} permute_two_states");
++        }
++    }
++
++    /// The extracted lane type, and every vector backend this CPU runs; and `keccak_f_two_states`, which is the
++    /// two-state permutation on `u64`, against the source's.
++    #[test]
++    fn the_two_state_permutation_matches_the_source_on_every_backend() {
++        the_two_state_permutation_matches_the_source::<u64>();
++        #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
++        {
++            if cpu_has!("avx2") {
++                the_two_state_permutation_matches_the_source::<x86::Avx2>();
++            }
++            if cpu_has!("avx512f") {
++                the_two_state_permutation_matches_the_source::<x86::Avx512>();
++            }
++        }
++        #[cfg(all(target_arch = "aarch64", target_endian = "little", target_feature = "neon"))]
++        {
++            the_two_state_permutation_matches_the_source::<arm::Neon<false>>();
++            if cpu_has!("sha3") {
++                the_two_state_permutation_matches_the_source::<arm::Neon<true>>();
++            }
++        }
++        for s in 0..16u64 {
++            let input: [u64; STATE_LANES] =
++                core::array::from_fn(|i| (s << 40 | (i as u64 + 1)).wrapping_mul(0xBF58_476D_1CE4_E5B9));
++            let (mut got, mut want) = (input, input);
++            crate::keccak_f_two_states(&mut got);
++            permute_two_states_by_chunks(&mut want);
++            assert_eq!(got, want, "keccak_f_two_states");
++        }
++    }
++
+     /// The extracted lane type, and every vector backend this CPU runs.
+     #[test]
+     fn the_permutation_matches_the_source_on_every_backend() {
+diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
+index ed6ee32f31..a952d4ffdb 100644
+--- a/crates/keccak256/src/lib.rs
++++ b/crates/keccak256/src/lib.rs
+@@ -109,6 +109,11 @@ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {
+     }
+ }
+ 
++/// [`keccak_f`] as an x86-64 build without AVX-512 has it: the permutation that alternates between two states.
++pub fn keccak_f_two_states(a: &mut [u64; STATE_LANES]) {
++    lanes::permute_two_states(a)
++}
++
+ /// One sponge step: XOR the rate block `block` into `state` and permute.
+ #[inline]
+ fn absorb(state: &mut [u64; STATE_LANES], block: &[u64; RATE_LANES]) {
