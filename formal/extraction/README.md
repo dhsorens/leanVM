@@ -4,13 +4,15 @@ The Rust crates that declare a scenario are translated to Lean by [hax](https://
 
 ## What is proved
 
-Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis:
+Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis; leanXMSS's also on raw bytes, through the crate's `from_bytes`:
 
 | crate | theorem | package |
 | --- | --- | --- |
-| `lean_xmss` | `lean_xmss.scheme.verify pk m sig = ok (LeanXmss.verifyWithKeccak ..)` (`formal/Statement/LeanXmss.lean`) | [`proofs/lean_xmss`](proofs/lean_xmss/README.md) |
+| `lean_xmss` | `lean_xmss.scheme.verify pk m sig = ok (LeanXmss.verifyWithKeccak ..)` (`formal/Statement/LeanXmss.lean`); and `from_bytes` of a key and of a signature, then `verify`, is `LeanXmss.verifyWithKeccak` of the bytes as [`proofs/wire`](proofs/wire/README.md) decodes them | [`proofs/lean_xmss`](proofs/lean_xmss/README.md) |
 | `lean_sphincs` | `lean_sphincs.scheme.verify pk m sig = ok (Sphincs.verifyWithKeccak ..)` (`formal/Statement/LeanSphincs.lean`) | [`proofs/lean_sphincs`](proofs/lean_sphincs/README.md) |
 | `keccak256` | `keccak256::Hasher` computes the statement's Keccak-256, down to Keccak-f[1600]; and that Keccak-256 is FIPS 202's, through [hash-specs](https://github.com/Verified-zkEVM/hash-specs) | [`proofs/keccak256`](proofs/keccak256/README.md) |
+
+`proofs/wire` (`Wire`) is not about an extraction: it holds the byte decoders, definitions over the statement alone, that these theorems and the ones about the compiled verifiers are stated over.
 
 Each theorem depends on `propext`, `Classical.choice` and `Quot.sound` and nothing else. Each is about the Rust as patched for extraction (`crates/<crate>/proofs/<scenario>/patches`), and each package's README says what its theorem rests on, what it does not cover, and what proving it found. `hax.sh check` builds every package under `proofs/`, scans it for escapes (`sorry`, `native_decide`, `bv_decide`, `axiom`, set options) and compares its theorems' axioms with the committed list (`Axioms.lean`, `axioms`).
 

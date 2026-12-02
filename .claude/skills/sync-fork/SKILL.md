@@ -74,7 +74,7 @@ What fails now is new Rust that Aeneas or Lean cannot take. `formal/extraction/r
 
 ## 4. Repair the proofs
 
-`hax.sh check` builds every package under `formal/extraction/proofs/` and stops at the first error. There are three: `keccak256` (the hasher down to Keccak-f[1600], and the lemmas about the Rust library models that the others share), and `lean_sphincs` and `lean_xmss` (each scheme's `verify`), which require it by path. Repair `keccak256` first: an error there shows up in all three. For a faster loop, in the package:
+`hax.sh check` builds every package under `formal/extraction/proofs/` and stops at the first error. There are three about extractions: `keccak256` (the hasher down to Keccak-f[1600], and the lemmas about the Rust library models that the others share), and `lean_sphincs` and `lean_xmss` (each scheme's `verify`, and leanXMSS's `from_bytes`), which require it by path. Repair `keccak256` first: an error there shows up in all three. The fourth, `wire`, holds the byte decoders `lean_xmss`'s theorems about `from_bytes` are stated over: definitions over the statement, copied from the proofs about the compiled verifiers. Their bodies are not to be changed to ease a proof; if the Rust parser and a decoder disagree, **stop and report it**. For a faster loop, in the package:
 
 ```bash
 cd formal/extraction/proofs/<package>
