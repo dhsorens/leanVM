@@ -9,3 +9,5 @@ import Keccak256Proofs
 #print axioms Keccak256Proofs.path_fold_mut_bind_eq_of_inv
 #print axioms Keccak256Proofs.path_fold_mut_root_eq_path_root_of_inv
 #print axioms Keccak256Proofs.path_fold_mut_noVisit
+#print axioms Keccak256Proofs.keccak_f_two_states_spec
+#print axioms Keccak256Proofs.keccak_f_two_states_eq_keccak_f

@@ -17,7 +17,7 @@ formal/extraction/hax.sh extract                       # the extraction is gener
 (cd formal/extraction/proofs/keccak256 && lake build)
 ```
 
-`hax.sh check` builds it with the scheme packages, scans it for escapes and compares the axioms of the three results, and of the theorems of `PathFold.lean`, with the `axioms` file: `propext`, `Classical.choice` and `Quot.sound`.
+`hax.sh check` builds it with the scheme packages, scans it for escapes and compares the axioms of the three results, and of the theorems of `PathFold.lean` and `TwoStates.lean`, with the `axioms` file: `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Layout
 
@@ -32,6 +32,7 @@ formal/extraction/hax.sh extract                       # the extraction is gener
 | `Hasher.lean` | `keccak256::Hasher` computes Keccak-256, given `absorb` and `digest_of` (`SpongeSpec`) |
 | `Sponge.lean` | `absorb` and `digest_of`, given what `keccak_f` computes |
 | `Permutation.lean` | `keccak_f`, the 24 rounds on `u64` lanes, is hash-specs' Keccak-f[1600] on lanes |
+| `TwoStates.lean` | `keccak_f_two_states`, x86-64's form of the 24 rounds, is Keccak-f[1600] on lanes too, and so is `keccak_f` |
 | `KeccakSpec.lean` | the statement's Keccak-f[1600] and Keccak-256 are hash-specs', and so FIPS 202's |
 | `Keccak.lean` | the three composed: `spongeSpec` |
 
@@ -39,9 +40,9 @@ Everything is in the namespace `Keccak256Proofs`, which the scheme packages open
 
 ## What it rests on
 
-As the scheme packages' READMEs say of their theorems: the patches of `crates/keccak256/proofs/keccak256/patches/pre` (the theorem is about the patched Rust), the choice of `permute` (the portable one, on every host: the x86-64 body and the AVX-512 one are not covered), the toolchain and its models of `core`, and hash-specs as a pivot only.
+As the scheme packages' READMEs say of their theorems: the patches of `crates/keccak256/proofs/keccak256/patches/pre` (the theorem is about the patched Rust), the choice of `permute` (the portable one, on every host; x86-64's two-state one is proved to be the same computation at `u64`, below, and the AVX-512 one is not covered), the toolchain and its models of `core`, and hash-specs as a pivot only.
 
-What links the patched Rust to the committed Rust is tests, not Lean. Each of the five patches ships a test of what it rewrites or adds against the code it replaced, copied into the test (`path_fold`, `absorb`, `digest_of`, `theta` and `permute` against their iterator forms, `path_root` against `path_fold` with a counting visitor, `path_fold_mut` against `path_fold` given its visitor by `&mut`), and its heading records the deliberate break of the rewrite that test was seen to fail on. For the choice of `permute`, x86-64's two-state form stays in the patched source for tests only, and `the_permutation_matches_the_source_on_every_backend` compares the extracted form with it, on `u64` and on the vector lane types of the CPU it runs on. That is agreement on the states tried. The AVX-512 single-state permutation (`single_avx512`) is compared with nothing here.
+What links the patched Rust to the committed Rust is tests, not Lean. Each of the six patches ships a test of what it rewrites or adds against the code it replaced, copied into the test (`path_fold`, `absorb`, `digest_of`, `theta` and `permute` against their iterator forms, `path_root` against `path_fold` with a counting visitor, `path_fold_mut` against `path_fold` given its visitor by `&mut`, `permute_two_states` by index against the source's by `as_chunks`), and its heading records the deliberate break of the rewrite that test was seen to fail on. For the choice of `permute`, x86-64's two-state form stays in the patched source, and `the_permutation_matches_the_source_on_every_backend` compares the in-place form with it, on `u64` and on the vector lane types of the CPU it runs on. That is agreement on the states tried. The AVX-512 single-state permutation (`single_avx512`) is compared with nothing here.
 
 One patch's claim is also a theorem. Patch 02 adds `path_root`, `path_fold` without its visitor, on the claim that a fold whose visitor does nothing computes what the fold with no visitor does. `path_fold` is extracted with its body, generic in the visitor, and `PathFold.lean` proves it:
 
@@ -74,3 +75,15 @@ theorem path_fold_mut_bind_eq_of_inv (vinst : core.ops.function.FnMut V (Array (
 ```
 
 `path_fold_mut_root_eq_path_root_of_inv` is the case that drops the state, and `path_fold_mut_noVisit` the case of `NoVisit`. Nothing in Lean relates `path_fold_mut` to `path_fold` on `&mut visit`, which is not translated: that is the patch's test.
+
+The choice of `permute` is a theorem too, at `u64`. Patch 06 makes x86-64's form, `lanes::permute_two_states`, ordinary code with its loop over the round constants by index, and adds `keccak_f_two_states`, which is what `keccak_f` is in an x86-64 build without AVX-512. `TwoStates.lean` proves:
+
+```lean
+theorem keccak_f_two_states_spec (a : Array Std.U64 25#usize) :
+    ∃ a', keccak256.keccak_f_two_states a = ok a' ∧ lanesOf a' = Hash.Keccak.Fast.keccakF (lanesOf a)
+
+theorem keccak_f_two_states_eq_keccak_f (a : Array Std.U64 25#usize) :
+    keccak256.keccak_f_two_states a = keccak256.keccak_f a
+```
+
+A round into the other state is the round in place, because a whole round writes all 25 lanes and reads the state it is given only to build its rows (`roundInto_eq`). What stays a test is the loop header (`the_two_state_permutation_matches_the_source_on_every_backend`), and everything about the vector lane types, `permute_first_row` and the AVX-512 single-state permutation, none of which is extracted.
