@@ -30,6 +30,14 @@ opaque core.slice.SliceArray.as_flattened_mut {T : Type} {N : Std.Usize}
 
 /-! ## Slices and vectors -/
 
+/-- `<[T]>::split_first_chunk::<N>`: the first `N` elements as an array and the rest of the
+slice, or `None` when the slice has fewer than `N` elements. -/
+def core.slice.Slice.split_first_chunk {T : Type} (N : Std.Usize) (self : Slice T) :
+    RustM (core.option.Option (Std.Array T N × Slice T)) :=
+  if h : N.val ≤ self.val.length then
+    ok (.Some (Std.Array.make N (self.val.take N.val) (by simp [h]), self.drop N))
+  else ok .None
+
 /-- `<[T]>::sort_unstable`: the slice sorted ascending by `Ord::cmp`. -/
 opaque core.slice.Slice.sort_unstable {T : Type} (OrdInst : core.cmp.Ord T) :
     Slice T → RustM (Slice T)

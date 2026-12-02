@@ -1,0 +1,145 @@
+Gap: `LayerSignature::read`'s `core::array::from_fn(|_| take(rest))` on the cursor `rest: &mut &[u8]` - Aeneas stops on the function (`end_abs_aux: detected a loop in the chain of ids`): closures that capture the `&mut` cursor
+`read` goes by offsets. The source pops every field off the one cursor: the randomizer, then the
+`V` chain values, then the `LAYER_HEIGHT` path nodes, each `N` bytes, each `take` moving the cursor
+on. The patch reads field `k` of that order at `N * k` of the bytes the cursor stood at (the
+randomizer at 0, chain value `i` at `RANDOMIZER_LEN + N * i`, path node `j` at
+`RANDOMIZER_LEN + V * N + N * j`) through `at`, added here, which is `take` on a cursor of its own
+at that offset; the closures capture the bytes by shared reference. The cursor is moved once, by
+`LAYER_SIG_SIZE`, the sum of the fields' lengths (a `const` assertion in `lib.rs` pins it to 1200),
+and moved first, so on fewer bytes than a layer `read` panics there, where the source panics at
+the first `take` that runs out. `take` and both `from_bytes` are not changed: `take` extracts with
+the model of `split_first_chunk` in `formal/extraction/CoreModelsExt/Slices.lean`. No tool issue
+is filed for the Aeneas failure.
+Tests: read_by_offsets_matches_the_cursor (`read` has no branch; its one failure is a panic),
+against `read` and `take` copied from the source, on bytes no two 16-byte windows of which are
+equal, so a field read at any other offset is another value: the same layer and the same rest of
+the cursor (its length and its address), with 0, 1, 1200 and 1207 bytes after the layer; the
+layer's fields, in order, are the first 1200 bytes; `at` against the source's `take` at every
+offset of a layer; `LeanXmssSignature::from_bytes`, which reads two layers, against `from_bytes`
+copied from the source over the copied `read`, and `to_bytes` of its result gives the bytes back;
+on 0, 15, 16, 1184 and 1199 bytes both `read`s panic.
+mutation: chain values in reverse order (`N * (V - 1 - i)`) -> it fails; chain values `N + 1`
+apart -> it fails; the path one value early (`(V - 1) * N`) -> it fails; the randomizer read at
+`N` -> it fails; the cursor moved by `LAYER_SIG_SIZE - N` -> it fails, at the rest; `at` one byte
+late (`offset + 1`) -> it fails, by a panic at the layer's last value.
+
+diff --git a/crates/lean_xmss/src/scheme.rs b/crates/lean_xmss/src/scheme.rs
+index 4390a9d..26d0666 100644
+--- a/crates/lean_xmss/src/scheme.rs
++++ b/crates/lean_xmss/src/scheme.rs
+@@ -66,14 +66,21 @@ impl LayerSignature {
+ 
+     /// Decodes from the front of `rest`.
+     fn read(rest: &mut &[u8]) -> Self {
++        let bytes = *rest;
++        *rest = &bytes[LAYER_SIG_SIZE..];
+         Self {
+-            randomizer: take(rest),
+-            chain_values: core::array::from_fn(|_| take(rest)),
+-            path: core::array::from_fn(|_| take(rest)),
++            randomizer: at(bytes, 0),
++            chain_values: core::array::from_fn(|i| at(bytes, RANDOMIZER_LEN + N * i)),
++            path: core::array::from_fn(|j| at(bytes, RANDOMIZER_LEN + V * N + N * j)),
+         }
+     }
+ }
+ 
++/// The `L` bytes of `bytes` from `offset`.
++fn at<const L: usize>(bytes: &[u8], offset: usize) -> [u8; L] {
++    take(&mut &bytes[offset..])
++}
++
+ /// Pops the first `L` bytes of `rest`.
+ fn take<const L: usize>(rest: &mut &[u8]) -> [u8; L] {
+     let (first, tail) = rest.split_first_chunk().unwrap();
+@@ -499,4 +506,90 @@ mod tests {
+             assert!(!verify_with_visitors(pk, message, signature), "case {case}");
+         }
+     }
++
++    /// `take` as the source has it.
++    fn take_with_a_cursor<const L: usize>(rest: &mut &[u8]) -> [u8; L] {
++        let (first, tail) = rest.split_first_chunk().unwrap();
++        *rest = tail;
++        *first
++    }
++
++    /// `LayerSignature::read` as the source has it: every field popped off the one cursor, in order.
++    fn read_with_a_cursor(rest: &mut &[u8]) -> LayerSignature {
++        LayerSignature {
++            randomizer: take_with_a_cursor(rest),
++            chain_values: core::array::from_fn(|_| take_with_a_cursor(rest)),
++            path: core::array::from_fn(|_| take_with_a_cursor(rest)),
++        }
++    }
++
++    /// `LeanXmssSignature::from_bytes` as the source has it, over the source's `read` and `take`.
++    fn signature_from_bytes_with_a_cursor(bytes: &[u8; SIG_SIZE]) -> LeanXmssSignature {
++        let mut rest = &bytes[..];
++        let leaf_index = LeafIndex::from_le_bytes(take_with_a_cursor(&mut rest));
++        let (bottom, top) = (read_with_a_cursor(&mut rest), read_with_a_cursor(&mut rest));
++        assert!(rest.is_empty());
++        LeanXmssSignature {
++            leaf_index,
++            bottom,
++            top,
++        }
++    }
++
++    /// Bytes no two 16-byte windows of which are equal, so that a field read at any other offset is another value.
++    fn distinct_bytes(len: usize, salt: u32) -> Vec<u8> {
++        let bytes: Vec<u8> = (0..len as u32)
++            .map(|k| ((k ^ salt).wrapping_mul(0x9E37_79B1) >> 24) as u8)
++            .collect();
++        let mut windows: Vec<&[u8]> = bytes.windows(N).collect();
++        windows.sort_unstable();
++        assert!(windows.windows(2).all(|pair| pair[0] != pair[1]), "a repeated window");
++        bytes
++    }
++
++    /// `LayerSignature::read`, by offsets, against the source's, by a cursor: the same layer and the same rest, on
++    /// bytes whose 16-byte windows all differ, with nothing after the layer, with one byte and with a second layer.
++    /// `at` against the source's `take` at every offset of a layer. The signature's `from_bytes`, which reads two
++    /// layers, against the source's, and against `to_bytes`, which puts every field back where it was read.
++    /// On fewer bytes than a layer both `read`s panic.
++    #[test]
++    fn read_by_offsets_matches_the_cursor() {
++        for (extra, salt) in [(0, 1), (1, 2), (LAYER_SIG_SIZE, 3), (LAYER_SIG_SIZE + 7, 4)] {
++            let bytes = distinct_bytes(LAYER_SIG_SIZE + extra, salt);
++            let (mut rest, mut want_rest) = (&bytes[..], &bytes[..]);
++            let (layer, want) = (LayerSignature::read(&mut rest), read_with_a_cursor(&mut want_rest));
++            assert_eq!(layer, want, "{extra} bytes after the layer");
++            assert_eq!(rest, want_rest);
++            assert_eq!((rest.len(), rest.as_ptr()), (extra, bytes[LAYER_SIG_SIZE..].as_ptr()));
++            let fields: Vec<u8> = [layer.randomizer]
++                .into_iter()
++                .chain(layer.chain_values)
++                .chain(layer.path)
++                .flatten()
++                .collect();
++            assert_eq!(fields, bytes[..LAYER_SIG_SIZE]);
++            for offset in 0..=LAYER_SIG_SIZE - N {
++                assert_eq!(
++                    at::<N>(&bytes, offset),
++                    take_with_a_cursor(&mut &bytes[offset..]),
++                    "offset {offset}"
++                );
++            }
++        }
++
++        for salt in [5, 6] {
++            let bytes: [u8; SIG_SIZE] = distinct_bytes(SIG_SIZE, salt).try_into().unwrap();
++            let signature = LeanXmssSignature::from_bytes(&bytes);
++            assert_eq!(signature, signature_from_bytes_with_a_cursor(&bytes));
++            assert_eq!(signature.to_bytes(), bytes);
++            assert_ne!(signature.bottom, signature.top);
++        }
++
++        for len in [0, N - 1, N, LAYER_SIG_SIZE - N, LAYER_SIG_SIZE - 1] {
++            let bytes = distinct_bytes(LAYER_SIG_SIZE, 7);
++            let short = &bytes[..len];
++            assert!(std::panic::catch_unwind(|| LayerSignature::read(&mut &short[..])).is_err());
++            assert!(std::panic::catch_unwind(|| read_with_a_cursor(&mut &short[..])).is_err());
++        }
++    }
+ }
