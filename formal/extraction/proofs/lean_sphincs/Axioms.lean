@@ -1,3 +1,7 @@
 import LeanSphincsProofs
 
 #print axioms LeanSphincsProofs.verify_eq_verifyWithKeccak
+#print axioms LeanSphincsProofs.publicKey_from_bytes
+#print axioms LeanSphincsProofs.signature_from_bytes
+#print axioms LeanSphincsProofs.toMessage_eq_decodeMsg
+#print axioms LeanSphincsProofs.verify_bytes_eq_verifyWithKeccak

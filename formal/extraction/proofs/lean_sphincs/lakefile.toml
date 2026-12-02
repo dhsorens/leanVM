@@ -25,6 +25,11 @@ subDir = "backends/lean"
 name = "Keccak256Proofs"
 path = "../keccak256"
 
+# The byte decoders the theorems about `from_bytes` are stated over (`LeanSphincsProofs/Bytes.lean`).
+[[require]]
+name = "Wire"
+path = "../wire"
+
 [[require]]
 name = "LeanSphincs"
 path = "../../../../crates/lean_sphincs/proofs/lean-sphincs/lean"
