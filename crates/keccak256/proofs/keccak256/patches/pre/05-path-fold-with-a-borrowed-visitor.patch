@@ -1,0 +1,78 @@
+Gap: `fors_recover`'s `path_fold(.., &mut visit, ..)` (leanSPHINCS) - a visitor passed on as `&mut visit` makes `path_fold`'s visitor type a mutable borrow, which is not translated
+Adds `path_fold_mut`: `path_fold` with its visitor taken by `&mut`, as a parameter of the function
+and not as its type argument, so that a caller that folds several paths under one visitor keeps
+the visitor (lean_sphincs 04). The body is `path_fold`'s (01), statement for statement. Std's
+`impl FnMut for &mut F` calls the `F` behind the borrow, so `path_fold(.., &mut visit, ..)` and
+`path_fold_mut(.., &mut visit, ..)` make the same calls of `visit` and of `node` in the same order.
+`path_fold` stays as it is. Nothing the committed crates run calls `path_fold_mut`: it is here so
+that `fors_recover` has a body in the extraction.
+Tool bug: https://github.com/pereq-dev/hax/issues/2405 (`&mut visit`).
+Tests: path_fold_mut_matches_path_fold, against `path_fold` given its visitor by `&mut`: the root
+and every pair shown, over two folds one after the other under one visitor, at heights 0 to 11, at
+indices with both values of every bit the path reads, under a `node` that tells apart the height,
+the index and the order of the children.
+mutation: children swapped (`== 0` -> `!= 0`) -> it fails; the `visit` call dropped -> it fails;
+node index `e >> z` -> it fails; node height `z` for `z + 1` -> it fails.
+
+diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
+index dc727b9119..ed6ee32f31 100644
+--- a/crates/keccak256/src/lib.rs
++++ b/crates/keccak256/src/lib.rs
+@@ -228,6 +228,28 @@ pub fn path_fold<const N: usize>(
+     current
+ }
+ 
++/// [`path_fold`] with the visitor borrowed, for a caller that folds several paths under one visitor.
++pub fn path_fold_mut<const N: usize, V: FnMut(&[[u8; N]; 2])>(
++    leaf: [u8; N],
++    e: usize,
++    path: &[[u8; N]],
++    visit: &mut V,
++    node: impl Fn(usize, usize, &[[u8; N]; 2]) -> [u8; N],
++) -> [u8; N] {
++    let mut current = leaf;
++    for z in 0..path.len() {
++        let sibling = path[z];
++        let children = if (e >> z) & 1 == 0 {
++            [current, sibling]
++        } else {
++            [sibling, current]
++        };
++        visit(&children);
++        current = node(z + 1, e >> (z + 1), &children);
++    }
++    current
++}
++
+ /// [`path_fold`] with nothing watching.
+ pub fn path_root<const N: usize>(
+     leaf: [u8; N],
+@@ -538,4 +560,28 @@ mod tests {
+             assert_eq!(digest_of(&state), want);
+         }
+     }
++
++    /// `path_fold_mut` against `path_fold` given its visitor by `&mut`: the same root and the same children shown in
++    /// the same order, over two folds one after the other under one visitor, at every height from none up and with a
++    /// left and a right child at every level.
++    #[test]
++    fn path_fold_mut_matches_path_fold() {
++        for height in [0, 1, 2, 3, 8, 11] {
++            let (leaf, path) = leaf_and_path(height);
++            for e in indices(height) {
++                let (mut got_seen, mut want_seen) = (vec![], vec![]);
++                let mut got_visit = |pair: &[[u8; 8]; 2]| got_seen.push(*pair);
++                let mut want_visit = |pair: &[[u8; 8]; 2]| want_seen.push(*pair);
++                let got = path_fold_mut(leaf, e, &path, &mut got_visit, mix);
++                let want = path_fold(leaf, e, &path, &mut want_visit, mix);
++                assert_eq!(got, want, "height {height}, index {e}");
++                // The visitor is still the caller's: a second fold, from the first one's root, goes on under it.
++                let got = path_fold_mut(got, !e, &path, &mut got_visit, mix);
++                let want = path_fold(want, !e, &path, &mut want_visit, mix);
++                assert_eq!(got, want, "height {height}, index {e}, second fold");
++                assert_eq!(got_seen, want_seen, "height {height}, index {e}");
++                assert_eq!(got_seen.len(), 2 * height);
++            }
++        }
++    }
+ }

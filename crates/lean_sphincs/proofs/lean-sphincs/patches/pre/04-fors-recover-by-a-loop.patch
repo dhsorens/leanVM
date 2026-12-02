@@ -1,0 +1,94 @@
+Gap: `fors_recover`'s `array::from_fn(|c| .. path_fold(.., &mut visit, ..))` - a closure that captures the visitor by mutable borrow, and the visitor passed on as `&mut visit`, are not translated
+`fors_recover` builds the roots in a loop over the trees, as `fors_root` does (02), where the
+source has `array::from_fn`, which calls its closure at 0, 1, .. in that order: the same trees in
+the same order. Each tree's path is folded by `keccak256::path_fold_mut` (keccak256 05), which is
+`path_fold` with the visitor borrowed, where the source passes `&mut visit` to `path_fold`. So
+`visit` is shown the same pairs in the same order and the key is the same. With this
+`fors_recover` is extracted with its body, and that it is `fors_root` whenever the visitor's calls
+return is proved (formal/extraction/proofs/lean_sphincs, `ForsFold.lean`): what is left to the
+tests is this rewrite.
+Tool bug: https://github.com/pereq-dev/hax/issues/2405 (`&mut visit`).
+Tests: fors_recover_by_a_loop_matches_the_source, against `fors_recover` copied from the source:
+the key and every pair shown, at four sets of leaves that give every tree a left and a right child
+at every level.
+mutation: the first tree skipped (`1..FORS_TREES`) -> it fails; the root written at `roots[c ^ 1]`
+-> it fails; the path folded at index `s ^ 1` -> it fails; the visitor not passed on (a closure
+that does nothing in its place) -> it fails.
+
+diff --git a/crates/lean_sphincs/src/fors.rs b/crates/lean_sphincs/src/fors.rs
+index 349dfc71be..812a17c95b 100644
+--- a/crates/lean_sphincs/src/fors.rs
++++ b/crates/lean_sphincs/src/fors.rs
+@@ -95,13 +95,14 @@ pub fn fors_recover(
+     opening: &ForsOpening,
+     mut visit: impl FnMut(&[Digest; 2]),
+ ) -> Digest {
+-    let roots = core::array::from_fn(|c| {
++    let mut roots = [[0; N]; FORS_TREES];
++    for c in 0..FORS_TREES {
+         let (s, tree) = (leaves[c], &opening[c]);
+         let leaf = fors_leaf(pk_seed, idx, c, s, &tree.secret);
+-        keccak256::path_fold(leaf, s, &tree.path, &mut visit, |z, j, pair| {
++        roots[c] = keccak256::path_fold_mut(leaf, s, &tree.path, &mut visit, |z, j, pair| {
+             fors_node(pk_seed, idx, c, z, j, pair)
+-        })
+-    });
++        });
++    }
+     fors_key(pk_seed, idx, &roots)
+ }
+ 
+@@ -148,4 +149,53 @@ mod tests {
+             assert_eq!(seen, FORS_TREES * FORS_HEIGHT);
+         }
+     }
++
++    /// `fors_recover` as the source has it: `array::from_fn` over the trees, the visitor passed on to `path_fold`.
++    fn fors_recover_as_from_fn(
++        pk_seed: &PkSeed,
++        idx: u64,
++        leaves: &[usize; FORS_TREES],
++        opening: &ForsOpening,
++        mut visit: impl FnMut(&[Digest; 2]),
++    ) -> Digest {
++        let roots = core::array::from_fn(|c| {
++            let (s, tree) = (leaves[c], &opening[c]);
++            let leaf = fors_leaf(pk_seed, idx, c, s, &tree.secret);
++            keccak256::path_fold(leaf, s, &tree.path, &mut visit, |z, j, pair| {
++                fors_node(pk_seed, idx, c, z, j, pair)
++            })
++        });
++        fors_key(pk_seed, idx, &roots)
++    }
++
++    /// `fors_recover` by a loop against the source's: the same key, and the same children shown in the same order, at
++    /// leaves that give every tree a left and a right child at every level.
++    #[test]
++    fn fors_recover_by_a_loop_matches_the_source() {
++        let pk_seed: PkSeed = core::array::from_fn(|i| (i * 13 + 5) as u8);
++        let digest = |x: usize| -> Digest {
++            (x as u128 + 1)
++                .wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060)
++                .to_le_bytes()
++        };
++        let opening: ForsOpening = core::array::from_fn(|c| ForsTreeOpening {
++            secret: digest(c),
++            path: core::array::from_fn(|z| digest(100 + 16 * c + z)),
++        });
++        let last = (1 << FORS_HEIGHT) - 1;
++        let cases: [(u64, [usize; FORS_TREES]); 4] = [
++            (0, [0; FORS_TREES]),
++            (0x2aa_aaaa, [last; FORS_TREES]),
++            (0x155_5555, core::array::from_fn(|c| (c * 0x2f + 0x155) & last)),
++            ((1 << H) - 1, core::array::from_fn(|c| (c * 0x6b + 0x2aa) & last)),
++        ];
++        for (idx, leaves) in cases {
++            let (mut got_seen, mut want_seen) = (vec![], vec![]);
++            let got = fors_recover(&pk_seed, idx, &leaves, &opening, |pair| got_seen.push(*pair));
++            let want = fors_recover_as_from_fn(&pk_seed, idx, &leaves, &opening, |pair| want_seen.push(*pair));
++            assert_eq!(got, want, "index {idx:#x}");
++            assert_eq!(got_seen, want_seen, "index {idx:#x}");
++            assert_eq!(got_seen.len(), FORS_TREES * FORS_HEIGHT);
++        }
++    }
+ }
