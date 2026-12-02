@@ -4,3 +4,7 @@
 'Wire.Xmss.decodeMsg' does not depend on any axioms
 'Wire.Xmss.sigByteLayerOff' does not depend on any axioms
 'Wire.Xmss.decodeSig' depends on axioms: [propext]
+'Wire.Sphincs.sigByteLayerOff' depends on axioms: [propext]
+'Wire.Sphincs.decodePk' does not depend on any axioms
+'Wire.Sphincs.decodeMsg' does not depend on any axioms
+'Wire.Sphincs.decodeSig' depends on axioms: [propext]
