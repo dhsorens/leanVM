@@ -1,3 +1,6 @@
 'Keccak256Proofs.spongeSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Keccak256Proofs.hasherSpec_of_sponge' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Keccak256Proofs.keccak256_eq_reference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Keccak256Proofs.path_fold_eq_path_root_of_inv' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Keccak256Proofs.path_fold_eq_path_root' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Keccak256Proofs.path_fold_noVisit' depends on axioms: [propext, Classical.choice, Quot.sound]

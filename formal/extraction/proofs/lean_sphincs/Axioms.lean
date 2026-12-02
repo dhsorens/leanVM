@@ -5,3 +5,6 @@ import LeanSphincsProofs
 #print axioms LeanSphincsProofs.signature_from_bytes
 #print axioms LeanSphincsProofs.toMessage_eq_decodeMsg
 #print axioms LeanSphincsProofs.verify_bytes_eq_verifyWithKeccak
+#print axioms LeanSphincsProofs.tree_fold_eq_tree_root_of_inv
+#print axioms LeanSphincsProofs.tree_fold_eq_tree_root
+#print axioms LeanSphincsProofs.tree_fold_noVisit
