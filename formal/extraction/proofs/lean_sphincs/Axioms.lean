@@ -8,3 +8,6 @@ import LeanSphincsProofs
 #print axioms LeanSphincsProofs.tree_fold_eq_tree_root_of_inv
 #print axioms LeanSphincsProofs.tree_fold_eq_tree_root
 #print axioms LeanSphincsProofs.tree_fold_noVisit
+#print axioms LeanSphincsProofs.fors_recover_eq_fors_root_of_inv
+#print axioms LeanSphincsProofs.fors_recover_eq_fors_root
+#print axioms LeanSphincsProofs.fors_recover_noVisit

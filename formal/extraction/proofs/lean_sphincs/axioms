@@ -6,3 +6,6 @@
 'LeanSphincsProofs.tree_fold_eq_tree_root_of_inv' depends on axioms: [propext, Classical.choice, Quot.sound]
 'LeanSphincsProofs.tree_fold_eq_tree_root' depends on axioms: [propext, Classical.choice, Quot.sound]
 'LeanSphincsProofs.tree_fold_noVisit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanSphincsProofs.fors_recover_eq_fors_root_of_inv' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanSphincsProofs.fors_recover_eq_fors_root' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanSphincsProofs.fors_recover_noVisit' depends on axioms: [propext, Classical.choice, Quot.sound]
