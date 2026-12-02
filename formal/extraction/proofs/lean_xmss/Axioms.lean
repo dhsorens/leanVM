@@ -1,3 +1,7 @@
 import LeanXmssProofs
 
 #print axioms LeanXmssProofs.verify_eq_verifyWithKeccak
+#print axioms LeanXmssProofs.publicKey_from_bytes
+#print axioms LeanXmssProofs.signature_from_bytes
+#print axioms LeanXmssProofs.toMessage_eq_decodeMsg
+#print axioms LeanXmssProofs.verify_bytes_eq_verifyWithKeccak

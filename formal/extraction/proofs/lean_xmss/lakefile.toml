@@ -25,6 +25,11 @@ subDir = "backends/lean"
 name = "Keccak256Proofs"
 path = "../keccak256"
 
+# The byte decoders the theorems about `from_bytes` are stated over (`LeanXmssProofs/Bytes.lean`).
+[[require]]
+name = "Wire"
+path = "../wire"
+
 [[require]]
 name = "LeanXmss"
 path = "../../../../crates/lean_xmss/proofs/lean-xmss/lean"
