@@ -1,0 +1,251 @@
+Gap: `LeanSphincsSignature::from_bytes`'s closure `take`, which moves the cursor `at`, called from inside `core::array::from_fn` closures, one of which also writes `paths` through `for node in &mut paths[..]` - Aeneas stops on the function and on each closure (`Unimplemented`; `end_abs_aux: detected a loop in the chain of ids`; `Can't end abstraction 16 as it is set as non-endable`): closures that capture `&mut` state
+`from_bytes` goes by offsets. The source takes every field off the one cursor: the randomizer, then
+for each FORS tree its secret and its `FORS_HEIGHT` path nodes, then for each layer its counter, its
+`V` chain values and its path's nodes, which the layer's closure writes into `paths[path_range(layer)]`.
+The patch reads the randomizer at 0; opening `tree`'s secret at `N + FORS_OPENING_SIZE * tree` and
+its path node `z` at `N + N * z` after that; layer `layer`'s counter at `layer_offset(layer)` and its
+chain value `i` at `COUNTER_LEN + N * i` after that; and builds `paths` by `from_fn` over its `H`
+nodes, node `node` being level `node - path_range(layer).start` of the path of its layer
+`layer = path_layer(node)`, read at `COUNTER_LEN + V * N + N * level` after the layer's start. Every
+node is in one layer's range, so none keeps the zero the source's array starts with. The closures
+capture the bytes by shared reference. Added here: `at`, the `L` bytes from an offset (the slice the
+source's `take` gives, through the same `try_into().unwrap()`); `layer_offset`, the randomizer, the
+FORS openings and `layer_sig_size` of every layer below, which are the terms of `SIG_SIZE` in order;
+`path_layer`, the first layer whose `path_range` ends past the node, the ranges following one
+another from 0. The source's `debug_assert_eq!(at, SIG_SIZE)`, that the cursor ends where the
+signature does, becomes `debug_assert_eq!(layer_offset(LAYERS), SIG_SIZE)`, the offset after the last
+layer. `LeanSphincsPublicKey::from_bytes` is not changed: it extracts as written. No tool issue is
+filed for the Aeneas failures.
+Tests: from_bytes_by_offsets_matches_the_cursor (`from_bytes` has no branch, and no failure on an
+array of `SIG_SIZE` bytes), against `from_bytes` copied from the source, on four byte strings from a
+xorshift generator, each checked to tell every field from every other: no two 16-byte windows are
+equal, and each layer's 4-byte counter, read forwards, is found nowhere else in the bytes, forwards
+or backwards (so it is not its own reversal, nor another layer's counter in either byte order). The
+same signature; `to_bytes` of it gives the bytes back; `at` against the slice the source's `take`
+gives, at every offset, for 16 bytes and for 4; `layer_offset` at 0 to `LAYERS` against where a
+cursor moved as the source's stands, and `SIG_SIZE` at `LAYERS`; `path_layer` at every node against
+the one layer whose `path_range` holds it. The tests run with `--release`, which compiles
+`debug_assert_eq!` out: what it asserts is what the test's `layer_offset(LAYERS)` line checks.
+mutation: the randomizer read at `N` -> it fails; the FORS secret one value early
+(`FORS_OPENING_SIZE * tree`) -> it fails; the FORS path in reverse order (`N * (FORS_HEIGHT - 1 - z)`)
+-> it fails; the counter little endian (`from_le_bytes`) -> it fails; the counter of the layer
+opposite (`layer_offset(LAYERS - 1 - layer)`) -> it fails; the chain values without the counter's
+length (`layer_offset(layer) + N * i`) -> it fails; the path one value early (`(V - 1) * N`) -> it
+fails; the path's level not counted from the layer's start (`N * node`) -> it fails, by a panic
+past the end of the bytes; `path_layer` with `<` for `<=` -> it fails; `layer_offset`'s sum from
+layer 1 (`1..layer`) -> it fails; `layer_offset` without the randomizer -> it fails; `at` one byte
+late (`offset + 1`) -> it fails, by a panic at the signature's last value.
+
+diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
+index e5059c9..a26fa91 100644
+--- a/crates/lean_sphincs/src/scheme.rs
++++ b/crates/lean_sphincs/src/scheme.rs
+@@ -127,28 +127,21 @@ impl LeanSphincsSignature {
+     }
+ 
+     pub fn from_bytes(bytes: &[u8; SIG_SIZE]) -> Self {
+-        let mut at = 0;
+-        let mut take = |len: usize| {
+-            at += len;
+-            &bytes[at - len..at]
+-        };
+-        let randomizer = take(N).try_into().unwrap();
+-        let fors = core::array::from_fn(|_| ForsTreeOpening {
+-            secret: take(N).try_into().unwrap(),
+-            path: core::array::from_fn(|_| take(N).try_into().unwrap()),
++        let randomizer = at(bytes, 0);
++        let fors = core::array::from_fn(|tree| ForsTreeOpening {
++            secret: at(bytes, N + FORS_OPENING_SIZE * tree),
++            path: core::array::from_fn(|z| at(bytes, N + FORS_OPENING_SIZE * tree + N + N * z)),
+         });
+-        let mut paths = [[0; N]; H];
+-        let layers = core::array::from_fn(|layer| {
+-            let signed = LayerSignature {
+-                counter: u32::from_be_bytes(take(COUNTER_LEN).try_into().unwrap()),
+-                wots: core::array::from_fn(|_| take(N).try_into().unwrap()),
+-            };
+-            for node in &mut paths[path_range(layer)] {
+-                *node = take(N).try_into().unwrap();
+-            }
+-            signed
++        let layers = core::array::from_fn(|layer| LayerSignature {
++            counter: u32::from_be_bytes(at(bytes, layer_offset(layer))),
++            wots: core::array::from_fn(|i| at(bytes, layer_offset(layer) + COUNTER_LEN + N * i)),
+         });
+-        debug_assert_eq!(at, SIG_SIZE);
++        let paths = core::array::from_fn(|node| {
++            let layer = path_layer(node);
++            let level = node - path_range(layer).start;
++            at(bytes, layer_offset(layer) + COUNTER_LEN + V * N + N * level)
++        });
++        debug_assert_eq!(layer_offset(LAYERS), SIG_SIZE);
+         Self {
+             randomizer,
+             fors,
+@@ -158,6 +151,30 @@ impl LeanSphincsSignature {
+     }
+ }
+ 
++/// The `L` bytes of `bytes` from `offset`.
++fn at<const L: usize>(bytes: &[u8], offset: usize) -> [u8; L] {
++    bytes[offset..offset + L].try_into().unwrap()
++}
++
++/// Where layer `layer` starts in a signature's bytes: after the randomizer, the FORS openings and every layer below
++/// it. At `LAYERS`, where the signature ends.
++fn layer_offset(layer: usize) -> usize {
++    let mut offset = N + FORS_TREES * FORS_OPENING_SIZE;
++    for below in 0..layer {
++        offset += layer_sig_size(LAYER_HEIGHTS[below]);
++    }
++    offset
++}
++
++/// The layer whose path holds node `node` of a signature's path nodes: the first whose [`path_range`] ends past it.
++fn path_layer(node: usize) -> usize {
++    let mut layer = 0;
++    while path_range(layer).end <= node {
++        layer += 1;
++    }
++    layer
++}
++
+ /// The index and the FORS leaves a digest spells (FIPS 205 Algorithm 19): the
+ /// first [`MD_BYTES`] give each tree's leaf, `a` bits a tree most significant
+ /// first (`base_2b`), the next [`TREE_INDEX_BYTES`] the tree, and the last
+@@ -291,7 +308,9 @@ pub fn tree_fold(
+ 
+ /// [`tree_fold`] with nothing watching.
+ fn tree_root(pk_seed: &PkSeed, key: &OtsKey, leaf: Digest, path: &[Digest]) -> Digest {
+-    keccak256::path_root(leaf, key.leaf as usize, path, |z, j, pair| node(pk_seed, key, z, j, pair))
++    keccak256::path_root(leaf, key.leaf as usize, path, |z, j, pair| {
++        node(pk_seed, key, z, j, pair)
++    })
+ }
+ 
+ /// verifies a signature for a given message and public key
+@@ -414,4 +433,124 @@ mod tests {
+             assert!(!verify_with_visitors(pk, message, signature), "case {case}");
+         }
+     }
++
++    /// `LeanSphincsSignature::from_bytes` as the source has it: every field taken off the one cursor, in order.
++    fn signature_from_bytes_with_a_cursor(bytes: &[u8; SIG_SIZE]) -> LeanSphincsSignature {
++        let mut at = 0;
++        let mut take = |len: usize| {
++            at += len;
++            &bytes[at - len..at]
++        };
++        let randomizer = take(N).try_into().unwrap();
++        let fors = core::array::from_fn(|_| ForsTreeOpening {
++            secret: take(N).try_into().unwrap(),
++            path: core::array::from_fn(|_| take(N).try_into().unwrap()),
++        });
++        let mut paths = [[0; N]; H];
++        let layers = core::array::from_fn(|layer| {
++            let signed = LayerSignature {
++                counter: u32::from_be_bytes(take(COUNTER_LEN).try_into().unwrap()),
++                wots: core::array::from_fn(|_| take(N).try_into().unwrap()),
++            };
++            for node in &mut paths[path_range(layer)] {
++                *node = take(N).try_into().unwrap();
++            }
++            signed
++        });
++        debug_assert_eq!(at, SIG_SIZE);
++        LeanSphincsSignature {
++            randomizer,
++            fors,
++            layers,
++            paths,
++        }
++    }
++
++    /// Where the source's cursor stands when it comes to each layer, and where it ends: `LAYERS + 1` offsets.
++    fn layer_offsets_of_the_cursor() -> [usize; LAYERS + 1] {
++        let mut at = N;
++        for _ in 0..FORS_TREES {
++            at += N;
++            for _ in 0..FORS_HEIGHT {
++                at += N;
++            }
++        }
++        let mut offsets = [0; LAYERS + 1];
++        for layer in 0..LAYERS {
++            offsets[layer] = at;
++            at += COUNTER_LEN;
++            for _ in 0..V {
++                at += N;
++            }
++            for _ in path_range(layer) {
++                at += N;
++            }
++        }
++        offsets[LAYERS] = at;
++        offsets
++    }
++
++    /// Signature bytes, a xorshift generator's, that tell every field from every other: no two 16-byte windows are
++    /// equal, so a value read at any other offset is another value; and each layer's 4-byte counter, read forwards,
++    /// is found nowhere else in the bytes, read forwards or backwards, so a counter read at another offset, from
++    /// another layer or in the other byte order is another number.
++    fn distinct_bytes(salt: u32) -> [u8; SIG_SIZE] {
++        let mut state = salt;
++        let bytes: [u8; SIG_SIZE] = core::array::from_fn(|_| {
++            state ^= state << 13;
++            state ^= state >> 17;
++            state ^= state << 5;
++            (state >> 24) as u8
++        });
++        let mut windows: Vec<&[u8]> = bytes.windows(N).collect();
++        windows.sort_unstable();
++        assert!(windows.windows(2).all(|pair| pair[0] != pair[1]), "a repeated window");
++        for offset in &layer_offsets_of_the_cursor()[..LAYERS] {
++            let counter = &bytes[*offset..offset + COUNTER_LEN];
++            let backwards: Vec<u8> = counter.iter().rev().copied().collect();
++            assert_ne!(counter, backwards, "a counter that reads the same in both byte orders");
++            for (other, window) in bytes.windows(COUNTER_LEN).enumerate() {
++                assert!(
++                    other == *offset || window != counter,
++                    "the counter at {offset} is also at {other}"
++                );
++                assert_ne!(window, backwards, "the counter at {offset} is at {other}, backwards");
++            }
++        }
++        bytes
++    }
++
++    /// `LeanSphincsSignature::from_bytes`, by offsets, against the source's, by a cursor, on bytes that tell every
++    /// field from every other; and against `to_bytes`, which puts every field back where it was read. `at`
++    /// against the slice the source's `take` gives, at every offset, for a value and for a counter.
++    /// `layer_offset` against where the source's cursor stands at each layer and at the end. `path_layer`
++    /// against the layer whose `path_range` holds the node, for every node.
++    #[test]
++    fn from_bytes_by_offsets_matches_the_cursor() {
++        for salt in [1, 2, 3, 4] {
++            let bytes = distinct_bytes(salt);
++            let signature = LeanSphincsSignature::from_bytes(&bytes);
++            assert_eq!(signature, signature_from_bytes_with_a_cursor(&bytes), "salt {salt}");
++            assert_eq!(signature.to_bytes(), bytes, "salt {salt}");
++            for offset in 0..=SIG_SIZE - N {
++                let want: Digest = bytes[offset..offset + N].try_into().unwrap();
++                assert_eq!(at::<N>(&bytes, offset), want, "offset {offset}");
++            }
++            for offset in 0..=SIG_SIZE - COUNTER_LEN {
++                let want: [u8; COUNTER_LEN] = bytes[offset..offset + COUNTER_LEN].try_into().unwrap();
++                assert_eq!(at::<COUNTER_LEN>(&bytes, offset), want, "offset {offset}");
++            }
++        }
++
++        let offsets = layer_offsets_of_the_cursor();
++        for layer in 0..=LAYERS {
++            assert_eq!(layer_offset(layer), offsets[layer], "layer {layer}");
++        }
++        assert_eq!(offsets[LAYERS], SIG_SIZE);
++
++        for node in 0..H {
++            let layers: Vec<usize> = (0..LAYERS).filter(|&layer| path_range(layer).contains(&node)).collect();
++            assert_eq!(layers, [path_layer(node)], "node {node}");
++        }
++    }
+ }
