@@ -4,12 +4,12 @@ The Rust crates that declare a scenario are translated to Lean by [hax](https://
 
 ## What is proved
 
-Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis; leanXMSS's also on raw bytes, through the crate's `from_bytes`:
+Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis; and on raw bytes too, through each crate's `from_bytes`:
 
 | crate | theorem | package |
 | --- | --- | --- |
 | `lean_xmss` | `lean_xmss.scheme.verify pk m sig = ok (LeanXmss.verifyWithKeccak ..)` (`formal/Statement/LeanXmss.lean`); and `from_bytes` of a key and of a signature, then `verify`, is `LeanXmss.verifyWithKeccak` of the bytes as [`proofs/wire`](proofs/wire/README.md) decodes them | [`proofs/lean_xmss`](proofs/lean_xmss/README.md) |
-| `lean_sphincs` | `lean_sphincs.scheme.verify pk m sig = ok (Sphincs.verifyWithKeccak ..)` (`formal/Statement/LeanSphincs.lean`) | [`proofs/lean_sphincs`](proofs/lean_sphincs/README.md) |
+| `lean_sphincs` | `lean_sphincs.scheme.verify pk m sig = ok (Sphincs.verifyWithKeccak ..)` (`formal/Statement/LeanSphincs.lean`); and `from_bytes` of a key and of a signature, then `verify`, is `Sphincs.verifyWithKeccak` of the bytes as [`proofs/wire`](proofs/wire/README.md) decodes them | [`proofs/lean_sphincs`](proofs/lean_sphincs/README.md) |
 | `keccak256` | `keccak256::Hasher` computes the statement's Keccak-256, down to Keccak-f[1600]; and that Keccak-256 is FIPS 202's, through [hash-specs](https://github.com/Verified-zkEVM/hash-specs) | [`proofs/keccak256`](proofs/keccak256/README.md) |
 
 `proofs/wire` (`Wire`) is not about an extraction: it holds the byte decoders, definitions over the statement alone, that these theorems and the ones about the compiled verifiers are stated over.
