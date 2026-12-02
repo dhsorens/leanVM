@@ -1,0 +1,6 @@
+'Wire.leNatBytes' does not depend on any axioms
+'Wire.sliceBytes' does not depend on any axioms
+'Wire.Xmss.decodePk' does not depend on any axioms
+'Wire.Xmss.decodeMsg' does not depend on any axioms
+'Wire.Xmss.sigByteLayerOff' does not depend on any axioms
+'Wire.Xmss.decodeSig' depends on axioms: [propext]
