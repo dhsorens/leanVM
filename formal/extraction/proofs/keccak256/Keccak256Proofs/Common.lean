@@ -167,10 +167,8 @@ theorem littleEndianBytes_toDigest (a : Array Std.U8 16#usize) :
     littleEndianBytes 16 (toDigest a) = bytes a.val :=
   littleEndianBytes_leNat 16 _ (by simp)
 
-/-- **A Rust message's bytes are the little-endian bytes of the statement's message.** -/
-theorem littleEndianBytes_toMessage (a : Array Std.U8 32#usize) :
-    littleEndianBytes 32 (toMessage a) = bytes a.val :=
-  littleEndianBytes_leNat 32 _ (by simp)
+/-- **A Rust message's bytes are the statement's message's.** -/
+theorem toMessage_bytes (a : Array Std.U8 32#usize) : (toMessage a).bytes.toList = bytes a.val := rfl
 
 /-- An equality of bit vectors built from shifts and truncations, bit by bit: checked by the
 kernel, with no SAT certificate to trust. -/

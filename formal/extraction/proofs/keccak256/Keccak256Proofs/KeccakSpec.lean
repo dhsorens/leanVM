@@ -30,14 +30,14 @@ theorem rot_eq (x : UInt64) (n : ℕ) (hn : n < 64) :
     change x = x <<< 0 ||| x >>> 0
     simp
   · congr 2
-    interval_cases n <;> decide
+    have h : ∀ n : Fin 64, (64 - n.val).toUInt64 = 64 - n.val.toUInt64 := by decide
+    exact h ⟨n, hn⟩
 
 theorem rot_rho (x : UInt64) (i : ℕ) (hi : i < 25) :
     Keccak.rot x (keccakRho.getD i 0) = UInt64.rotl x (Fast.rhoRotations.getD i 0) := by
-  rw [rot_eq]
-  · congr 1
-    interval_cases i <;> decide
-  · interval_cases i <;> decide
+  have h : ∀ i : Fin 25, (keccakRho.getD i.val 0).toUInt64 = Fast.rhoRotations.getD i.val 0 ∧
+      keccakRho.getD i.val 0 < 64 := by decide
+  rw [rot_eq _ _ (h ⟨i, hi⟩).2, (h ⟨i, hi⟩).1]
 
 theorem lane_eq (a : KeccakState) (i : ℕ) : Keccak.lane a i = Fast.lane a.toArray i := rfl
 
@@ -85,8 +85,10 @@ theorem rhoPi_eq (a : KeccakState) :
         List.getElem_range]
       rw [Fast.rho, Equiv.lane_tabulate _ _ _ hj]
     refine Eq.trans ?_ hR.symm
-    interval_cases i <;>
-      simp [List.range, List.range.loop, keccakPi, -List.getD_eq_getElem?_getD, rot_rho, lane_eq]
+    iterate 25
+      rcases i with _ | i
+      · simp [List.range, List.range.loop, keccakPi, -List.getD_eq_getElem?_getD, rot_rho, lane_eq]
+    omega
 
 theorem chi_eq (b : KeccakState) :
     (Vector.ofFn fun i : Fin 25 ↦
@@ -110,7 +112,7 @@ theorem iota_eq (a : KeccakState) (ir : ℕ) :
 
 theorem round_eq (a : KeccakState) (ir : ℕ) :
     (Keccak.round a (Fast.roundConstantWords.getD ir 0)).toArray = Fast.round a.toArray ir := by
-  unfold Keccak.round Fast.round
+  unfold Keccak.round Keccak.linear Fast.round
   simp only
   rw [iota_eq, chi_eq, rhoPi_eq, theta_eq]
 

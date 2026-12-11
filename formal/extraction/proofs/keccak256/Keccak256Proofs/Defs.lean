@@ -39,7 +39,7 @@ def leNat (l : List UInt8) : Nat := l.foldr (fun b acc ↦ b.toNat + 256 * acc) 
 def toDigest (a : Array Std.U8 16#usize) : Digest := BitVec.ofNat 128 (leNat (bytes a.val))
 
 /-- A Rust message, `[u8; 32]`, as the statement's. -/
-def toMessage (a : Array Std.U8 32#usize) : Message := BitVec.ofNat 256 (leNat (bytes a.val))
+def toMessage (a : Array Std.U8 32#usize) : Message := ⟨⟨(bytes a.val).toArray, by simp [bytes]⟩⟩
 
 /-! ## The permutation and the hasher -/
 

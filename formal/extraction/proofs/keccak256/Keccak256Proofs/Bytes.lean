@@ -311,19 +311,7 @@ theorem toDigest_inj {a b : Array Std.U8 16#usize} (h : toDigest a = toDigest b)
   exact (Array.eq_iff a b).mpr (bytes_inj (leNat_inj _ _ (by rw [ha, hb]) hn))
 
 /-- Distinct Rust messages are distinct statement messages. -/
-theorem toMessage_inj {a b : Array Std.U8 32#usize} (h : toMessage a = toMessage b) : a = b := by
-  have ha : (bytes a.val).length = 32 := by simp [bytes]
-  have hb : (bytes b.val).length = 32 := by simp [bytes]
-  have e : (256 : ℕ) ^ 32 = 2 ^ 256 := by norm_num
-  have la := leNat_lt (bytes a.val)
-  have lb := leNat_lt (bytes b.val)
-  rw [ha, e] at la
-  rw [hb, e] at lb
-  have hn : leNat (bytes a.val) = leNat (bytes b.val) := by
-    have h' : BitVec.ofNat 256 (leNat (bytes a.val)) = BitVec.ofNat 256 (leNat (bytes b.val)) := h
-    have := congrArg BitVec.toNat h'
-    simp only [BitVec.toNat_ofNat] at this
-    rwa [Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb] at this
-  exact (Array.eq_iff a b).mpr (bytes_inj (leNat_inj _ _ (by rw [ha, hb]) hn))
+theorem toMessage_inj {a b : Array Std.U8 32#usize} (h : toMessage a = toMessage b) : a = b :=
+  (Array.eq_iff a b).mpr (bytes_inj (congrArg (·.bytes.toList) h))
 
 end Keccak256Proofs

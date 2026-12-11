@@ -57,7 +57,7 @@ theorem path_root_fold {T1 : Type}
     (hcall : ∀ (z j : Std.Usize) (ch : Array (Array Std.U8 16#usize) 2#usize), 1 ≤ z.val →
       z.val ≤ path.length → j.val ≤ e.val → ∃ r, inst.call nd (z, j, ch) = ok r ∧
         toDigest r = nodeS (z.val - 1) j.val (bytes ((ch.val.map Array.val).flatten)))
-    (hlen : path.length ≤ 16) :
+    (hlen : path.length ≤ 32) :
     ∃ r, keccak256.path_root inst leaf e path nd = ok r ∧
       toDigest r = foldId nodeS e.val (fun z => toDigest path.val[z]!) path.length (toDigest leaf) := by
   apply WP.spec_imp_exists
@@ -85,17 +85,18 @@ theorem path_root_fold {T1 : Type}
       simp only [lift, ite_ok, Aeneas.Std.bind_ok]
       step as ⟨i2, hi2⟩
       step as ⟨i3, hi3⟩
-      · have := numBits_ge; omega
       obtain ⟨r, hr, hv⟩ := hcall i2 i3
         (if i0 &&& 1#usize = 0#usize then Array.make 2#usize [cur, sib] (by rfl)
           else Array.make 2#usize [sib, cur] (by rfl)) (by omega) (by omega)
-        (by rw [hi3]; exact Nat.shiftRight_le _ _)
+        (by rw [hi3, hi0]; exact Nat.le_trans (Nat.shiftRight_le _ _) (Nat.shiftRight_le _ _))
       rw [hr]
       simp only [Aeneas.Std.bind_ok, WP.spec_ok]
       refine ⟨trivial, by omega, ?_, by omega⟩
       rw [hv, hs, foldId_succ, ← hcur]
       have h1 : i2.val - 1 = i.val := by omega
-      have h3 : i3.val = e.val / 2 ^ (i.val + 1) := by rw [hi3, hi2, Nat.shiftRight_eq_div_pow]
+      have h3 : i3.val = e.val / 2 ^ (i.val + 1) := by
+        rw [hi3, hi0, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul,
+          ← Nat.pow_succ]
       have hsibv : toDigest (path.val[i.val]!) = toDigest sib := by
         rw [getElem!_pos path.val i.val hil]; subst sib; rfl
       rw [h1, h3, hsibv]
