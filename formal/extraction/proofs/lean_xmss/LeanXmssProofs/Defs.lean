@@ -1,6 +1,6 @@
 import LeanXmss
 import Statement.LeanXmss
-import Keccak256Proofs.Defs
+import Keccak256Proofs.Common
 
 /-!
 # What is proved about the extraction of `crates/lean_xmss`, stated
@@ -22,25 +22,65 @@ open Keccak256Proofs
 
 namespace LeanXmssProofs
 
-/-! ## Keys and signatures -/
+/-! ## Keys and signatures
 
-/-- The Rust public key as the statement's: the root, then the public parameter. -/
-def toPublicKey (pk : lean_xmss.scheme.LeanXmssPublicKey) : HashSig.PublicKey :=
+The statement's public key and signature are their bytes (`LeanXmss.PublicKey`,
+`LeanXmss.Signature`), which its verification reads field by field (`PublicKey.fields`,
+`Signature.fields`). A Rust key or signature, a struct of parsed fields, stands for the bytes its
+`to_bytes` writes; `Verify.lean` proves that the statement reads the Rust fields back out of them
+(`toPublicKey_fields`, `toSignature_fields`), and `Bytes.lean` that what `from_bytes` parses
+stands for the bytes it was given. -/
+
+/-- The 32 bytes of a Rust public key: the root, then the public parameter. -/
+def publicKeyBytes (pk : lean_xmss.scheme.LeanXmssPublicKey) : List UInt8 :=
+  bytes pk.merkle_root.val ++ bytes pk.public_param.val
+
+theorem publicKeyBytes_length (pk : lean_xmss.scheme.LeanXmssPublicKey) :
+    (publicKeyBytes pk).length = 32 := by
+  simp [publicKeyBytes, bytes]
+
+/-- The Rust public key as the statement's: its 32 bytes. -/
+def toPublicKey (pk : lean_xmss.scheme.LeanXmssPublicKey) : LeanXmss.PublicKey :=
+  ⟨⟨(publicKeyBytes pk).toArray, by simpa using publicKeyBytes_length pk⟩⟩
+
+/-- The Rust public key's fields as the statement's: the root, then the public parameter. -/
+def toPublicKeyFields (pk : lean_xmss.scheme.LeanXmssPublicKey) : PublicKeyFields :=
   ⟨toDigest pk.merkle_root, toDigest pk.public_param⟩
-
-/-- One layer's signature as the statement's: the randomizer, the chain values, the path. -/
-def toLayerSignature (s : lean_xmss.scheme.LayerSignature) : LeanXmss.LayerSignature :=
-  ⟨toDigest s.randomizer, fun i ↦ toDigest s.chain_values.val[i.val]!,
-    fun z ↦ toDigest s.path.val[z.val]!⟩
 
 /-- A Rust leaf index, a `u32`, as the statement's. -/
 def toLeafIndex (i : Std.U32) : LeafIndex := ⟨i.val, i.hBounds⟩
 
-/-- The Rust signature as the statement's: the leaf index, the bottom layer's signature at layer
-`0` and the top layer's at layer `1`. -/
+/-- The Rust signature's fields as the statement's: the leaf index, the randomizer, the chain
+values, the path. -/
+def toSignatureFields (sig : lean_xmss.scheme.LeanXmssSignature) : SignatureFields :=
+  ⟨toLeafIndex sig.leaf_index, toDigest sig.randomizer,
+    fun i ↦ toDigest sig.chain_values.val[i.val]!, fun z ↦ toDigest sig.path.val[z.val]!⟩
+
+/-- The 1556 bytes of a Rust signature: the leaf index, 4 bytes little endian, the randomizer, the
+64 chain values, then the 32 path nodes. -/
+def signatureBytes (sig : lean_xmss.scheme.LeanXmssSignature) : List UInt8 :=
+  littleEndianBytes 4 (BitVec.ofNat 32 sig.leaf_index.val) ++ bytes sig.randomizer.val ++
+    bytes ((sig.chain_values.val.map Array.val).flatten) ++
+    bytes ((sig.path.val.map Array.val).flatten)
+
+theorem signatureBytes_length (sig : lean_xmss.scheme.LeanXmssSignature) :
+    (signatureBytes sig).length = 1556 := by
+  simp only [signatureBytes, bytes, littleEndianBytes, List.length_append, List.length_map,
+    List.length_ofFn, flat_length]
+  simp
+
+/-- The Rust signature as the statement's: its 1556 bytes. -/
 def toSignature (sig : lean_xmss.scheme.LeanXmssSignature) : LeanXmss.Signature :=
-  ⟨toLeafIndex sig.leaf_index,
-    fun l ↦ if l.val = 0 then toLayerSignature sig.bottom else toLayerSignature sig.top⟩
+  ⟨⟨(signatureBytes sig).toArray, List.size_toArray.trans (signatureBytes_length sig)⟩⟩
+
+/-- 32 Rust bytes as the statement's public key of those bytes. -/
+def publicKeyOfBytes (b : Array Std.U8 32#usize) : LeanXmss.PublicKey :=
+  ⟨⟨(bytes b.val).toArray, by simp [bytes]⟩⟩
+
+/-- 1556 Rust bytes as the statement's signature of those bytes. -/
+def signatureOfBytes (b : Array Std.U8 1556#usize) : LeanXmss.Signature :=
+  ⟨⟨(bytes b.val).toArray, List.size_toArray.trans (by simp [bytes, signatureByteCount,
+    chainCount, logLifetime])⟩⟩
 
 /-- hax's `Option` as Lean's. -/
 def ofOption {α : Type} : core.option.Option α → Option α

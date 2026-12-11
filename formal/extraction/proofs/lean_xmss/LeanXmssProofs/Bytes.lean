@@ -1,17 +1,16 @@
 import LeanXmssProofs.Theorem
-import Wire
 
 /-!
 # The byte parsers
 
-The crate's `from_bytes` of a public key and of a signature, as extracted, read their bytes the
-way the decoders of `Wire.Xmss` do (`../wire`): each returns on every input of its length, and what
-it returns stands for (`toPublicKey`, `toSignature`) the decoded value. With the theorem about
-`verify` (`Theorem.lean`), the extracted verifier on raw bytes is the statement's verification of
-the decoded bytes, `verify_bytes_eq_verifyWithKeccak`.
+The crate's `from_bytes` of a public key and of a signature, as extracted, return on every input
+of their length, and what they return stands for (`toPublicKey`, `toSignature`) the bytes they
+were given: the statement's key and signature are their bytes (`formal/Statement/LeanXmss.lean`).
+With the theorem about `verify` (`Theorem.lean`), the extracted verifier on raw bytes is the
+statement's verification of those bytes, `verify_bytes_eq_verifyWithKeccak`.
 
-`LeanXmssPublicKey::from_bytes`, `LeanXmssSignature::from_bytes` and `take` are extracted as
-written; `LayerSignature::read` as the crate's patch 02 rewrites it, by offsets. `take` rests on a
+`LeanXmssPublicKey::from_bytes` and `take` are extracted as written;
+`LeanXmssSignature::from_bytes` as the crate's patch 02 rewrites it, by offsets. `take` rests on a
 hand-written model of `split_first_chunk` (`CoreModelsExt/Slices.lean`).
 -/
 
@@ -54,24 +53,48 @@ theorem at_spec (L : Std.Usize) (s : Slice Std.U8) (offset : Std.Usize)
   simp only [scheme.at, hr, ha, Aeneas.Std.bind_ok]
   rfl
 
-/-- `LAYER_SIG_SIZE` is 1200. -/
-theorem layer_sig_size : LAYER_SIG_SIZE = ok 1200#usize := by
-  have h : LAYER_SIG_SIZE ⦃ r => r = 1200#usize ⦄ := by
-    unfold LAYER_SIG_SIZE
-    simp only [v_eq, Aeneas.Std.bind_ok]
-    unfold hash.N internals.RANDOMIZER_LEN internals.LAYER_HEIGHT
+/-! ## The signature's fields, by offsets -/
+
+/-- The chain values take `V * N = 1024` bytes. -/
+theorem chain_values_size : (64#usize * hash.N : RustM Std.Usize) = ok 1024#usize := by
+  have h : (64#usize * hash.N : RustM Std.Usize) ⦃ r => r = 1024#usize ⦄ := by
+    unfold hash.N
     step*
   obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
   exact hr
 
-/-- The closure of a layer's chain values: chain `n`'s 16 bytes, after the randomizer. -/
-theorem read_chain_closure (s : Slice Std.U8) (hs : 1200 ≤ s.val.length) (n : Std.Usize)
-    (hn : n.val < 58) :
-    ∃ a, scheme.LayerSignature.read.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+/-- The path starts 1040 bytes after the leaf index. -/
+theorem path_offset :
+    (internals.RANDOMIZER_LEN + 1024#usize : RustM Std.Usize) = ok 1040#usize := by
+  have h : (internals.RANDOMIZER_LEN + 1024#usize : RustM Std.Usize) ⦃ r => r = 1040#usize ⦄ := by
+    unfold internals.RANDOMIZER_LEN
+    step*
+  obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
+  exact hr
+
+/-- The path takes `LOG_LIFETIME * N = 512` bytes. -/
+theorem path_size : (LOG_LIFETIME * hash.N : RustM Std.Usize) = ok 512#usize := by
+  have h : (LOG_LIFETIME * hash.N : RustM Std.Usize) ⦃ r => r = 512#usize ⦄ := by
+    unfold LOG_LIFETIME hash.N
+    step*
+  obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
+  exact hr
+
+/-- The fields after the leaf index take 1552 bytes. -/
+theorem fields_size : (1040#usize + 512#usize : RustM Std.Usize) = ok 1552#usize := by
+  have h : (1040#usize + 512#usize : RustM Std.Usize) ⦃ r => r = 1552#usize ⦄ := by
+    step*
+  obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
+  exact hr
+
+/-- The closure of the chain values: chain `n`'s 16 bytes, after the randomizer. -/
+theorem chain_value_closure (s : Slice Std.U8) (hs : 1552 ≤ s.val.length) (n : Std.Usize)
+    (hn : n.val < 64) :
+    ∃ a, scheme.LeanXmssSignature.from_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
       s n = ok (a, s) ∧ a.val = (s.val.drop (16 + 16 * n.val)).take 16 := by
-  have h : scheme.LayerSignature.read.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+  have h : scheme.LeanXmssSignature.from_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
       s n ⦃ r => r.2 = s ∧ r.1.val = (s.val.drop (16 + 16 * n.val)).take 16 ⦄ := by
-    unfold scheme.LayerSignature.read.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+    unfold scheme.LeanXmssSignature.from_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
       hash.N internals.RANDOMIZER_LEN
     step*
     obtain ⟨a, ha, hav⟩ := at_spec 16#usize s i1 (by
@@ -83,15 +106,15 @@ theorem read_chain_closure (s : Slice Std.U8) (hs : 1200 ≤ s.val.length) (n : 
   cases hc
   exact ⟨a, hr, ha⟩
 
-/-- The closure of a layer's path: node `n`'s 16 bytes, after the randomizer and the 58 chain
+/-- The closure of the path: node `n`'s 16 bytes, after the randomizer and the 64 chain
 values. -/
-theorem read_path_closure (s : Slice Std.U8) (hs : 1200 ≤ s.val.length) (n : Std.Usize)
-    (hn : n.val < 16) :
-    ∃ a, scheme.LayerSignature.read.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
-      s n = ok (a, s) ∧ a.val = (s.val.drop (944 + 16 * n.val)).take 16 := by
-  have h : scheme.LayerSignature.read.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
-      s n ⦃ r => r.2 = s ∧ r.1.val = (s.val.drop (944 + 16 * n.val)).take 16 ⦄ := by
-    unfold scheme.LayerSignature.read.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+theorem path_node_closure (s : Slice Std.U8) (hs : 1552 ≤ s.val.length) (n : Std.Usize)
+    (hn : n.val < 32) :
+    ∃ a, scheme.LeanXmssSignature.from_bytes.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+      s n = ok (a, s) ∧ a.val = (s.val.drop (1040 + 16 * n.val)).take 16 := by
+  have h : scheme.LeanXmssSignature.from_bytes.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
+      s n ⦃ r => r.2 = s ∧ r.1.val = (s.val.drop (1040 + 16 * n.val)).take 16 ⦄ := by
+    unfold scheme.LeanXmssSignature.from_bytes.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816.call_mut
     simp only [v_eq, Aeneas.Std.bind_ok]
     unfold hash.N internals.RANDOMIZER_LEN
     step*
@@ -100,66 +123,10 @@ theorem read_path_closure (s : Slice Std.U8) (hs : 1200 ≤ s.val.length) (n : S
       scalar_tac)
     rw [ha, Aeneas.Std.bind_ok]
     exact (WP.spec_ok _).2 ⟨rfl, by
-      rw [hav, show i4.val = 944 + 16 * n.val by scalar_tac]; rfl⟩
+      rw [hav, show i4.val = 1040 + 16 * n.val by scalar_tac]; rfl⟩
   obtain ⟨⟨a, c⟩, hr, hc, ha⟩ := WP.spec_imp_exists h
   cases hc
   exact ⟨a, hr, ha⟩
-
-/-- **`LayerSignature::read`** on at least 1200 bytes: the randomizer is the first 16, chain
-value `i` the 16 from `16 + 16 i`, path node `j` the 16 from `944 + 16 j`, and the rest is what
-follows the 1200. -/
-theorem read_spec (s : Slice Std.U8) (hs : 1200 ≤ s.val.length) :
-    ∃ layer rest, scheme.LayerSignature.read s = ok (layer, rest) ∧
-      rest.val = s.val.drop 1200 ∧
-      layer.randomizer.val = (s.val.drop 0).take 16 ∧
-      (∀ i < 58, (layer.chain_values.val[i]!).val = (s.val.drop (16 + 16 * i)).take 16) ∧
-      (∀ j < 16, (layer.path.val[j]!).val = (s.val.drop (944 + 16 * j)).take 16) := by
-  obtain ⟨rest, hrest, hrestv⟩ := slice_index_range_from s 1200#usize hs
-  obtain ⟨r, hr, hrv⟩ := at_spec 16#usize s 0#usize (by
-    show 0 + 16 ≤ s.val.length
-    omega)
-  obtain ⟨cv, hcv, hcvv⟩ := from_fn_pred 58#usize
-    scheme.LayerSignature.read.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816 s
-    (fun n a => a.val = (s.val.drop (16 + 16 * n)).take 16)
-    (fun i hi => read_chain_closure s hs i hi)
-  obtain ⟨path, hpath, hpathv⟩ := from_fn_pred 16#usize
-    scheme.LayerSignature.read.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816 s
-    (fun n a => a.val = (s.val.drop (944 + 16 * n)).take 16)
-    (fun i hi => read_path_closure s hs i hi)
-  refine ⟨⟨r, cv, path⟩, rest, ?_, hrestv, hrv, hcvv, hpathv⟩
-  simp only [scheme.LayerSignature.read, layer_sig_size, hrest, hr, hcv, hpath, Aeneas.Std.bind_ok]
-
-/-! ## Bytes read as the decoders read them -/
-
-/-- The decoders' little-endian number is the proofs'. -/
-theorem leNatBytes_eq (l : List UInt8) : Wire.leNatBytes l = leNat l := rfl
-
-/-- A digest read off Rust bytes at an offset is the decoders' 128-bit value at that offset. -/
-theorem toDigest_slice (a : Array Std.U8 16#usize) (l : List Std.U8) (off : ℕ)
-    (h : a.val = (l.drop off).take 16) :
-    toDigest a = BitVec.ofNat 128 (Wire.leNatBytes (Wire.sliceBytes (bytes l) off 16)) := by
-  rw [toDigest, h, leNatBytes_eq]
-  simp only [bytes, Wire.sliceBytes, List.map_take, List.map_drop]
-  rfl
-
-/-- A layer read off Rust bytes at an offset is the decoders' layer at that offset. -/
-theorem toLayerSignature_slice (layer : scheme.LayerSignature) (l : List Std.U8) (off : ℕ)
-    (hr : layer.randomizer.val = (l.drop off).take 16)
-    (hc : ∀ i < 58, (layer.chain_values.val[i]!).val = (l.drop (off + 16 + 16 * i)).take 16)
-    (hp : ∀ j < 16, (layer.path.val[j]!).val = (l.drop (off + 944 + 16 * j)).take 16) :
-    toLayerSignature layer =
-      { randomizer := BitVec.ofNat 128 (Wire.leNatBytes (Wire.sliceBytes (bytes l) off 16))
-        chainValues := fun i =>
-          BitVec.ofNat 128 (Wire.leNatBytes (Wire.sliceBytes (bytes l) (off + 16 + 16 * i.val) 16))
-        authenticationPath := fun j =>
-          BitVec.ofNat 128
-            (Wire.leNatBytes (Wire.sliceBytes (bytes l) (off + 944 + 16 * j.val) 16)) } := by
-  simp only [toLayerSignature, toDigest_slice _ l off hr]
-  congr 1
-  · funext i
-    exact toDigest_slice _ l _ (hc i.val i.isLt)
-  · funext j
-    exact toDigest_slice _ l _ (hp j.val j.isLt)
 
 /-! ## The public key -/
 
@@ -204,11 +171,11 @@ theorem try_from_16 (s : Slice Std.U8) (hs : s.val.length = 16) :
   simp only [hl, ↓reduceDIte]
   exact Aeneas.Std.bind_ok _ _
 
-/-- **The parser of a public key returns on every 32 bytes, and what it returns stands for the
-decoded key.** -/
+/-- **The parser of a public key returns on every 32 bytes, and what it returns stands for those
+bytes.** -/
 theorem publicKey_from_bytes (b : Array Std.U8 32#usize) :
     ∃ pk, lean_xmss.scheme.LeanXmssPublicKey.from_bytes b = ok pk ∧
-      toPublicKey pk = Wire.Xmss.decodePk (bytes b.val) := by
+      toPublicKey pk = publicKeyOfBytes b := by
   have hb : b.val.length = 32 := by simp
   obtain ⟨s, hs, hsv⟩ := array_index_range_to b 16#usize (by decide)
   obtain ⟨s1, hs1, hs1v⟩ := array_index_range_from b 16#usize (by decide)
@@ -217,18 +184,12 @@ theorem publicKey_from_bytes (b : Array Std.U8 32#usize) :
   refine ⟨⟨a, a1⟩, ?_, ?_⟩
   · unfold scheme.LeanXmssPublicKey.from_bytes hash.N
     simp only [hs, hs1, ha, ha1, core.result.Result.unwrap, Aeneas.Std.bind_ok]
-  · simp only [toPublicKey, Wire.Xmss.decodePk]
-    rw [toDigest_slice a b.val 0 (by rw [hav, hsv]; rfl),
-      toDigest_slice a1 b.val 16 (by rw [ha1v, hs1v, List.take_of_length_le (by simp [hb])]; rfl)]
-
-/-! ## The message -/
-
-/-- **A Rust message stands for the decoded message.** -/
-theorem toMessage_eq_decodeMsg (m : Array Std.U8 32#usize) :
-    toMessage m = Wire.Xmss.decodeMsg (bytes m.val) := by
-  have hm : (bytes m.val).length = 32 := by simp
-  rw [toMessage, Wire.Xmss.decodeMsg, leNatBytes_eq, Wire.sliceBytes, List.drop_zero,
-    List.take_of_length_le (by omega)]
+  · have hbytes : publicKeyBytes ⟨a, a1⟩ = bytes b.val := by
+      show bytes a.val ++ bytes a1.val = bytes b.val
+      rw [hav, hsv, ha1v, hs1v]
+      simp only [bytes, ← List.map_append]
+      exact congrArg _ (List.take_append_drop 16 b.val)
+    simp only [toPublicKey, publicKeyOfBytes, hbytes]
 
 /-! ## The signature -/
 
@@ -244,103 +205,92 @@ theorem u32_from_le_bytes_val (a : Array Std.U8 4#usize) :
   simp only [Aeneas.Std.core.num.U32.from_le_bytes, UScalar.val, BitVec.toNat_cast,
     fromLEBytes_toNat, h]
 
-/-- **The parser of a signature returns on every 2404 bytes, and what it returns stands for the
-decoded signature.** The parser's closing assertion, that no byte is left, holds. -/
-theorem signature_from_bytes (b : Array Std.U8 2404#usize) :
+/-- **The parser of a signature returns on every 1556 bytes, and what it returns stands for those
+bytes.** The parser's closing assertion, that no byte is left, holds. -/
+theorem signature_from_bytes (b : Array Std.U8 1556#usize) :
     ∃ sig, lean_xmss.scheme.LeanXmssSignature.from_bytes b = ok sig ∧
-      toSignature sig = Wire.Xmss.decodeSig (bytes b.val) := by
-  have hb : b.val.length = 2404 := by simp
+      toSignature sig = signatureOfBytes b := by
+  have hb : b.val.length = 1556 := by simp
   obtain ⟨rest, hrest, hrestv⟩ := array_index_range_full b
   obtain ⟨a, rest1, ha, hav, hrest1⟩ := take_spec 4#usize rest (by
     show 4 ≤ rest.val.length
     rw [hrestv, hb]; decide)
   have h4 : (4#usize).val = 4 := rfl
   rw [hrestv, h4] at hav hrest1
-  obtain ⟨bottom, rest2, hbottom, hrest2, hbr, hbc, hbp⟩ := read_spec rest1 (by
-    rw [hrest1, List.length_drop, hb]; decide)
-  obtain ⟨top, rest3, htop, hrest3, htr, htc, htp⟩ := read_spec rest2 (by
-    rw [hrest2, hrest1, List.length_drop, List.length_drop, hb])
-  rw [hrest2, hrest1] at htr htc htp hrest3
-  rw [hrest1] at hbr hbc hbp
-  simp only [List.drop_drop] at hbr hbc hbp htr htc htp hrest3
-  have hempty : core.slice.Slice.is_empty rest3 = ok true := by
-    have h0 : rest3.val.length = 0 := by rw [hrest3, List.length_drop, hb]
+  have hlen1 : rest1.val.length = 1552 := by rw [hrest1, List.length_drop, hb]
+  obtain ⟨rest2, hrest2, hrest2v⟩ := slice_index_range_from rest1 1552#usize (by
+    show 1552 ≤ rest1.val.length
+    omega)
+  obtain ⟨r, hr, hrv⟩ := at_spec 16#usize rest1 0#usize (by
+    show 0 + 16 ≤ rest1.val.length
+    omega)
+  obtain ⟨cv, hcv, hcvv⟩ := from_fn_pred 64#usize
+    scheme.LeanXmssSignature.from_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816 rest1
+    (fun n a => a.val = (rest1.val.drop (16 + 16 * n)).take 16)
+    (fun i hi => chain_value_closure rest1 (by omega) i hi)
+  obtain ⟨path, hpath, hpathv⟩ := from_fn_pred 32#usize
+    scheme.LeanXmssSignature.from_bytes.closure_1.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU816
+    rest1 (fun n a => a.val = (rest1.val.drop (1040 + 16 * n)).take 16)
+    (fun i hi => path_node_closure rest1 (by omega) i hi)
+  have hempty : core.slice.Slice.is_empty rest2 = ok true := by
+    have h0 : rest2.val.length = 0 := by
+      rw [hrest2v, List.length_drop, hlen1]
+      rfl
     simp [core.slice.Slice.is_empty, core.slice.Slice.len, rust_primitives.slice.slice_length,
       Slice.len, h0]
     rfl
-  refine ⟨⟨Aeneas.Std.core.num.U32.from_le_bytes a, bottom, top⟩, ?_, ?_⟩
-  · unfold scheme.LeanXmssSignature.from_bytes
-    have hle : core.num.U32.from_le_bytes a = ok (Aeneas.Std.core.num.U32.from_le_bytes a) := rfl
-    rw [hrest]
-    erw [Aeneas.Std.bind_ok]
-    rw [ha]
-    erw [Aeneas.Std.bind_ok]
-    show (do
-      let leaf_index ← core.num.U32.from_le_bytes a
-      let (bottom, rest2) ← scheme.LayerSignature.read rest1
-      let (top, rest3) ← scheme.LayerSignature.read rest2
-      let b ← core.slice.Slice.is_empty rest3
-      massert b
-      ok ({ leaf_index, bottom, top } : scheme.LeanXmssSignature)) = _
-    rw [hle, bind_tc_ok, hbottom, bind_tc_ok]
-    show (do
-      let (top, rest3) ← scheme.LayerSignature.read rest2
-      let b ← core.slice.Slice.is_empty rest3
-      massert b
-      ok ({ leaf_index := Aeneas.Std.core.num.U32.from_le_bytes a, bottom, top } :
-        scheme.LeanXmssSignature)) = _
-    rw [htop, bind_tc_ok]
-    show (do
-      let b ← core.slice.Slice.is_empty rest3
-      massert b
-      ok ({ leaf_index := Aeneas.Std.core.num.U32.from_le_bytes a, bottom, top } :
-        scheme.LeanXmssSignature)) = _
-    have hassert : massert (true = true) = ok () := rfl
-    rw [hempty, bind_tc_ok, hassert, bind_tc_ok]
-  · simp only [toSignature, Wire.Xmss.decodeSig]
-    congr 1
-    · apply Fin.ext
-      have hlt := leNat_lt (bytes a.val)
-      have hlen : (bytes a.val).length = 4 := by simp
-      rw [hlen] at hlt
-      show (Aeneas.Std.core.num.U32.from_le_bytes a).val =
-        Wire.leNatBytes (Wire.sliceBytes (bytes b.val) 0 4) % 2 ^ 32
-      rw [u32_from_le_bytes_val, leNatBytes_eq, Nat.mod_eq_of_lt (by
-        rw [Wire.sliceBytes, List.drop_zero, bytes, ← List.map_take, ← hav]
-        exact hlt), hav]
-      simp only [bytes, Wire.sliceBytes, List.map_take, List.drop_zero]
-    · funext l
-      obtain ⟨l, hl⟩ := l
-      have hl' : l = 0 ∨ l = 1 := by unfold layerCount at hl; omega
-      rcases hl' with rfl | rfl
-      · exact toLayerSignature_slice bottom b.val 4 hbr
-          (fun i hi => (hbc i hi).trans (by rw [Nat.add_assoc]))
-          (fun j hj => (hbp j hj).trans (by rw [Nat.add_assoc]))
-      · exact toLayerSignature_slice top b.val 1204 htr
-          (fun i hi => (htc i hi).trans
-            (by rw [show 4 + 1200 + (16 + 16 * i) = 1204 + 16 + 16 * i by omega]))
-          (fun j hj => (htp j hj).trans
-            (by rw [show 4 + 1200 + (944 + 16 * j) = 1204 + 944 + 16 * j by omega]))
+  have hle : core.num.U32.from_le_bytes a = ok (Aeneas.Std.core.num.U32.from_le_bytes a) := rfl
+  refine ⟨⟨Aeneas.Std.core.num.U32.from_le_bytes a, r, cv, path⟩, ?_, ?_⟩
+  · simp [scheme.LeanXmssSignature.from_bytes, hrest, ha, hle, v_eq, chain_values_size,
+      path_offset, path_size, fields_size, hrest2, hr, hcv, hpath, hempty, massert]
+  · have hcvl : cv.val.length = 64 := by simp
+    have hpl : path.val.length = 32 := by simp
+    have hidx : littleEndianBytes 4
+        (BitVec.ofNat 32 (Aeneas.Std.core.num.U32.from_le_bytes a).val) = bytes a.val := by
+      rw [u32_from_le_bytes_val]
+      exact littleEndianBytes_leNat 4 (bytes a.val) (by simp)
+    have hfc : (cv.val.map Array.val).flatten = (rest1.val.drop 16).take 1024 := by
+      rw [flatten_of_chunks Array.val 16 rest1.val cv.val 16
+        (fun i hi => hcvv i (by rw [hcvl] at hi; exact hi)), hcvl]
+    have hfp : (path.val.map Array.val).flatten = rest1.val.drop 1040 := by
+      rw [flatten_of_chunks Array.val 16 rest1.val path.val 1040
+        (fun i hi => hpathv i (by rw [hpl] at hi; exact hi)), hpl]
+      exact List.take_of_length_le (by rw [List.length_drop, hlen1])
+    have hsplit : rest1.val =
+        rest1.val.take 16 ++ ((rest1.val.drop 16).take 1024 ++ rest1.val.drop 1040) := by
+      conv_lhs => rw [← List.take_append_drop 16 rest1.val,
+        ← List.take_append_drop 1024 (rest1.val.drop 16), List.drop_drop]
+    have hbytes : signatureBytes ⟨Aeneas.Std.core.num.U32.from_le_bytes a, r, cv, path⟩ =
+        bytes b.val := by
+      show littleEndianBytes 4 (BitVec.ofNat 32 (Aeneas.Std.core.num.U32.from_le_bytes a).val) ++
+        bytes r.val ++ bytes ((cv.val.map Array.val).flatten) ++
+        bytes ((path.val.map Array.val).flatten) = bytes b.val
+      have hrv' : r.val = rest1.val.take 16 := hrv
+      rw [hidx, hfc, hfp, hrv', hav]
+      simp only [bytes, ← List.map_append, List.append_assoc]
+      refine congrArg _ ?_
+      rw [← hsplit, hrest1]
+      exact List.take_append_drop 4 b.val
+    simp only [toSignature, signatureOfBytes, hbytes]
 
 /-! ## Verification, on bytes -/
 
-/-- **The extracted verifier, on bytes, is the statement's verification of the decoded bytes**:
+/-- **The extracted verifier, on bytes, is the statement's verification of those bytes**:
 parsing the public key and the signature with the crate's `from_bytes`, then `verify`, returns on
-every input, and returns `LeanXmss.verifyWithKeccak` on what the decoders of `Wire.Xmss` read. -/
+every input, and returns `LeanXmss.verifyWithKeccak` on the key, the message and the signature
+that those bytes are. -/
 theorem verify_bytes_eq_verifyWithKeccak (pk : Array Std.U8 32#usize) (m : Array Std.U8 32#usize)
-    (sig : Array Std.U8 2404#usize) :
+    (sig : Array Std.U8 1556#usize) :
     (do let pk' ← lean_xmss.scheme.LeanXmssPublicKey.from_bytes pk
         let sig' ← lean_xmss.scheme.LeanXmssSignature.from_bytes sig
         lean_xmss.scheme.verify pk' m sig') =
-      ok (LeanXmss.verifyWithKeccak (Wire.Xmss.decodePk (bytes pk.val))
-        (Wire.Xmss.decodeMsg (bytes m.val)) (Wire.Xmss.decodeSig (bytes sig.val))) := by
+      ok (LeanXmss.verifyWithKeccak (publicKeyOfBytes pk) (toMessage m) (signatureOfBytes sig)) := by
   obtain ⟨pk', hpk, hpkv⟩ := publicKey_from_bytes pk
   obtain ⟨sig', hsig, hsigv⟩ := signature_from_bytes sig
   rw [hpk]
   erw [Aeneas.Std.bind_ok]
   rw [hsig]
   erw [Aeneas.Std.bind_ok]
-  rw [verify_eq_verifyWithKeccak, hpkv, hsigv, toMessage_eq_decodeMsg]
+  rw [verify_eq_verifyWithKeccak, hpkv, hsigv]
 
 end LeanXmssProofs
-

@@ -4,6 +4,7 @@ import LeanSphincsProofs.Digest
 import LeanSphincsProofs.Wots
 import LeanSphincsProofs.Trees
 import LeanSphincsProofs.Verify
+import LeanSphincsProofs.Fields
 
 /-!
 # The theorem
@@ -33,12 +34,23 @@ theorem verify_spec {π : KeccakState → KeccakState} (H : HasherSpec π) : Ver
     (wotsLeaf_spec H hasher_clone hth keyAdrs_spec adrsWord_spec)
     (treeRoot_spec hth treeAdrs_spec adrsWord_spec)
 
+/-- The same on the bytes the Rust key and signature stand for, whose fields the statement
+reads. -/
+theorem verify_bytes_spec {π : KeccakState → KeccakState} (H : HasherSpec π)
+    (pk : lean_sphincs.scheme.LeanSphincsPublicKey) (m : Array Std.U8 32#usize)
+    (sig : lean_sphincs.scheme.LeanSphincsSignature) :
+    lean_sphincs.scheme.verify pk m sig = ok (Id.run (Verification.verify (inId π)
+      (toPublicKey pk) (toMessage m) (toSignature sig))) := by
+  have h : lean_sphincs.scheme.verify pk m sig = ok (Id.run (Verification.verifyFields (inId π)
+      (toPublicKeyFields pk) (toMessage m) (toSignatureFields sig))) := verify_spec H pk m sig
+  rw [h, Verification.verify, toPublicKey_fields, toSignature_fields]
+
 /-- **The extracted `verify` is leanSPHINCS verification as deployed**, `Sphincs.verifyWithKeccak`,
 the function the end statement's unforgeability is about (`Statement/Theorems.lean`). -/
 theorem verify_eq_verifyWithKeccak (pk : lean_sphincs.scheme.LeanSphincsPublicKey)
     (m : Array Std.U8 32#usize) (sig : lean_sphincs.scheme.LeanSphincsSignature) :
     lean_sphincs.scheme.verify pk m sig =
       ok (verifyWithKeccak (toPublicKey pk) (toMessage m) (toSignature sig)) :=
-  verify_spec (hasherSpec_of_sponge spongeSpec) pk m sig
+  verify_bytes_spec (hasherSpec_of_sponge spongeSpec) pk m sig
 
 end LeanSphincsProofs

@@ -1,11 +1,13 @@
-import LeanXmssProofs.Common
+import LeanXmssProofs.Verify
 
 /-!
 # Distinct Rust inputs are distinct statement inputs
 
 `toPublicKey`, `toMessage` and `toSignature` (`Defs.lean`, `Keccak256Proofs.Defs`) lose nothing:
-each is injective. The theorem about `verify` does not use this; it is what makes "the statement's
-verdict on the values the arguments stand for" a statement about every Rust input separately.
+each is injective, since the statement reads the Rust fields back out of the bytes
+(`toPublicKey_fields`, `toSignature_fields`). The theorem about `verify` does not use this; it is
+what makes "the statement's verdict on the values the arguments stand for" a statement about every
+Rust input separately.
 -/
 
 open CoreModels Aeneas
@@ -19,9 +21,11 @@ namespace LeanXmssProofs
 
 theorem toPublicKey_inj {a b : scheme.LeanXmssPublicKey} (h : toPublicKey a = toPublicKey b) :
     a = b := by
+  have h' : toPublicKeyFields a = toPublicKeyFields b := by
+    rw [← toPublicKey_fields, ← toPublicKey_fields, h]
   obtain ⟨ra, pa⟩ := a
   obtain ⟨rb, pb⟩ := b
-  injection h with h1 h2
+  injection h' with h1 h2
   obtain rfl : ra = rb := toDigest_inj h1
   obtain rfl : pa = pb := toDigest_inj h2
   rfl
@@ -37,24 +41,17 @@ theorem digests_inj {N : Std.Usize} {a b : Array (Array Std.U8 16#usize) N}
   have := toDigest_inj (h i (by omega))
   rwa [getElem!_pos a.val i h1, getElem!_pos b.val i h2] at this
 
-theorem toLayerSignature_inj {a b : scheme.LayerSignature}
-    (h : toLayerSignature a = toLayerSignature b) : a = b := by
-  obtain ⟨ra, ca, pa⟩ := a
-  obtain ⟨rb, cb, pb⟩ := b
-  injection h with hr hc hp
+theorem toSignature_inj {a b : scheme.LeanXmssSignature} (h : toSignature a = toSignature b) :
+    a = b := by
+  have h' : toSignatureFields a = toSignatureFields b := by
+    rw [← toSignature_fields, ← toSignature_fields, h]
+  obtain ⟨ia, ra, ca, pa⟩ := a
+  obtain ⟨ib, rb, cb, pb⟩ := b
+  injection h' with hi hr hc hp
+  obtain rfl : ia = ib := (UScalar.eq_equiv _ _).2 (congrArg Fin.val hi)
   obtain rfl : ra = rb := toDigest_inj hr
   obtain rfl : ca = cb := digests_inj (fun i hi => congrFun hc ⟨i, hi⟩)
   obtain rfl : pa = pb := digests_inj (fun i hi => congrFun hp ⟨i, hi⟩)
-  rfl
-
-theorem toSignature_inj {a b : scheme.LeanXmssSignature} (h : toSignature a = toSignature b) :
-    a = b := by
-  obtain ⟨ia, ba, ta⟩ := a
-  obtain ⟨ib, bb, tb⟩ := b
-  injection h with hi hl
-  obtain rfl : ia = ib := (UScalar.eq_equiv _ _).2 (congrArg Fin.val hi)
-  obtain rfl : ba = bb := toLayerSignature_inj (congrFun hl bottomLayer)
-  obtain rfl : ta = tb := toLayerSignature_inj (congrFun hl topLayer)
   rfl
 
 end LeanXmssProofs

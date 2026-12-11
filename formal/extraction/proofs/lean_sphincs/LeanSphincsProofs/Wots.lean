@@ -345,8 +345,8 @@ theorem codeword_eq (a : Array Std.U8 16#usize) :
     rw [hxn n hn, digitU8_val]
     exact Nat.mod_lt _ (by decide))
   have hsum : s.val = digitSum (TargetSum.base2bDigits (toDigest a)) := by
-    rw [hsv, ← Fin.sum_univ_eq_sum_range (fun j => (x.val[j]!).val) 64]
-    exact Finset.sum_congr rfl (fun i _ => hdig i)
+    rw [hsv, ← sum_ofFn_range 64 (fun j => (x.val[j]!).val), digitSum]
+    exact congrArg (fun f : Fin 64 → ℕ => (List.ofFn f).sum) (funext fun i => hdig i)
   have hrun : wots.codeword a = ok (if s = 128#usize then some x else none) := by
     simp [wots.codeword, core.num.U128.from_be_bytes, rust_primitives.arithmetic.from_be_bytes_u128,
       hx, internals.V, hs, internals.TARGET_SUM, core.bool.Bool.then_some]

@@ -30,7 +30,7 @@ theorem layerHeights_getElem (i : ℕ) (h : i < internals.LAYER_HEIGHTS.val.leng
   have hv := layerHeights_val
   have h3 : i < 3 := by simpa [hv] using h
   simp only [hv]
-  interval_cases i <;> simp
+  rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2) with rfl | rfl | rfl <;> simp
 
 @[spec]
 theorem path_range_loop_spec (layer : Std.Usize) (hl : layer.val ≤ 2) :
@@ -223,13 +223,13 @@ theorem verify_body_step (hof : OfIndexSpec) (hwots : WotsLeafSpec π) (htree : 
     ∃ r, scheme.verify_loop.body pk.root sig.randomizer sig.fors sig.layers sig.paths pk.pk_seed
         idx it signed = ok r ∧
       ∀ o, Id.run (Verification.otsLeaf (inId π) (toDigest pk.pk_seed) l (treeOfIndex l index)
-          (leafOfIndex l index) (toDigest signed) ((toSignature sig).layers l).counter
-          ((toSignature sig).layers l).chainValues) = o →
+          (leafOfIndex l index) (toDigest signed) ((toSignatureFields sig).layers l).counter
+          ((toSignatureFields sig).layers l).chainValues) = o →
       (o = none → r = .done false) ∧
       ∀ value, o = some value → ∃ it' signed', r = .cont (it', signed') ∧
           it'.iter.val = sig.layers.val.drop (l.val + 1) ∧ it'.count.val = l.val + 1 ∧
           toDigest signed' = Id.run (Verification.treeFold (inId π) (toDigest pk.pk_seed) l
-            (treeOfIndex l index) (leafOfIndex l index) (Verification.layerPath (toSignature sig) l)
+            (treeOfIndex l index) (leafOfIndex l index) (Verification.layerPath (toSignatureFields sig) l)
             (layerHeight l) value) := by
   have hl3 : l.val < 3 := l.isLt
   have hlen : sig.layers.val.length = 3 := by simp
@@ -243,7 +243,7 @@ theorem verify_body_step (hof : OfIndexSpec) (hwots : WotsLeafSpec π) (htree : 
     (sig.layers.val[l.val]!).wots l _ _ hk2
   rw [verify_body_eq _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnext hk1 ho1]
   have hcl : c.val ≤ 2 := by omega
-  simp only [toSignature, toLayerSignature]
+  simp only [toSignatureFields, toLayerSignature]
   rw [← ho2]
   match o, ho1 with
   | .None, _ =>
@@ -305,7 +305,7 @@ theorem verify_loop_done (pk : scheme.LeanSphincsPublicKey) (sig : scheme.LeanSp
 def layerAt (k : ℕ) : Layer := ⟨2 - k, by unfold layerCount; omega⟩
 
 /-- The statement's walk, one layer unfolded. -/
-theorem verifyLayers_succ (seed : PublicParameter) (index : Index) (S : Sphincs.Signature) (k : ℕ)
+theorem verifyLayers_succ (seed : PublicParameter) (index : Index) (S : Sphincs.SignatureFields) (k : ℕ)
     (hk : k < 3) (msg : Digest) :
     Id.run (Verification.verifyLayers (inId π) seed index S (k + 1) msg) =
       match Id.run (Verification.otsLeaf (inId π) seed (layerAt k)
@@ -338,6 +338,13 @@ theorem verifyLayers_succ (seed : PublicParameter) (index : Index) (S : Sphincs.
     | none => rfl
     | some value => exact (hnone value ho).elim
 
+/-- The verdict on what the walk up the layers gives: nothing, or a root to compare with
+`PK.root`. -/
+def rootVerdict (walk : Option Digest) (root : Digest) : Bool :=
+  match walk with
+  | none => false
+  | some r => decide (r = root)
+
 /-- **The loop**, with `k + 1` layers left: the statement's walk up the hypertree, compared with
 `PK.root`. -/
 theorem verify_loop_eq (hof : OfIndexSpec) (hwots : WotsLeafSpec π) (htree : TreeRootSpec π)
@@ -349,28 +356,24 @@ theorem verify_loop_eq (hof : OfIndexSpec) (hwots : WotsLeafSpec π) (htree : Tr
       it.iter.val = sig.layers.val.drop (2 - k) → it.count.val = 2 - k →
       scheme.verify_loop it pk.root sig.randomizer sig.fors sig.layers sig.paths pk.pk_seed idx
           signed =
-        ok (match Id.run (Verification.verifyLayers (inId π) (toDigest pk.pk_seed) index
-            (toSignature sig) (k + 1) (toDigest signed)) with
-          | none => false
-          | some root => decide (root = toDigest pk.root)) := by
+        ok (rootVerdict (Id.run (Verification.verifyLayers (inId π) (toDigest pk.pk_seed) index
+            (toSignatureFields sig) (k + 1) (toDigest signed))) (toDigest pk.root)) := by
   intro k
   induction k with
   | zero =>
     intro hk it signed hit hc
     obtain ⟨r, hr, hm⟩ := verify_body_step hof hwots htree pk sig idx index hidx (layerAt 0) it
       hit hc signed
-    refine Eq.trans ?_ (congrArg (fun o ↦ ok (match o with
-      | none => false
-      | some root => decide (root = toDigest pk.root)))
-      (verifyLayers_succ (π := π) (toDigest pk.pk_seed) index (toSignature sig) 0 hk
+    refine Eq.trans ?_ (congrArg (fun o ↦ ok (rootVerdict o (toDigest pk.root)))
+      (verifyLayers_succ (π := π) (toDigest pk.pk_seed) index (toSignatureFields sig) 0 hk
         (toDigest signed)).symm)
     unfold scheme.verify_loop
     rw [loop.eq_def]
     simp only [hr, Aeneas.Std.bind_ok]
     generalize ho : Id.run (Verification.otsLeaf (inId π) (toDigest pk.pk_seed) (layerAt 0)
         (treeOfIndex (layerAt 0) index) (leafOfIndex (layerAt 0) index) (toDigest signed)
-        ((toSignature sig).layers (layerAt 0)).counter
-        ((toSignature sig).layers (layerAt 0)).chainValues) = o
+        ((toSignatureFields sig).layers (layerAt 0)).counter
+        ((toSignatureFields sig).layers (layerAt 0)).chainValues) = o
     have hm' := hm o ho
     clear hm ho
     rcases o with _ | value
@@ -386,18 +389,16 @@ theorem verify_loop_eq (hof : OfIndexSpec) (hwots : WotsLeafSpec π) (htree : Tr
     intro hk it signed hit hc
     obtain ⟨r, hr, hm⟩ := verify_body_step hof hwots htree pk sig idx index hidx (layerAt (k + 1))
       it hit hc signed
-    refine Eq.trans ?_ (congrArg (fun o ↦ ok (match o with
-      | none => false
-      | some root => decide (root = toDigest pk.root)))
-      (verifyLayers_succ (π := π) (toDigest pk.pk_seed) index (toSignature sig) (k + 1) hk
+    refine Eq.trans ?_ (congrArg (fun o ↦ ok (rootVerdict o (toDigest pk.root)))
+      (verifyLayers_succ (π := π) (toDigest pk.pk_seed) index (toSignatureFields sig) (k + 1) hk
         (toDigest signed)).symm)
     unfold scheme.verify_loop
     rw [loop.eq_def]
     simp only [hr, Aeneas.Std.bind_ok]
     generalize ho : Id.run (Verification.otsLeaf (inId π) (toDigest pk.pk_seed) (layerAt (k + 1))
         (treeOfIndex (layerAt (k + 1)) index) (leafOfIndex (layerAt (k + 1)) index) (toDigest signed)
-        ((toSignature sig).layers (layerAt (k + 1))).counter
-        ((toSignature sig).layers (layerAt (k + 1))).chainValues) = o
+        ((toSignatureFields sig).layers (layerAt (k + 1))).counter
+        ((toSignatureFields sig).layers (layerAt (k + 1))).chainValues) = o
     have hm' := hm o ho
     clear hm ho
     rcases o with _ | value
@@ -417,7 +418,7 @@ theorem verify_of_specs (hmd : MessageDigestSpec π) (hfors : ForsRootSpec π) (
     (hwots : WotsLeafSpec π) (htree : TreeRootSpec π) : VerifySpec π := by
   intro pk m sig
   obtain ⟨idx, leaves, hmd1, hidx, hleaves⟩ := hmd pk sig.randomizer m
-  generalize hD : Id.run (Verification.messageDigest (inId π) (toPublicKey pk)
+  generalize hD : Id.run (Verification.messageDigest (inId π) (toPublicKeyFields pk)
     (toDigest sig.randomizer) (toMessage m)) = D at hidx hleaves
   obtain ⟨fk, hf1, hf2⟩ := hfors pk.pk_seed idx leaves sig.fors (digestIndex D) hidx
     (fun κ ↦ by rw [hleaves κ]; exact (digestForsLeaves D κ).isLt)
@@ -437,21 +438,21 @@ theorem verify_of_specs (hmd : MessageDigestSpec π) (hfors : ForsRootSpec π) (
   erw [Aeneas.Std.bind_ok]
   refine Eq.trans hloop (congrArg ok ?_)
   clear hloop
-  unfold Verification.verify
+  unfold Verification.verifyFields
   simp only [Id.run_bind]
-  have hD' : Id.run (Verification.messageDigest (inId π) (toPublicKey pk) (toSignature sig).randomizer
+  have hD' : Id.run (Verification.messageDigest (inId π) (toPublicKeyFields pk) (toSignatureFields sig).randomizer
       (toMessage m)) = D := hD
   rw [hD']
-  have hf2' : Id.run (Verification.forsRecover (inId π) (toPublicKey pk).publicSeed (digestIndex D)
-      (digestForsLeaves D) (toSignature sig).forsOpening) = toDigest fk := hf2.symm
+  have hf2' : Id.run (Verification.forsRecover (inId π) (toPublicKeyFields pk).publicSeed (digestIndex D)
+      (digestForsLeaves D) (toSignatureFields sig).forsOpening) = toDigest fk := hf2.symm
   rw [hf2']
-  have hv : Id.run (Verification.verifyLayers (inId π) (toPublicKey pk).publicSeed (digestIndex D)
-      (toSignature sig) layerCount (toDigest fk)) =
+  have hv : Id.run (Verification.verifyLayers (inId π) (toPublicKeyFields pk).publicSeed (digestIndex D)
+      (toSignatureFields sig) layerCount (toDigest fk)) =
     Id.run (Verification.verifyLayers (inId π) (toDigest pk.pk_seed) (digestIndex D)
-      (toSignature sig) (2 + 1) (toDigest fk)) := rfl
+      (toSignatureFields sig) (2 + 1) (toDigest fk)) := rfl
   rw [hv]
   generalize Id.run (Verification.verifyLayers (inId π) (toDigest pk.pk_seed) (digestIndex D)
-      (toSignature sig) (2 + 1) (toDigest fk)) = v
+      (toSignatureFields sig) (2 + 1) (toDigest fk)) = v
   rcases v with _ | root <;> rfl
 
 end

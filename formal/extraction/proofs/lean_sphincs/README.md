@@ -22,27 +22,23 @@ formal/extraction/hax.sh extract                       # the extraction is gener
 
 ## On bytes
 
-`verify` takes parsed structs. The crate's parsers of a public key and of a signature, as extracted, read their bytes the way the decoders of [`../wire`](../wire/README.md) do (`Wire.Sphincs`, definitions over the statement that the proofs about the compiled verifier are stated over too), so the extracted verifier on raw bytes is the statement's verification of the decoded bytes (`LeanSphincsProofs/Bytes.lean`; `bytes` reads Rust's `u8`s as `UInt8`s):
+`verify` takes parsed structs, and the statement's verification takes bytes: its `PublicKey` and `Signature` are byte vectors, which `PublicKey.fields` and `Signature.fields` read field by field. So a Rust key or signature stands for the bytes its fields lay out (`toPublicKey`, `toSignature`, `Defs.lean`), and raw bytes stand for themselves (`publicKeyOfBytes`, `signatureOfBytes`: the same bytes, Rust's `u8`s read as `UInt8`s). The crate's parsers of a public key and of a signature, as extracted, return structs that stand for the bytes they were given, so the extracted verifier on raw bytes is the statement's verification of those bytes (`LeanSphincsProofs/Bytes.lean`):
 
 ```lean
 theorem publicKey_from_bytes (b : Array Std.U8 32#usize) :
     ∃ pk, lean_sphincs.scheme.LeanSphincsPublicKey.from_bytes b = ok pk ∧
-      toPublicKey pk = Wire.Sphincs.decodePk (bytes b.val)
+      toPublicKey pk = publicKeyOfBytes b
 
 theorem signature_from_bytes (b : Array Std.U8 7740#usize) :
     ∃ sig, lean_sphincs.scheme.LeanSphincsSignature.from_bytes b = ok sig ∧
-      toSignature sig = Wire.Sphincs.decodeSig (bytes b.val)
-
-theorem toMessage_eq_decodeMsg (m : Array Std.U8 32#usize) :
-    toMessage m = Wire.Sphincs.decodeMsg (bytes m.val)
+      toSignature sig = signatureOfBytes b
 
 theorem verify_bytes_eq_verifyWithKeccak (pk : Array Std.U8 32#usize) (m : Array Std.U8 32#usize)
     (sig : Array Std.U8 7740#usize) :
     (do let pk' ← lean_sphincs.scheme.LeanSphincsPublicKey.from_bytes pk
         let sig' ← lean_sphincs.scheme.LeanSphincsSignature.from_bytes sig
         lean_sphincs.scheme.verify pk' m sig') =
-      ok (Sphincs.verifyWithKeccak (Wire.Sphincs.decodePk (bytes pk.val))
-        (Wire.Sphincs.decodeMsg (bytes m.val)) (Wire.Sphincs.decodeSig (bytes sig.val)))
+      ok (Sphincs.verifyWithKeccak (publicKeyOfBytes pk) (toMessage m) (signatureOfBytes sig))
 ```
 
 No hypothesis: the parsers return on every input of their length. The signature's parser ends with a `debug_assert_eq!`, a hard assertion in the extraction, which is shown to hold.
@@ -51,7 +47,7 @@ No hypothesis: the parsers return on every input of their length. The signature'
 
 | file | what it proves |
 | --- | --- |
-| `Defs.lean` | how a Rust key and signature stand for the statement's, and each function's theorem as a `Prop` |
+| `Defs.lean` | how a Rust key and signature, and raw bytes, stand for the statement's, and each function's theorem as a `Prop` |
 | `Common.lean` | `to_be_bytes` as the statement's big-endian bytes; `th` at an address |
 | `Hash.lean` | `th`, the addresses and their words |
 | `Digest.lean` | `h_msg`, `digest_fields`, `message_digest` |
@@ -59,9 +55,10 @@ No hypothesis: the parsers return on every input of their length. The signature'
 | `Trees.lean` | `tree_root`, `fors_root` |
 | `TreeFold.lean` | `tree_fold` with a visitor whose calls return is `tree_root` |
 | `ForsFold.lean` | `fors_recover` with a visitor whose calls return is `fors_root` |
-| `Verify.lean` | `path_range`, the loop over the layers, `verify` given the theorems above |
+| `Verify.lean` | `path_range`, the loop over the layers, `verify` on the fields, given the theorems above |
+| `Fields.lean` | the statement reads a Rust key's and signature's fields back out of their bytes |
 | `Theorem.lean` | the composition |
-| `Bytes.lean` | `at`, `layer_offset`, `path_layer`, both `from_bytes`, against the decoders of `Wire.Sphincs`; `verify` on bytes |
+| `Bytes.lean` | `at`, `layer_offset`, `path_layer`, both `from_bytes`; `verify` on bytes |
 
 What is not about leanSPHINCS is in `../keccak256` (`Keccak256Proofs`), which this package and `../lean_xmss` require: how Rust's bytes stand for the statement's (`toDigest`, `toMessage`), `HasherSpec` and its proof down to the permutation (`Hasher.lean`, `Sponge.lean`, `Permutation.lean`, `KeccakSpec.lean`, `Keccak.lean`), the Merkle fold `path_root` (`Path.lean`), and the Rust library models as equations (`Common.lean`, `Library.lean`, `Bytes.lean`).
 
@@ -72,7 +69,7 @@ What is not about leanSPHINCS is in `../keccak256` (`Keccak256Proofs`), which th
 - **The patches.** The theorem is about the patched Rust (`crates/{lean_sphincs,keccak256}/proofs/*/patches/pre`), not the committed Rust. Nothing in Lean relates the two. What does is tests, which `hax.sh test` runs on the patched source: each patch ships a test of every item it rewrites or adds against the code it replaced, copied into the test (the indexed loops against the iterator forms; `path_root`, `tree_root` and `fors_root` against the folds with a counting visitor; `verify` against the source's `verify` on a real signature and on tampered ones), and its heading records the deliberate break of the rewrite each test was seen to fail on. That is agreement on the inputs tried, not a proof. One of the patches' claims is also proved, on the extraction: `scheme::tree_fold`, with any visitor whose calls return, is `scheme::tree_root`, as computations (`tree_fold_eq_tree_root_of_inv`, `TreeFold.lean`, from `Keccak256Proofs.path_fold_eq_path_root_of_inv`), and `fors::fors_recover` is `fors::fors_root` (`fors_recover_eq_fors_root_of_inv`, `ForsFold.lean`, from `Keccak256Proofs.path_fold_mut_bind_eq_of_inv`); each pair differs, as extracted, in the visitor alone. It leaves assumed that the closure `|_| ()` the source's `verify` passes is such a visitor: the extraction does not contain it, as Aeneas mistranslates it, and `tree_fold_noVisit` and `fors_recover_noVisit` are the theorems at a model of it written by hand (`Keccak256Proofs.NoVisit`). The `fors_recover` extracted is itself patched (the fourth patch: a loop over the trees for `array::from_fn`, and `keccak256::path_fold_mut` on the visitor for `path_fold` on `&mut visit`), and that it is the source's is a test, `fors_recover_by_a_loop_matches_the_source`, on the key and on every pair shown. `verify` against the source's stays a test. The third patch is for the signature's parser: `LeanSphincsSignature::from_bytes`, whose closures take every field off a cursor one of them moves and write the path nodes into an array outside them, which Aeneas does not translate, reads each field at its offset instead, and is tested against the source's on bytes no two 16-byte windows of which are equal and whose 4-byte counters are found nowhere else in either byte order. The public key's parser is extracted as written.
 - **Which permutation.** `keccak256` has one `permute` for x86-64 and one for every other architecture, and on a CPU with AVX-512 a third, in AVX-512 intrinsics, for a single state. The extraction is of the second, on every host. The first is extracted beside it, with its loop over the round constants by index, and proved to be the same computation at `u64` (`Keccak256Proofs.keccak_f_two_states_eq_keccak_f`); the AVX-512 one is not covered.
 - **The toolchain and its models.** Charon, Aeneas (here a fork, pinned in `lakefile.toml`, for Lean v4.36.0), the hax Lean library's models of `core`, and `CoreModelsExt`.
-- **How Rust values are read.** `toPublicKey`, `toSignature` (`Defs.lean`) and `toMessage` (`Keccak256Proofs.Defs`) are definitions to be read, not proved. They are total and `toDigest` is injective, so distinct Rust inputs are distinct statement inputs. The decoders of `Wire.Sphincs` are definitions to be read too, copied from the proofs about the compiled verifier. The encoders (`to_bytes`, serde) are not covered: nothing here says `to_bytes` writes what `from_bytes` reads.
+- **How Rust values are read.** `toPublicKey`, `toSignature` (`Defs.lean`) and `toMessage` (`Keccak256Proofs.Defs`) are definitions to be read, not proved: a message is the statement's `Message` of its bytes, a key the 32 bytes `seed || root` (`publicKeyBytes`), a signature the 7740 bytes `signatureBytes` gives, the randomizer, the 24 FORS openings, then the three layers from the bottom, each its counter in 4 bytes big endian, its chain values and its own path nodes. That is the layout the crate's `to_bytes` writes, which nothing here proves: the encoders (`to_bytes`, serde) are not covered, and nothing here says `to_bytes` writes what `from_bytes` reads. What is proved is that these are the bytes the statement reads the Rust fields out of: `(toPublicKey pk).fields` and `(toSignature sig).fields` are the Rust fields, every `[u8; 16]` read as the `BitVec 128` whose little-endian bytes it is (`toPublicKeyFields`, `toSignatureFields`; `toPublicKey_fields`, `toSignature_fields`, `Fields.lean`). The maps are total and `toDigest` is injective.
 - **The caller of the parsers.** The theorems on bytes are about `from_bytes` on arrays of the right length. Whatever cuts those arrays out of a longer input is not covered.
 - **hash-specs**, as a pivot only: the Rust permutation and the statement's are each proved equal to its Keccak-f on lanes, so its definitions do not enter what the theorem says.
 
@@ -98,7 +95,7 @@ No disagreement between the Rust and the statement: byte and bit orders, the add
 10. **Two hypotheses of `Defs.lean` are unused.** `k.layer.val < 2 ^ 32` in `KeyAdrsSpec` and `TreeAdrsSpec`: the Rust's `as u32` truncates and so does the statement's address.
 11. **`wots_leaf`'s codeword is unconstrained.** `WotsLeafSpec` speaks of the leaf alone, which is all `verify` uses.
 12. **Width.** Nothing depends on `usize` being 64 bits; the proofs use `2^32 <= usize::MAX + 1` at most.
-13. **The parsers and the decoders agree on every byte.** The key is `PK.seed`'s 16 bytes then `PK.root`'s. The signature is the randomizer in bytes 0 to 15, then the 24 FORS openings of 176 bytes, each a secret and 10 path nodes, then the three layers from the bottom, at bytes 4240, 5396 and 6552, each a counter of 4 bytes, 64 chain values, and the layer's 8, 8 or 10 path nodes. Every 16-byte value is read little endian and the counter big endian: `u32::from_be_bytes` in the Rust, the reversed slice read little endian in the decoder. The decoder's `BitVec.ofNat 32` on the counter never reduces: four bytes spell a number below `2^32`.
-14. **One array of path nodes, three paths.** The Rust keeps the 26 path nodes of the three layers in one array, layer `l`'s from `path_range(l).start`, and `toLayerSignature` reads layer `l`'s node `z` at `bitsBelowLayer l + z`. The parser fills node `8 l + z` from byte `sigByteLayerOff l + 1028 + 16 z`, where the decoder reads layer `l`'s node `z`; the two indexings agree because `bitsBelowLayer l = 8 l` is the sum of the heights below, which holds for the heights 8, 8, 10 and would not for a bottom layer of another height.
+13. **The parser and the statement agree on every byte.** The key is `PK.seed`'s 16 bytes then `PK.root`'s. The signature is the randomizer in bytes 0 to 15, then the 24 FORS openings of 176 bytes, each a secret and 10 path nodes, then the three layers from the bottom, at bytes 4240, 5396 and 6552, each a counter of 4 bytes, 64 chain values, and the layer's 8, 8 or 10 path nodes. Every 16-byte value is read little endian and the counter big endian, `u32::from_be_bytes` in the Rust and `ofBigEndianBytes` in the statement.
+14. **One array of path nodes, three paths.** The Rust keeps the 26 path nodes of the three layers in one array, layer `l`'s from `path_range(l).start`, and `toLayerSignature` reads layer `l`'s node `z` at `bitsBelowLayer l + z`. The parser fills node `8 l + z` from byte `1028 + 16 z` of layer `l`'s bytes, where the statement reads layer `l`'s node `z`; the two indexings agree because `bitsBelowLayer l = 8 l` is the sum of the heights below, which holds for the heights 8, 8, 10 and would not for a bottom layer of another height.
 15. **`debug_assert_eq!` holds**, so the extraction's hard assertion never fires. The source asserts that its cursor ends at `SIG_SIZE`; the patched parser has no cursor and asserts `layer_offset(LAYERS) == SIG_SIZE`, the offset after the last layer, which is 7740. The patch's tests run in release, where the assertion is compiled out; what it asserts is checked by a line of the test.
-16. **The decoder's layer offset is a table with a default.** `sigByteLayerOff` is `[4240, 5396, 6552].getD l 0`, so a layer past the third would be read from byte 0. `decodeSig` only asks for `l < 3`, and the Rust computes the same three offsets as sums (`layer_offset`).
+16. **The layers' offsets are sums on both sides.** The statement's `layerSignatureOffset` adds the byte counts of the layers below, and the Rust's `layer_offset` does the same from the end of the FORS openings; they give the three offsets above.

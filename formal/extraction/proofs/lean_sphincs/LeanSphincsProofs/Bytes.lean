@@ -1,14 +1,14 @@
 import LeanSphincsProofs.Theorem
-import Wire
 
 /-!
 # The byte parsers
 
-The crate's `from_bytes` of a public key and of a signature, as extracted, read their bytes the
-way the decoders of `Wire.Sphincs` do (`../wire`): each returns on every input of its length, and
-what it returns stands for (`toPublicKey`, `toSignature`) the decoded value. With the theorem about
-`verify` (`Theorem.lean`), the extracted verifier on raw bytes is the statement's verification of
-the decoded bytes, `verify_bytes_eq_verifyWithKeccak`.
+The crate's `from_bytes` of a public key and of a signature, as extracted, return on every input
+of their length, and what they return stands for (`toPublicKey`, `toSignature`) the bytes they
+were given: the statement's key and signature are their bytes
+(`formal/Statement/LeanSphincs.lean`). With the theorem about `verify` (`Theorem.lean`), the
+extracted verifier on raw bytes is the statement's verification of those bytes,
+`verify_bytes_eq_verifyWithKeccak`.
 
 `LeanSphincsPublicKey::from_bytes` is extracted as written; `LeanSphincsSignature::from_bytes` as
 the crate's patch 03 rewrites it, by offsets: every field through `at`, a layer's start from
@@ -351,21 +351,7 @@ theorem path_closure (b : Array Std.U8 7740#usize) (node : Std.Usize) (hn : node
   cases hc
   exact ⟨a, hx, by rw [ha, hlayerv]⟩
 
-/-! ## Bytes read as the decoders read them -/
-
-/-- The decoders' little-endian number is the proofs'. -/
-theorem leNatBytes_eq (l : List UInt8) : Wire.leNatBytes l = leNat l := rfl
-
-/-- The decoders' slice of Rust's bytes. -/
-theorem sliceBytes_bytes (l : List Std.U8) (off len : ℕ) :
-    Wire.sliceBytes (bytes l) off len = bytes ((l.drop off).take len) := by
-  simp only [bytes, Wire.sliceBytes, List.map_take, List.map_drop]
-
-/-- A digest read off Rust bytes at an offset is the decoders' 128-bit value at that offset. -/
-theorem toDigest_slice (a : Array Std.U8 16#usize) (l : List Std.U8) (off : ℕ)
-    (h : a.val = (l.drop off).take 16) :
-    toDigest a = BitVec.ofNat 128 (Wire.leNatBytes (Wire.sliceBytes (bytes l) off 16)) := by
-  rw [toDigest, h, leNatBytes_eq, sliceBytes_bytes]
+/-! ## Bytes read back as they were given -/
 
 /-- `u32::from_be_bytes`: the number its bytes spell, read backwards. -/
 theorem u32_from_be_bytes_bv (a : Array Std.U8 4#usize) :
@@ -386,12 +372,6 @@ theorem u32_from_be_bytes_bv (a : Array Std.U8 4#usize) :
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt (by norm_num)), key, fromLEBytes_toNat, ← List.map_reverse, h,
     bytes, bytes, List.map_reverse]
-
-/-- The decoders' offset of a layer is where `layer_offset` puts it. -/
-theorem sigByteLayerOff_eq (l : Layer) : Wire.Sphincs.sigByteLayerOff l.val = layerStart l.val := by
-  obtain ⟨l, hl⟩ := l
-  have hl' : l = 0 ∨ l = 1 ∨ l = 2 := by unfold layerCount at hl; omega
-  rcases hl' with rfl | rfl | rfl <;> rfl
 
 /-! ## The public key -/
 
@@ -420,11 +400,11 @@ theorem array_index_range_from {α : Type} {N : Std.Usize} (a : Array α N) (b :
     rust_primitives.slice.slice_length, rust_primitives.slice.slice_slice, Slice.subslice, hb,
     List.slice]
 
-/-- **The parser of a public key returns on every 32 bytes, and what it returns stands for the
-decoded key.** -/
+/-- **The parser of a public key returns on every 32 bytes, and what it returns stands for those
+bytes.** -/
 theorem publicKey_from_bytes (b : Array Std.U8 32#usize) :
     ∃ pk, lean_sphincs.scheme.LeanSphincsPublicKey.from_bytes b = ok pk ∧
-      toPublicKey pk = Wire.Sphincs.decodePk (bytes b.val) := by
+      toPublicKey pk = publicKeyOfBytes b := by
   have hb : b.val.length = 32 := by simp
   obtain ⟨s, hs, hsv⟩ := array_index_range_to b 16#usize (by decide)
   obtain ⟨s1, hs1, hs1v⟩ := array_index_range_from b 16#usize (by decide)
@@ -433,18 +413,12 @@ theorem publicKey_from_bytes (b : Array Std.U8 32#usize) :
   refine ⟨⟨a, a1⟩, ?_, ?_⟩
   · unfold scheme.LeanSphincsPublicKey.from_bytes internals.N
     simp only [hs, hs1, ha, ha1, core.result.Result.unwrap, Aeneas.Std.bind_ok]
-  · simp only [toPublicKey, Wire.Sphincs.decodePk]
-    rw [toDigest_slice a b.val 0 (by rw [hav, hsv]; rfl),
-      toDigest_slice a1 b.val 16 (by rw [ha1v, hs1v, List.take_of_length_le (by simp [hb])]; rfl)]
-
-/-! ## The message -/
-
-/-- **A Rust message stands for the decoded message.** -/
-theorem toMessage_eq_decodeMsg (m : Array Std.U8 32#usize) :
-    toMessage m = Wire.Sphincs.decodeMsg (bytes m.val) := by
-  have hm : (bytes m.val).length = 32 := by simp
-  rw [toMessage, Wire.Sphincs.decodeMsg, leNatBytes_eq, Wire.sliceBytes, List.drop_zero,
-    List.take_of_length_le (by omega)]
+  · have hbytes : publicKeyBytes ⟨a, a1⟩ = bytes b.val := by
+      show bytes a.val ++ bytes a1.val = bytes b.val
+      rw [hav, hsv, ha1v, hs1v]
+      simp only [bytes, ← List.map_append]
+      exact congrArg _ (List.take_append_drop 16 b.val)
+    simp only [toPublicKey, publicKeyOfBytes, hbytes]
 
 /-! ## The signature -/
 
@@ -470,12 +444,67 @@ theorem sig_size : SIG_SIZE = ok 7740#usize := by
   have hr' : r = 7740#usize := UScalar.eq_of_val_eq hrv
   rw [hr, hr']
 
-/-- **The parser of a signature returns on every 7740 bytes, and what it returns stands for the
-decoded signature.** The parser's closing assertion, that the layers end where the signature
-does, holds. -/
+/-- A parsed FORS tree's opening is the 176 bytes it was read from. -/
+theorem forsOpeningBytes_slice (B : List Std.U8) (o : fors.ForsTreeOpening) (tree : ℕ)
+    (hs : o.secret.val = (B.drop (16 + 176 * tree)).take 16)
+    (hp : ∀ z < 10, (o.path.val[z]!).val = (B.drop (32 + 176 * tree + 16 * z)).take 16) :
+    forsOpeningBytes o = ((bytes B).drop (16 + 176 * tree)).take 176 := by
+  have hpl : o.path.val.length = 10 := by simp
+  have hpath : (o.path.val.map Array.val).flatten = (B.drop (16 + 176 * tree + 16)).take 160 := by
+    rw [flatten_of_chunks Array.val 16 B o.path.val (16 + 176 * tree + 16) (fun z hz => by
+      rw [hp z (by rw [hpl] at hz; exact hz)]
+      congr 2
+      omega), hpl]
+  rw [forsOpeningBytes, hs, hpath]
+  simp only [bytes, ← List.map_append, ← List.map_drop, ← List.map_take]
+  exact congrArg _ (slice_append B (16 + 176 * tree) 16 160)
+
+/-- The layer a path node of layer `l` is found in, and its place there. -/
+theorem nodeLayer_of_layer (l : Layer) (z : ℕ) (hz : z < layerHeight l) :
+    bitsBelowLayer l + z < 26 ∧ nodeLayer (bitsBelowLayer l + z) = l.val ∧
+      bitsBelowLayer l + z - 8 * l.val = z := by
+  have hl := l.isLt
+  unfold layerHeight at hz
+  unfold layerCount at hl
+  unfold bitsBelowLayer nodeLayer
+  split_ifs at hz ⊢ <;> omega
+
+/-- A parsed layer is the bytes it was read from, at the layer's start. -/
+theorem layerBytes_slice (B : List Std.U8) (sig : scheme.LeanSphincsSignature) (l : Layer)
+    (c : Array Std.U8 4#usize) (hc : c.val = (B.drop (layerStart l.val)).take 4)
+    (hcounter : (sig.layers.val[l.val]!).counter = Aeneas.Std.core.num.U32.from_be_bytes c)
+    (hw : ∀ i < 64, ((sig.layers.val[l.val]!).wots.val[i]!).val =
+      (B.drop (layerStart l.val + 4 + 16 * i)).take 16)
+    (hp : ∀ node < 26, (sig.paths.val[node]!).val = (B.drop (layerStart (nodeLayer node) + 1028 +
+      16 * (node - 8 * nodeLayer node))).take 16) :
+    layerBytes sig l = ((bytes B).drop (layerStart l.val)).take (1028 + 16 * layerHeight l) := by
+  have hwl : (sig.layers.val[l.val]!).wots.val.length = 64 := by simp
+  have hcb : bigEndianBytes 4 (sig.layers.val[l.val]!).counter.bv = bytes c.val := by
+    rw [hcounter, u32_from_be_bytes_bv]
+    exact bigEndianBytes_leNat_reverse (bytes c.val) (by simp [bytes])
+  have hwots : ((sig.layers.val[l.val]!).wots.val.map Array.val).flatten =
+      (B.drop (layerStart l.val + 4)).take 1024 := by
+    rw [flatten_of_chunks Array.val 16 B _ (layerStart l.val + 4)
+      (fun i hi => hw i (by rw [hwl] at hi; exact hi)), hwl]
+  have hpath : ((layerPathNodes sig l).map Array.val).flatten =
+      (B.drop (layerStart l.val + 1028)).take (16 * layerHeight l) := by
+    rw [flatten_of_chunks Array.val 16 B _ (layerStart l.val + 1028) (fun z hz => by
+      rw [layerPathNodes_length] at hz
+      obtain ⟨hlt, hnl, hsub⟩ := nodeLayer_of_layer l z hz
+      rw [layerPathNodes_getElem sig l z hz, hp _ hlt, hnl, hsub]), layerPathNodes_length]
+  rw [layerBytes, hcb, hwots, hpath, hc]
+  simp only [bytes, ← List.map_append, ← List.map_drop, ← List.map_take]
+  refine congrArg _ ?_
+  have e1 := slice_append B (layerStart l.val) 4 1024
+  have e2 := slice_append B (layerStart l.val) 1028 (16 * layerHeight l)
+  rw [e1, e2]
+
+/-- **The parser of a signature returns on every 7740 bytes, and what it returns stands for those
+bytes.** The parser's closing assertion, that the layers end where the signature does, holds. -/
 theorem signature_from_bytes (b : Array Std.U8 7740#usize) :
     ∃ sig, lean_sphincs.scheme.LeanSphincsSignature.from_bytes b = ok sig ∧
-      toSignature sig = Wire.Sphincs.decodeSig (bytes b.val) := by
+      toSignature sig = signatureOfBytes b := by
+  have hb : b.val.length = 7740 := by simp
   obtain ⟨r, hr, hrv⟩ := at_array 16#usize b 0#usize (by decide)
   obtain ⟨fors, hfors, hforsv⟩ := from_fn_pred 24#usize
     scheme.LeanSphincsSignature.from_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeForsTreeOpening
@@ -504,56 +533,60 @@ theorem signature_from_bytes (b : Array Std.U8 7740#usize) :
     have hL : internals.LAYERS = 3#usize := by unfold internals.LAYERS; rfl
     simp only [scheme.LeanSphincsSignature.from_bytes, as_slice_eq, hr, hfors, hlayers, hpaths,
       hL, he, sig_size, hassert, Aeneas.Std.bind_ok]
-  · simp only [toSignature, Wire.Sphincs.decodeSig]
-    congr 1
-    · exact toDigest_slice r b.val 0 hrv
-    · funext κ
-      obtain ⟨hs, hp⟩ := hforsv κ.val κ.isLt
-      simp only [toForsOpening, toDigest_slice _ b.val _ hs]
-      congr 1
-      funext z
-      exact toDigest_slice _ b.val _ (hp z.val z.isLt)
-    · funext l
+  · have hfl : fors.val.length = 24 := by simp
+    have hrb : bytes r.val = ((bytes b.val).drop 0).take 16 := by
+      rw [hrv]
+      simp only [bytes, ← List.map_drop, ← List.map_take]
+      rfl
+    have hfb : (fors.val.map forsOpeningBytes).flatten = ((bytes b.val).drop 16).take 4224 := by
+      rw [flatten_of_chunks forsOpeningBytes 176 (bytes b.val) fors.val 16 (fun i hi => by
+        have hi' : i < 24 := by rw [hfl] at hi; exact hi
+        obtain ⟨hs, hp⟩ := hforsv i hi'
+        exact forsOpeningBytes_slice b.val _ i hs hp), hfl]
+    have hlb : ∀ l : Layer, layerBytes ⟨r, fors, layers, paths⟩ l =
+        ((bytes b.val).drop (layerStart l.val)).take (1028 + 16 * layerHeight l) := by
+      intro l
       obtain ⟨c, hc, hcounter, hw⟩ := hlayersv l.val l.isLt
-      have hnode : ∀ z : Fin (layerHeight l), bitsBelowLayer l + z.val < 26 ∧
-          nodeLayer (bitsBelowLayer l + z.val) = l.val ∧
-          bitsBelowLayer l + z.val - 8 * l.val = z.val := by
-        intro z
-        have hz := z.isLt
-        have hl := l.isLt
-        unfold layerHeight at hz
-        unfold layerCount at hl
-        unfold bitsBelowLayer nodeLayer
-        split_ifs at hz ⊢ <;> omega
-      simp only [toLayerSignature, sigByteLayerOff_eq]
-      congr 1
-      · rw [hcounter, u32_from_be_bytes_bv, hc, sliceBytes_bytes, leNatBytes_eq]
-      · funext i
-        exact toDigest_slice _ b.val _ (hw i.val i.isLt)
-      · funext z
-        obtain ⟨hlt, hnl, hsub⟩ := hnode z
-        have hp := hpathsv _ hlt
-        rw [hnl, hsub] at hp
-        exact toDigest_slice _ b.val _ hp
+      exact layerBytes_slice b.val ⟨r, fors, layers, paths⟩ l c hc hcounter hw hpathsv
+    have hbytes : signatureBytes ⟨r, fors, layers, paths⟩ = bytes b.val := by
+      have hlen : (bytes b.val).length = 7740 := by simp [bytes]
+      have e1 : ((bytes b.val).drop 0).take 16 ++ ((bytes b.val).drop 16).take 4224 =
+          ((bytes b.val).drop 0).take 4240 := slice_append (bytes b.val) 0 16 4224
+      have e2 : ((bytes b.val).drop 0).take 4240 ++ ((bytes b.val).drop 4240).take 1156 =
+          ((bytes b.val).drop 0).take 5396 := slice_append (bytes b.val) 0 4240 1156
+      have e3 : ((bytes b.val).drop 0).take 5396 ++ ((bytes b.val).drop 5396).take 1156 =
+          ((bytes b.val).drop 0).take 6552 := slice_append (bytes b.val) 0 5396 1156
+      have e4 : ((bytes b.val).drop 0).take 6552 ++ ((bytes b.val).drop 6552).take 1188 =
+          ((bytes b.val).drop 0).take 7740 := slice_append (bytes b.val) 0 6552 1188
+      have h0 := hlb ⟨0, by decide⟩
+      have h1 := hlb ⟨1, by decide⟩
+      have h2 := hlb ⟨2, by decide⟩
+      rw [signatureBytes, h0, h1, h2, hrb, hfb]
+      show (((bytes b.val).drop 0).take 16 ++ ((bytes b.val).drop 16).take 4224) ++
+        (((bytes b.val).drop 4240).take 1156 ++ (((bytes b.val).drop 5396).take 1156 ++
+          ((bytes b.val).drop 6552).take 1188)) = bytes b.val
+      rw [e1, ← List.append_assoc, e2, ← List.append_assoc, e3, e4, List.drop_zero]
+      exact List.take_of_length_le (Nat.le_of_eq hlen)
+    simp only [toSignature, signatureOfBytes, hbytes]
 
 /-! ## Verification, on bytes -/
 
-/-- **The extracted verifier, on bytes, is the statement's verification of the decoded bytes**:
+/-- **The extracted verifier, on bytes, is the statement's verification of those bytes**:
 parsing the public key and the signature with the crate's `from_bytes`, then `verify`, returns on
-every input, and returns `Sphincs.verifyWithKeccak` on what the decoders of `Wire.Sphincs` read. -/
+every input, and returns `Sphincs.verifyWithKeccak` on the key, the message and the signature
+that those bytes are. -/
 theorem verify_bytes_eq_verifyWithKeccak (pk : Array Std.U8 32#usize) (m : Array Std.U8 32#usize)
     (sig : Array Std.U8 7740#usize) :
     (do let pk' ← lean_sphincs.scheme.LeanSphincsPublicKey.from_bytes pk
         let sig' ← lean_sphincs.scheme.LeanSphincsSignature.from_bytes sig
         lean_sphincs.scheme.verify pk' m sig') =
-      ok (Sphincs.verifyWithKeccak (Wire.Sphincs.decodePk (bytes pk.val))
-        (Wire.Sphincs.decodeMsg (bytes m.val)) (Wire.Sphincs.decodeSig (bytes sig.val))) := by
+      ok (Sphincs.verifyWithKeccak (publicKeyOfBytes pk) (toMessage m) (signatureOfBytes sig)) := by
   obtain ⟨pk', hpk, hpkv⟩ := publicKey_from_bytes pk
   obtain ⟨sig', hsig, hsigv⟩ := signature_from_bytes sig
   rw [hpk]
   erw [Aeneas.Std.bind_ok]
   rw [hsig]
   erw [Aeneas.Std.bind_ok]
-  rw [verify_eq_verifyWithKeccak, hpkv, hsigv, toMessage_eq_decodeMsg]
+  rw [verify_eq_verifyWithKeccak, hpkv, hsigv]
 
 end LeanSphincsProofs

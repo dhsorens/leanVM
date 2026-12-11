@@ -65,7 +65,7 @@ theorem treeRoot_spec (hth : ThSpec π) (htree : TreeAdrsSpec) (hw : AdrsWordSpe
       refine ⟨r, hr, ?_⟩
       have : z.val - 1 + 1 = z.val := by omega
       rw [hv, this])
-    hlen
+    (Nat.le_trans hlen (by decide))
   refine ⟨r, ?_, ?_⟩
   · simp only [lean_sphincs.scheme.tree_root, lift, Aeneas.Std.bind_ok]
     exact hr

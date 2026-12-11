@@ -619,19 +619,19 @@ theorem messageDigest_eq (π : KeccakState → KeccakState) (pk : scheme.LeanSph
     (r : Array Std.U8 16#usize) (m : Array Std.U8 32#usize)
     (hlen : ∀ j < 2, (callBytes π
       (bytes r.val ++ bytes pk.pk_seed.val ++ bytes pk.root.val ++ bytes m.val) j).length = 32) :
-    Id.run (Verification.messageDigest (inId π) (toPublicKey pk) (toDigest r) (toMessage m)) =
+    Id.run (Verification.messageDigest (inId π) (toPublicKeyFields pk) (toDigest r) (toMessage m)) =
       BitVec.ofNat (8 * digestByteCount) (leNat (
         callBytes π (bytes r.val ++ bytes pk.pk_seed.val ++ bytes pk.root.val ++ bytes m.val) 0 ++
         callBytes π (bytes r.val ++ bytes pk.pk_seed.val ++ bytes pk.root.val ++ bytes m.val) 1)) := by
   have hcall : ∀ call : DigestCall,
-      Id.run (Verification.messageDigestCall (inId π) (toDigest r) (toPublicKey pk).publicSeed
-        (toPublicKey pk).root (toMessage m) call) =
+      Id.run (Verification.messageDigestCall (inId π) (toDigest r) (toPublicKeyFields pk).publicSeed
+        (toPublicKeyFields pk).root (toMessage m) call) =
       BitVec.ofNat 256 (leNat (callBytes π
         (bytes r.val ++ bytes pk.pk_seed.val ++ bytes pk.root.val ++ bytes m.val) call.val)) := by
     intro call
-    simp only [Verification.messageDigestCall, toPublicKey, littleEndianBytes_toDigest,
-      littleEndianBytes_toMessage, keccakHash_inId, callBytes]
-  have hsum : ∀ f : DigestCall → Nat, ∑ c, f c = f 0 + f 1 := fun f => Fin.sum_univ_two f
+    simp only [Verification.messageDigestCall, toPublicKeyFields, littleEndianBytes_toDigest,
+      toMessage_bytes, keccakHash_inId, callBytes]
+  have hsum : ∀ f : DigestCall → Nat, (List.ofFn f).sum = f 0 + f 1 := fun f => rfl
   have hmod : ∀ l : List UInt8, l.length = 32 →
       (BitVec.ofNat 256 (leNat l)).toNat = leNat l := by
     intro l hl

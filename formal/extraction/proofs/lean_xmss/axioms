@@ -1,8 +1,4 @@
 'LeanXmssProofs.verify_eq_verifyWithKeccak' depends on axioms: [propext, Classical.choice, Quot.sound]
 'LeanXmssProofs.publicKey_from_bytes' depends on axioms: [propext, Classical.choice, Quot.sound]
 'LeanXmssProofs.signature_from_bytes' depends on axioms: [propext, Classical.choice, Quot.sound]
-'LeanXmssProofs.toMessage_eq_decodeMsg' depends on axioms: [propext, Classical.choice, Quot.sound]
 'LeanXmssProofs.verify_bytes_eq_verifyWithKeccak' depends on axioms: [propext, Classical.choice, Quot.sound]
-'LeanXmssProofs.layer_root_eq_layer_root_unwatched_of_inv' depends on axioms: [propext, Classical.choice, Quot.sound]
-'LeanXmssProofs.layer_root_eq_layer_root_unwatched' depends on axioms: [propext, Classical.choice, Quot.sound]
-'LeanXmssProofs.layer_root_noVisit' depends on axioms: [propext, Classical.choice, Quot.sound]

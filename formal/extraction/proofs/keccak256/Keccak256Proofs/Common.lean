@@ -281,4 +281,97 @@ theorem flatMap_map' {α β γ : Type} (f : α → β) (g : β → List γ) (l :
   | nil => rfl
   | cons x t ih => simp [List.flatMap_cons, ih]
 
+/-- A sum over a list of a function of the index is the sum over the range. -/
+theorem sum_ofFn_range (n : ℕ) (g : ℕ → ℕ) :
+    (List.ofFn fun i : Fin n => g i.val).sum = ∑ i ∈ Finset.range n, g i := by
+  induction n generalizing g with
+  | zero => simp
+  | succ n ih =>
+    simp only [List.ofFn_succ, List.sum_cons, Fin.val_zero, Fin.val_succ]
+    rw [Finset.sum_range_succ', ih fun i => g (i + 1), Nat.add_comm]
+
+/-! ## Records laid end to end
+
+A byte string that is records of one length laid end to end, read record by record
+(`flatten_chunk`) and written record by record (`flatten_of_chunks`): how the proofs about the
+schemes' signatures pass between a signature's fields and its bytes. -/
+
+/-- Records of length `k` laid end to end take `k` times their number. -/
+theorem flatten_length_const {α β : Type} (f : α → List β) (k : ℕ) :
+    ∀ l : List α, (∀ x ∈ l, (f x).length = k) → ((l.map f).flatten).length = k * l.length
+  | [], _ => by simp
+  | x :: xs, h => by
+    have hx := h x (by simp)
+    have ih := flatten_length_const f k xs (fun y hy => h y (by simp [hy]))
+    rw [List.map_cons, List.flatten_cons, List.length_append, List.length_cons, hx, ih,
+      Nat.mul_succ, Nat.add_comm]
+
+/-- The `k` elements at `k i` of records of length `k` laid end to end are record `i`. -/
+theorem flatten_chunk {α β : Type} [Inhabited α] (f : α → List β) (k : ℕ) :
+    ∀ (l : List α) (i : ℕ), (∀ x ∈ l, (f x).length = k) → i < l.length →
+      (((l.map f).flatten).drop (k * i)).take k = f l[i]!
+  | [], i, _, h => by simp at h
+  | x :: xs, 0, hk, _ => by
+    simp only [List.map_cons, List.flatten_cons, Nat.mul_zero, List.drop_zero]
+    rw [List.take_left' (hk x (by simp))]
+    rfl
+  | x :: xs, i + 1, hk, h => by
+    have hi : i < xs.length := by simpa using h
+    simp only [List.map_cons, List.flatten_cons]
+    rw [show k * (i + 1) = (f x).length + k * i by rw [hk x (by simp), Nat.mul_succ, Nat.add_comm],
+      ← List.drop_drop, List.drop_left' rfl,
+      flatten_chunk f k xs i (fun y hy => hk y (by simp [hy])) hi]
+    simp [hi]
+
+/-- Records read at consecutive offsets `off + k i` of a string, laid end to end, are that stretch
+of the string. -/
+theorem flatten_of_chunks {α β : Type} [Inhabited α] (f : α → List β) (k : ℕ) (s : List β) :
+    ∀ (l : List α) (off : ℕ), (∀ i < l.length, f l[i]! = (s.drop (off + k * i)).take k) →
+      (l.map f).flatten = (s.drop off).take (k * l.length)
+  | [], _, _ => by simp
+  | x :: xs, off, h => by
+    have h0 : f x = (s.drop off).take k := by simpa using h 0 (by simp)
+    have ih := flatten_of_chunks f k s xs (off + k) (fun i hi => by
+      have := h (i + 1) (by simpa using hi)
+      rw [show off + k * (i + 1) = off + k + k * i by rw [Nat.mul_succ]; omega] at this
+      simpa using this)
+    rw [List.map_cons, List.flatten_cons, ih, h0, List.length_cons, Nat.mul_succ,
+      Nat.add_comm (k * xs.length) k, List.take_add, List.drop_drop]
+
+/-- Two consecutive stretches of a string are one. -/
+theorem slice_append {β : Type} (s : List β) (off a c : ℕ) :
+    (s.drop off).take a ++ (s.drop (off + a)).take c = (s.drop off).take (a + c) := by
+  rw [List.take_add, List.drop_drop]
+
+/-- A digest's bytes, read little endian, are the digest. -/
+theorem ofLittleEndianBytes_bytes (a : Array Std.U8 16#usize) :
+    ofLittleEndianBytes 16 (bytes a.val) = toDigest a := rfl
+
+/-- The statement's digests of a payload that is Rust digests laid end to end are those. -/
+theorem digestsOfPayload_flat (l : List (Array Std.U8 16#usize)) (n : ℕ) (i : Fin n)
+    (hi : i.val < l.length) :
+    digestsOfPayload n (bytes ((l.map Array.val).flatten)) i = toDigest l[i.val]! := by
+  simp only [digestsOfPayload, bytes, ← List.map_drop, ← List.map_take,
+    flatten_chunk Array.val 16 l i.val (fun x _ => by simp) hi]
+  rfl
+
+/-- The four little-endian bytes of a number below `2^32` spell it. -/
+theorem leNat_littleEndianBytes_u32 (v : ℕ) (hv : v < 2 ^ 32) :
+    leNat (littleEndianBytes 4 (BitVec.ofNat 32 v)) = v := by
+  simp only [littleEndianBytes, List.ofFn_succ, List.ofFn_zero, leNat, List.foldr_cons,
+    List.foldr_nil, UInt8.toNat_ofBitVec, BitVec.extractLsb'_toNat, BitVec.toNat_ofNat,
+    Nat.shiftRight_eq_div_pow, Fin.val_zero, Fin.val_succ]
+  omega
+
+/-- A 32-bit value's four little-endian bytes, read back, are the value. -/
+theorem ofLittleEndianBytes_littleEndianBytes_u32 (x : BitVec 32) :
+    ofLittleEndianBytes 4 (littleEndianBytes 4 x) = x := by
+  have hx : x = BitVec.ofNat 32 x.toNat := by simp
+  have h := leNat_littleEndianBytes_u32 x.toNat x.isLt
+  apply BitVec.eq_of_toNat_eq
+  rw [← hx] at h
+  show leNat (littleEndianBytes 4 x) % 2 ^ (8 * 4) = x.toNat
+  rw [h]
+  exact Nat.mod_eq_of_lt x.isLt
+
 end Keccak256Proofs
