@@ -1,14 +1,16 @@
 /-
   LeanVM.Guest.Emit.EmitK
 
-  The emitter's check as the kernel evaluates it in linear time: the same walk with the state's
-  fields evaluated at each statement, equal to `emitOk`, `tablesOk` and `freshOk`.
+  The emitter's check as the kernel evaluates it in linear time: the same walk with the state taken
+  apart at each statement, equal to `emitOk`, `tablesOk` and `freshOk`.
 -/
 
 module
 
 public import LeanVM.Guest.Emit.Check
 import LeanVM.Guest.TrieFacts
+import LeanVM.Guest.TrieExact
+import Mathlib.Util.CompileInductive
 
 /-!
 # The kernel's form of the emitter's check
@@ -20,8 +22,10 @@ rarely (`St.chain` and `St.tail`, read by `chainOk` at every statement; `St.fas`
 `loads` and `fa`) becomes a chain of projections as long as the walk, which every read walks
 again: `emitOk` costs time quadratic in the function's statements.
 
-`walkL` is `emitL` with the state's fields evaluated before each statement (`forceS`), each by its
-recursor, so that every read finds a value at most one statement old. It walks the body with
+`walkL` is `emitL` with the state taken apart and rebuilt before each statement, its offset and its
+busiest tries evaluated by their recursors (`forceS`), so that every read finds a value at most one
+statement old (in the kernel's copies, where `kernel_copy` rebuilds each update from the fields it
+keeps, `Fast.lean`). It walks the body with
 `Core.Stmt.rec` itself rather than through the structural recursion's `brecOn`, whose every step
 substitutes into the whole mutual body: each statement kind is its own function (`sAtom`, `sIte`,
 …, `aCons`, `lNil`, the cases of `emitS`, `emitArms` and `emitL` copied as they are by
@@ -63,21 +67,21 @@ theorem tseqK_eq (t : Trie α) (k : Trie α → β) : tseqK t k = k t := by case
 
 end Seq
 
-/-- **The state, its fields evaluated**: rebuilt from values, so that no field read often and written
-rarely is a projection of an earlier state (`out`, `sites`, `may`, `must` change at almost every
-statement, and forcing the bitsets would copy them). -/
+/-- **The state, taken apart and rebuilt**: no field is a projection of an earlier state, and the fields
+written at almost every statement by a computation, the offset and the tries of available values and
+of loads, are evaluated, so that none grows into a chain of updates. The others are written as
+values or constructors (`out`, `sites`, `tbl`, `chain`, `tail`, `fas`), rarely (`fp`, `fa`, `bnd`,
+`bad`, `fasOut`), or are bitsets that forcing would copy (`may`, `must`): forcing them costs each
+statement its steps and the substitution of the rest of the state. -/
 def forceS (st : St) : St :=
   St.casesOn (motive := fun _ ↦ St) st fun pc out sites sc tbl may must bad chain tail fas fasOut ↦
   Scope.casesOn (motive := fun _ ↦ St) sc fun fp avail loads fa bnd ↦
-  nseqK pc fun pc ↦
-  nseqK fp fun fp ↦ tseqK avail fun avail ↦ tseqK loads fun loads ↦ tseqK fa fun fa ↦ tseqK bnd fun bnd ↦
-  lseqK tbl fun tbl ↦ nseqK bad fun bad ↦
-  lseqK chain fun chain ↦ bseqK tail fun tail ↦ lseqK fas fun fas ↦ lseqK fasOut fun fasOut ↦
+  nseqK pc fun pc ↦ tseqK avail fun avail ↦ tseqK loads fun loads ↦
   ⟨pc, out, sites, ⟨fp, avail, loads, fa, bnd⟩, tbl, may, must, bad, chain, tail, fas, fasOut⟩
 
 theorem forceS_eq (st : St) : forceS st = st := by
   obtain ⟨pc, out, sites, ⟨fp, avail, loads, fa, bnd⟩, tbl, may, must, bad, chain, tail, fas, fasOut⟩ := st
-  simp only [forceS, nseqK_eq, bseqK_eq, lseqK_eq, tseqK_eq]
+  simp only [forceS, nseqK_eq, tseqK_eq]
 
 /-! ## The statements -/
 
@@ -135,7 +139,7 @@ noncomputable def matchHead (X : Ctx) (cl : Core.V → ℕ) (x : Core.V) (arms :
               (match st1.chain with
                 | [jn, fp, one, tJ, xc, nf] =>
                     some (jn, fp, one, tJ,
-                      need (selBase X st1.sc xc arms.length s.sel) 46 (need s.pre.isEmpty 47
+                      need (selChain X st1.sc st1.pc xc arms.length s.sel) 46 (need s.pre.isEmpty 47
                         (need (Nat.beq (cl x) xc && Nat.beq s.tbl nf) 43 { st1 with chain := [] })))
                 | _ => none)
             else
@@ -246,17 +250,17 @@ noncomputable def lNil (st : St) : St :=
 /-- `emitAtom` at `.const`. -/
 noncomputable def atConst (X : Ctx) (cl : Core.V → ℕ) (s : Site) (d : Core.V) (x : E) (st : St) : St :=
       bif Nat.beq s.form 1 then need (availSet st.sc (cl d) (.lit (limbNat x 0) (limbNat x 1))) 10 st
-      else setConst (cl d) (limbNat x 0) (limbNat x 1) st
+      else setConst (Nat.beq s.form 4) (cl d) (limbNat x 0) (limbNat x 1) st
 
 /-- `emitAtom` at `.add`. -/
 noncomputable def atAdd (X : Ctx) (cl : Core.V → ℕ) (s : Site) (d : Core.V) (a : Core.V) (b : Core.V) (st : St) : St :=
       bif Nat.beq s.form 1 then need (availXor st.sc (cl d) (cl a) (cl b)) 11 st
-      else putArith (cl d) (.xor (cl a) (cl b) (cl d)) st
+      else putArith (Nat.beq s.form 4) (cl d) (.xor (cl a) (cl b) (cl d)) st
 
 /-- `emitAtom` at `.mul`. -/
 noncomputable def atMul (X : Ctx) (cl : Core.V → ℕ) (s : Site) (d : Core.V) (a : Core.V) (b : Core.V) (st : St) : St :=
       bif Nat.beq s.form 1 then need (availMul st.sc (cl d) (cl a) (cl b)) 12 st
-      else putArith (cl d) (.mul (cl a) (cl b) (cl d)) st
+      else putArith (Nat.beq s.form 4) (cl d) (.mul (cl a) (cl b) (cl d)) st
 
 /-- `emitAtom` at `.copy`. -/
 noncomputable def atCopy (X : Ctx) (cl : Core.V → ℕ) (s : Site) (d : Core.V) (s' : Core.V) (st : St) : St :=
@@ -670,33 +674,12 @@ theorem get_mkT {α : Type} : ∀ (f : ℕ) (l : List α), l.length < 2 ^ f → 
           rw [get_mkT f _ (by omega), (evOd_get rest _).2]
           congr 1; omega
 
-theorem getF_setF_eqK {α : Type} (a : α) {d : ℕ} (t : Trie α) {n : ℕ} (m : ℕ)
-    (h : n + 1 < 2 ^ d) : getF (setF a d t n) m = if m = n then some a else getF t m := by
-  rw [getF_eq, setF_eq, get_set_eq a d t n m h, getF_eq]
-
-theorem locTrieFrom_getK : ∀ (cs : List ℕ) (k : ℕ) (t : Trie ℕ) (x : ℕ),
-    k + cs.length < 2 ^ indexDepth →
-      getF (locTrieFrom cs k t) x = if k ≤ x ∧ x < k + cs.length then cs[x - k]? else getF t x
-  | [], k, t, x, _ => by simp [locTrieFrom]
-  | c :: cs, k, t, x, h => by
-    simp only [locTrieFrom, natSeq_eq, Trie.seq_eq]
-    rw [locTrieFrom_getK cs (k + 1) _ x (by simp at h; omega), getF_setF_eqK c t x (by simp at h; omega)]
-    simp only [List.length_cons]
-    by_cases hx : x = k
-    · subst hx; simp
-    · by_cases hr : k + 1 ≤ x ∧ x < k + 1 + cs.length
-      · have h2 : k ≤ x ∧ x < k + (cs.length + 1) := ⟨by omega, by omega⟩
-        simp only [hr, h2, and_self, ↓reduceIte]
-        rw [show x - k = (x - (k + 1)) + 1 by omega, List.getElem?_cons_succ]
-      · have h2 : ¬ (k ≤ x ∧ x < k + (cs.length + 1)) := by omega
-        simp only [hr, h2, hx, ↓reduceIte]
-
 /-- **The two tries read the same cells.** -/
 theorem cellOf_mkT {l : List ℕ} (h : l.length < 2 ^ indexDepth) :
     cellOf (mkT indexDepth l) = cellOf (locTrieFrom l 0 .nil) := by
   funext v
   simp only [cellOf]
-  rw [getF_eq, get_mkT _ _ h, locTrieFrom_getK l 0 .nil v.idx (by omega)]
+  rw [getF_eq, get_mkT _ _ h, locTrieFrom_getF l 0 .nil v.idx (by omega)]
   by_cases hv : v.idx < l.length
   · simp [hv]
   · simp [hv, getF_eq]

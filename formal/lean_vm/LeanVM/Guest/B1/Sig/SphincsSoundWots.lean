@@ -9,12 +9,14 @@
 module
 
 public import LeanVM.Guest.B1.Sig.SpWotsSound
-public import LeanVM.Guest.B1.Sig.SphincsHash
+import LeanVM.Guest.B1.Sig.SphincsHash
 public import LeanVM.Guest.B1.Sig.SphincsCompleteSpec
 public import LeanVM.Guest.B1.Sig.SphincsSig
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«sp_wots»
+import LeanVM.Guest.Data.ValNames.sp_wots
+import Common.SequenceFin
 public import LeanVM.Guest.Data.NameStrings
+public import LeanVM.Guest.CoreFind
 
 /-!
 # `sp_wots` against the statement
@@ -68,7 +70,8 @@ theorem base2bDigits_spX {d : Nat → Nat} (hd : ∀ j, d j < 4) (i : Sphincs.Ch
 /-- **Digits of sum `128` are a codeword.** -/
 theorem valid_spX {d : Nat → Nat} (hd : ∀ j, d j < 4) (hs : ∑ i ∈ Finset.range 64, d i = 128) :
     Sphincs.TargetSum.Valid (Sphincs.TargetSum.base2bDigits (cellVal (eOfNat128 (spX d 64)))) := by
-  unfold Sphincs.TargetSum.Valid HashSig.digitSum
+  unfold Sphincs.TargetSum.Valid
+  rw [Common.digitSum_eq_sum]
   simp only [base2bDigits_spX hd]
   exact (Fin.sum_univ_eq_sum_range d 64).trans hs
 

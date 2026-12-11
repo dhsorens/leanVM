@@ -1,13 +1,179 @@
 module
 
-public import LeanVM.Ram.Price.Decoder.LinkSigsSearch
+import LeanVM.Guest.ValRef
+import LeanVM.Guest.Data.ValNames.main
+public import LeanVM.Ram.Price.Decoder.LinkRead
+import LeanVM.Ram.Price.Extractor.LinkKit
+import LeanVM.Ram.Price.Decoder.LinkBytes
+public import LeanVM.Ram.Price.Decoder.LinkKit
+public import LeanVM.Ram.Decoder.CompiledEntry
+
+/-!
+# Compiled prices: the coverage table's searches
+
+A child's slots are found by binary search among the region's sorted marks
+(`Guest/Fast/Search.lean`): `lowerBound` a round per halving, `countIn` two of them, `slotIn` one
+and a read, `kidSlotsIn` a count and a search per slot found (**`kidSlotsIn_le`**), the marks
+below `2^64`, fewer than `2^40` of them (`Marks`).
+-/
+
+namespace LeanVM.Ram.Price.Dec
+
+open LeanVM.Ram LeanVM.Ram.Price LeanVM.Ram.Price.Ext
+open LeanVM.Ram.Auto LeanVM.Ram.Auto.LeanVM.Guest.Fast
+open LeanVM.Guest.Fast
+open LeanVM.Ram.Lang (PrimitiveOperation)
+
+@[expose] public section
+
+/-- `lowerBound t e lo hi`, `hi - lo < 2^k`: at most `k` halvings. -/
+theorem lowerBound_le (t : Array ℕ) {e : ℕ} (he : e < 2 ^ 64) (k : ℕ) : ∀ (lo hi : ℕ),
+    hi - lo < 2 ^ k → hi < 2 ^ 62 → lowerBound.c0.price t e lo hi ≤ k * 347 + 76 := by
+  induction k with
+  | zero =>
+    intro lo hi hk hh
+    have := op_lt_le_word (a := lo) (b := hi) (by omega)
+    rw [lowerBound.c0.price_eq]
+    simp only [show ¬ lo < hi by simp at hk; omega, ↓reduceIte]
+    generalize op .lessThan lo hi = x1 at *
+    link_norm
+    omega
+  | succ k ih =>
+    intro lo hi hk hh
+    have := op_lt_le_word (a := lo) (b := hi) (by omega)
+    have := op_lt_le_word (a := t.getD ((lo + hi) / 2) 0) he
+    rw [lowerBound.c0.price_eq]
+    generalize op .lessThan lo hi = x1 at *
+    generalize op .lessThan (t.getD ((lo + hi) / 2) 0) e = x2 at *
+    by_cases hlh : lo < hi
+    · have hm1 : hi - ((lo + hi) / 2 + 1) < 2 ^ k := by rw [pow_succ] at hk; omega
+      have hm2 : (lo + hi) / 2 - lo < 2 ^ k := by rw [pow_succ] at hk; omega
+      have ih1 := ih ((lo + hi) / 2 + 1) hi hm1 hh
+      have ih2 := ih lo ((lo + hi) / 2) hm2 (by omega)
+      simp only [hlh, ↓reduceIte, show hi - ((lo + hi) / 2 + 1) < hi - lo by omega,
+        show (lo + hi) / 2 - lo < hi - lo by omega]
+      bound_ops
+      link_norm
+      rw [Nat.succ_mul]
+      split <;> omega
+    · simp only [hlh, ↓reduceIte]
+      link_norm
+      omega
+
+theorem lowerBound_le_hi (t : Array ℕ) (e : ℕ) (n : ℕ) : ∀ lo hi, hi - lo = n → lo ≤ hi →
+    LeanVM.Guest.Fast.lowerBound t e lo hi ≤ hi := by
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+    intro lo hi hn hlh
+    rw [LeanVM.Guest.Fast.lowerBound]
+    split
+    · split
+      · exact ih _ (by omega) _ _ rfl (by omega)
+      · exact (ih _ (by omega) _ _ rfl (by omega)).trans (by omega)
+    · omega
+
+theorem countIn_lt {tm : Array ℕ} (hs : tm.size < 2 ^ 40) (a b : ℕ) :
+    LeanVM.Guest.Fast.countIn tm a b < 2 ^ 40 := by
+  have := lowerBound_le_hi tm b _ 0 tm.size rfl (by omega)
+  unfold LeanVM.Guest.Fast.countIn
+  omega
+
+/-- The marks: below `2^64`, fewer than `2^40`. -/
+structure Marks (tm : Array ℕ) : Prop where
+  small : Words tm
+  size : tm.size < 2 ^ 40
+
+variable {tm : Array ℕ}
+
+theorem lb_le (hm : Marks tm) {e : ℕ} (he : e < 2 ^ 64) :
+    lowerBound.c0.price tm e 0 tm.size ≤ 13956 :=
+  lowerBound_le tm he 40 0 tm.size (by have := hm.size; omega) (by have := hm.size; omega)
+
+/-- `countIn tm a b`: two searches. -/
+theorem countIn_le (hm : Marks tm) {a b : ℕ} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+    countIn.c0.price tm a b ≤ 28127 := by
+  have := lb_le hm ha
+  have := lb_le hm hb
+  have := lowerBound_le_hi tm a _ 0 tm.size rfl (by omega)
+  have := lowerBound_le_hi tm b _ 0 tm.size rfl (by omega)
+  have := hm.size
+  rw [countIn.c0.price_eq]
+  bound_ops
+  link_norm
+  omega
+
+/-- `slotIn tm ts e`: a search, a read. -/
+theorem slotIn_le (hm : Marks tm) (ts : Array ℕ) {e : ℕ} (he : e < 2 ^ 64) :
+    slotIn.c0.price tm ts e ≤ 14210 := by
+  have := lb_le hm he
+  have := hm.small (LeanVM.Guest.Fast.lowerBound tm e 0 tm.size)
+  rw [slotIn.c0.price_eq]
+  bound_ops
+  link_norm
+  split <;> omega
+
+@[simp] theorem length_kidSlotsIn (tm ts : Array ℕ) (a b : ℕ) :
+    (LeanVM.Guest.Fast.kidSlotsIn tm ts a b).length = LeanVM.Guest.Fast.countIn tm a b := by
+  unfold LeanVM.Guest.Fast.kidSlotsIn LeanVM.Guest.Fast.slotsIn
+  split <;> simp_all
+
+/-- **A child's slots**: two counts, then a search per slot found. -/
+theorem kidSlotsIn_le (hm : Marks tm) (ts : Array ℕ) {a b : ℕ} (ha : a < 2 ^ 62)
+    (hb : b < 2 ^ 64) : kidSlotsIn.c0.price tm ts a b ≤
+      (LeanVM.Guest.Fast.kidSlotsIn tm ts a b).length * 15059 + 85042 := by
+  have hn := countIn_lt hm.size a b
+  have hn1 := countIn_lt hm.size a (a + 1)
+  have := countIn_le hm (a := a) (b := b) (by omega) hb
+  have := countIn_le hm (a := a) (b := a + 1) (by omega) (by omega)
+  have h1 : ∀ f : ℕ → ℕ, ∀ n, n < 2 ^ 40 → List.map.c0.price f
+      (fun i ↦ slotsIn.c0.lam0.price tm ts a i + capture 3) (List.range n) ≤
+        n * (13995 + Ext.step) + (case + body) := fun f n hn ↦ by
+    simpa using Sharp.map_le f (fun i ↦ slotsIn.c0.lam0.price tm ts a i + capture 3) (c := 13995)
+      (List.range n) fun i hi ↦ by
+        have := List.mem_range.1 hi
+        have := lb_le hm (e := a) (by omega)
+        have := lowerBound_le_hi tm a _ 0 tm.size rfl (by omega)
+        have := hm.size
+        rw [slotsIn.c0.lam0.price_eq]
+        bound_ops
+        link_norm
+        omega
+  have h2 : ∀ f : ℕ → ℕ, ∀ n, n < 2 ^ 40 → List.map.c0.price f
+      (fun j ↦ kidSlotsIn.c0.lam0.price tm ts a j + capture 3) (List.range n) ≤
+        n * (14181 + Ext.step) + (case + body) := fun f n hn ↦ by
+    simpa using Sharp.map_le f (fun j ↦ kidSlotsIn.c0.lam0.price tm ts a j + capture 3)
+      (c := 14181) (List.range n) fun j hj ↦ by
+        have := List.mem_range.1 hj
+        have := slotIn_le hm ts (e := a + j) (by omega)
+        rw [kidSlotsIn.c0.lam0.price_eq]
+        bound_ops
+        link_norm
+        omega
+  have := h1 (fun i ↦ ts.getD (LeanVM.Guest.Fast.lowerBound tm a 0 tm.size + i) 0) _ hn1
+  have := h2 (fun j ↦ LeanVM.Guest.Fast.slotIn tm ts (a + j)) _ hn
+  have := Sharp.rangeLoop_le (n := LeanVM.Guest.Fast.countIn tm a b) (by omega) []
+  have := Sharp.rangeLoop_le (n := LeanVM.Guest.Fast.countIn tm a (a + 1)) (by omega) []
+  rw [kidSlotsIn.c0.price_eq, length_kidSlotsIn]
+  bound_ops
+  split
+  · rename_i heq
+    rw [slotsIn.c0.price_eq]
+    link_norm
+    rw [heq] at *
+    omega
+  · link_norm
+    omega
+
+end
+
+end LeanVM.Ram.Price.Dec
 
 /-!
 # Compiled prices: a child's statement and claims
 
-A table's claim (`xmssAtR`, `sphincsAtR`, `Guest/DecodeR/Main.lean`) is `4` words read; a child's
-statement (`kidStmtR`) its slots found by search (`kidSlotsIn`) and a claim per slot, its DA
-digest, its deferred claim: **`kidStmt_le`**, linear in its claims.
+A table's claim (`xmssAtR`, `sphincsAtR`, `Guest/DecodeR/Main.lean`) is `4` words read and their
+bytes written; a child's statement (`kidStmtR`) its slots found by search (`kidSlotsIn`) and a
+claim per slot, its DA digest, its deferred claim: **`kidStmt_le`**, linear in its claims.
 -/
 
 namespace LeanVM.Ram.Price.Dec
@@ -19,70 +185,31 @@ open LeanVM.Ram.Lang (PrimitiveOperation)
 
 @[expose] public section
 
-/-! ## Primitives on more limbs -/
-
-/-- `2^128` times a cell's number: six limb products. -/
-theorem op_mul_cell_le {b : ℕ} (hb : b < 2 ^ 128) : op .multiply (2 ^ 128) b ≤ 24 := by
-  have h1 := limbs_le (x := 2 ^ 128) (m := 3) (by omega) (by norm_num)
-  have h2 := limbs_le (x := b) (m := 2) (by omega) (by simpa using hb)
-  have h3 := limbs_le (x := 2 ^ 128 * b) (m := 5) (by omega) (by
-    have : 2 ^ 128 * b < 2 ^ 128 * 2 ^ 128 := Nat.mul_lt_mul_of_pos_left hb (by positivity)
-    omega)
-  have := Nat.mul_le_mul h1 h2
-  simp only [op, opBody, LeanVM.CostMachine.Op.price, LeanVM.CostMachine.Op.eval, fetch, put, A]
-  omega
-
-theorem op_add_cell_le {a b : ℕ} (ha : a < 2 ^ 128) (hb : b < 2 ^ 256) : op .add a b ≤ 23 := by
-  have h1 := limbs_le (x := a) (m := 5) (by omega) (by omega)
-  have h2 := limbs_le (x := b) (m := 5) (by omega) (by omega)
-  have h3 := limbs_le (x := a + b) (m := 5) (by omega) (by omega)
-  simp only [op, opBody, LeanVM.CostMachine.Op.price, LeanVM.CostMachine.Op.eval, fetch, put, A]
-  omega
-
-theorem op_shl_128_le : op .shiftLeft 1 128 ≤ 21 := by
-  have h1 := limbs_le (x := 1 <<< 128) (m := 3) (by omega) (by norm_num)
-  have h2 := LeanVM.Ram.limbs_eq_one (n := 1) (by norm_num)
-  have h3 := LeanVM.Ram.limbs_eq_one (n := 128) (by norm_num)
-  simp only [op, opBody, LeanVM.CostMachine.Op.price, LeanVM.CostMachine.Op.eval, fetch, put, A]
-  omega
-
 variable {d : Dict} {κ : ℕ} {dl₀ : K → Option ℕ} {pdl₀ : K → ℕ} {Dl : ℕ}
 
 /-! ## A table's claims -/
 
-/-- **A leanXMSS claim**, `4` words. -/
+/-- **A leanXMSS claim**, `4` words, their bytes. -/
 theorem xmssAt_le (h : Reads d κ dl₀ pdl₀ Dl) (L : MemoryImage κ) (x : K) :
-    xmssAtR.c0.price d L x ≤ 10500 := by
+    xmssAtR.c0.price d L x ≤ 34500 := by
   have := wordsFromR_le (h L) 4 x (by omega)
-  have hc := fun i ↦ Guest.B1.Sig.cellNat_lt ((wordsFromR d L x 4).getD i 0)
-  have := op_mul_cell_le (hc 3)
-  have := op_add_cell_le (hc 2)
-    (b := 2 ^ 128 * LeanVM.Guest.B1.Sig.cellNat ((wordsFromR d L x 4).getD 3 0))
-    (by have := hc 3; omega)
-  have := op_shl_128_le
   rw [xmssAtR.c0.price_eq]
-  bound_by [Closed.getD_le, cellNat_le]
+  bound_by [Closed.getD_le, cellPairBytes_le]
   link_norm
   omega
 
-/-- **A leanSPHINCS claim**, `4` words. -/
+/-- **A leanSPHINCS claim**, `4` words, their bytes. -/
 theorem sphincsAt_le (h : Reads d κ dl₀ pdl₀ Dl) (L : MemoryImage κ) (x : K) :
-    sphincsAtR.c0.price d L x ≤ 10500 := by
+    sphincsAtR.c0.price d L x ≤ 34500 := by
   have := wordsFromR_le (h L) 4 x (by omega)
-  have hc := fun i ↦ Guest.B1.Sig.cellNat_lt ((wordsFromR d L x 4).getD i 0)
-  have := op_mul_cell_le (hc 3)
-  have := op_add_cell_le (hc 2)
-    (b := 2 ^ 128 * LeanVM.Guest.B1.Sig.cellNat ((wordsFromR d L x 4).getD 3 0))
-    (by have := hc 3; omega)
-  have := op_shl_128_le
   rw [sphincsAtR.c0.price_eq]
-  bound_by [Closed.getD_le, cellNat_le]
+  bound_by [Closed.getD_le, cellPairBytes_le]
   link_norm
   omega
 
 /-- The claims of the slots `ss`, each below `2^40`. -/
 theorem xmssSlots_le (h : Reads d κ dl₀ pdl₀ Dl) (L : MemoryImage κ) (a : K) :
-    ∀ ss : List ℕ, (∀ s ∈ ss, s < 2 ^ 40) → xmssSlotsR.c0.price d L a ss ≤ ss.length * 39200 + 54
+    ∀ ss : List ℕ, (∀ s ∈ ss, s < 2 ^ 40) → xmssSlotsR.c0.price d L a ss ≤ ss.length * 63200 + 54
   | [], _ => by rw [xmssSlotsR.c0.price_eq]; link_norm; omega
   | s :: ss, hs => by
     have ih := xmssSlots_le h L a ss fun x hx ↦ hs x (List.mem_cons_of_mem _ hx)
@@ -98,7 +225,7 @@ theorem xmssSlots_le (h : Reads d κ dl₀ pdl₀ Dl) (L : MemoryImage κ) (a : 
 
 theorem sphincsSlots_le (h : Reads d κ dl₀ pdl₀ Dl) (L : MemoryImage κ) (a : K) :
     ∀ ss : List ℕ, (∀ s ∈ ss, s < 2 ^ 40) →
-      sphincsSlotsR.c0.price d L a ss ≤ ss.length * 39200 + 54
+      sphincsSlotsR.c0.price d L a ss ≤ ss.length * 63200 + 54
   | [], _ => by rw [sphincsSlotsR.c0.price_eq]; link_norm; omega
   | s :: ss, hs => by
     have ih := sphincsSlots_le h L a ss fun x hx ↦ hs x (List.mem_cons_of_mem _ hx)
@@ -204,25 +331,25 @@ theorem kidStmt_le (h : Reads d κ dl₀ pdl₀ Dl) {T : CellTabs} (hT : TabsSma
     (L : MemoryImage κ) {tx ts : Array ℕ × Array ℕ} (hx : Region tx) (hs : Region ts) {c : ℕ}
     (hc : c < 2 ^ 34) :
     kidStmtR.c0.price T d L dl₀ pdl₀ tx ts c ≤
-      (kidStmtR T d L dl₀ tx ts c).claims.xmss.length * 54300 +
-        (kidStmtR T d L dl₀ tx ts c).claims.sphincs.length * 54300 + 453317 + 2 * Dl := by
+      (kidStmtR T d L dl₀ tx ts c).claims.xmss.length * 78300 +
+        (kidStmtR T d L dl₀ tx ts c).claims.sphincs.length * 78300 + 453317 + 2 * Dl := by
   have hmw : ∀ k, k < 2 ^ 64 → mwC.price T d L k ≤ 1074 + 1400 := fun k hk ↦ mw_le (h L) hT.main hk
   have hgl : ∀ x, gLogRC.price d dl₀ pdl₀ x ≤ 306 + Dl + 250 := gLogR_le (h L)
   have := cellPow_le (c := c) (k := 34) (by omega) (by omega)
   have := cellPow_le (c := c + 1) (k := 35) (by omega) (by omega)
   have := cellPow_le (c := 24 * c) (k := 39) (by omega) (by omega)
-  have := (h L).word ((mw T d L 398).limb 0 * addressOfIndex c)
-  have := (h L).word ((mw T d L 398).limb 0 * addressOfIndex (c + 1))
-  have := daDigest_le h L (mw T d L 375) hc
-  have := wordsFromR_le (h L) 24 ((mw T d L 395).limb 0 * addressOfIndex (24 * c)) (by omega)
-  have := deferOfCells_le (wordsFromR d L ((mw T d L 395).limb 0 * addressOfIndex (24 * c)) 24)
-  have ha := gLogR_lt d dl₀ (wordR d L ((mw T d L 398).limb 0 * addressOfIndex c))
-  have hb := gLogR_lt d dl₀ (wordR d L ((mw T d L 398).limb 0 * addressOfIndex (c + 1)))
+  have := (h L).word ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex c)
+  have := (h L).word ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex (c + 1))
+  have := daDigest_le h L (mw T d L (val% «main» "da_digests")) hc
+  have := wordsFromR_le (h L) 24 ((mw T d L (val% «main» "child_carried")).limb 0 * addressOfIndex (24 * c)) (by omega)
+  have := deferOfCells_le (wordsFromR d L ((mw T d L (val% «main» "child_carried")).limb 0 * addressOfIndex (24 * c)) 24)
+  have ha := gLogR_lt d dl₀ (wordR d L ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex c))
+  have hb := gLogR_lt d dl₀ (wordR d L ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex (c + 1)))
   rw [kidStmtR.c0.price_eq]
   bound_by [hmw, hgl]
   simp only [kidStmtR, length_xmssSlotsR, length_sphincsSlotsR]
-  generalize gLogR d dl₀ (wordR d L ((mw T d L 398).limb 0 * addressOfIndex c)) = a at *
-  generalize gLogR d dl₀ (wordR d L ((mw T d L 398).limb 0 * addressOfIndex (c + 1))) = b at *
+  generalize gLogR d dl₀ (wordR d L ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex c)) = a at *
+  generalize gLogR d dl₀ (wordR d L ((mw T d L (val% «main» "written")).limb 0 * addressOfIndex (c + 1))) = b at *
   have hn := countIn_lt hx.marks.size a b
   have := countIn_le hx.marks (a := a) (b := b) (by omega) (by omega)
   have := kidSlotsIn_le hx.marks tx.2 (a := a) (b := b) (by omega) (by omega)
@@ -244,30 +371,26 @@ theorem subArgs_le (h : Reads d κ dl₀ pdl₀ Dl) {T : CellTabs} (hT : TabsSma
   have := cellPow_le (c := 2 * c) (k := 36) (by omega) (by omega)
   have := cellPow_le (c := 2 * c + 1) (k := 36) (by omega) (by omega)
   have := powSqE_le gen 39 (24 * c) (by omega) (by omega)
-  have := (h L).word ((mw T d L 393).limb 0 * addressOfIndex (2 * c))
-  have := (h L).word ((mw T d L 393).limb 0 * addressOfIndex (2 * c + 1))
+  have := (h L).word ((mw T d L (val% «main» "child_pi")).limb 0 * addressOfIndex (2 * c))
+  have := (h L).word ((mw T d L (val% «main» "child_pi")).limb 0 * addressOfIndex (2 * c + 1))
   rw [subArgsR.c0.price_eq]
   bound_by [hmw]
   bound_ops
   link_norm
   omega
 
-/-- **Child `c < 2^34`**: its statement, its fixed claim, its proof off its `verify_sub` frame
-(`vsPiR`, at most `Vs`). -/
+/-- **Child `c < 2^34`**: its statement, its fixed claim, its proof the bytes of its walk. -/
 theorem decKid_le (h : Reads d κ dl₀ pdl₀ Dl) {T : CellTabs} (hT : TabsSmall T)
-    (L : MemoryImage κ) {W : LeanVM.Guest.Fast.WhirTabs} {Vs : ℕ} {tx ts : Array ℕ × Array ℕ}
-    (hx : Region tx) (hs : Region ts) {c : ℕ} (hc : c < 2 ^ 34)
-    (hvs : vsPiRC.price T W d L dl₀ pdl₀ (frR d 19 (subArgsR T d L c) []) ≤ Vs) :
-    decKidRC.price T W d L dl₀ pdl₀ tx ts c ≤
-      (kidStmtR T d L dl₀ tx ts c).claims.xmss.length * 54300 +
-        (kidStmtR T d L dl₀ tx ts c).claims.sphincs.length * 54300 + 902500 + 2 * Dl + Vs := by
+    (L : MemoryImage κ) {tx ts : Array ℕ × Array ℕ} (hx : Region tx) (hs : Region ts) (o : List UInt8)
+    {c : ℕ} (hc : c < 2 ^ 34) :
+    decKidRC.price T d L dl₀ pdl₀ tx ts o c ≤
+      (kidStmtR T d L dl₀ tx ts c).claims.xmss.length * 78300 +
+        (kidStmtR T d L dl₀ tx ts c).claims.sphincs.length * 78300 + 902500 + 2 * Dl := by
   have := kidStmt_le h hT L hx hs (pdl₀ := pdl₀) hc
-  have := subArgs_le h hT L hc
-  have := mw_le (h L) hT.main (k := 394) (by omega)
+  have := mw_le (h L) hT.main (k := (val% «main» "child_fresh")) (by omega)
   have := cellPow_le (c := 24 * c) (k := 39) (by omega) (by omega)
-  have := wordsFromR_le (h L) 24 ((mw T d L 394).limb 0 * addressOfIndex (24 * c)) (by omega)
-  have := fixedOfCells_le (wordsFromR d L ((mw T d L 394).limb 0 * addressOfIndex (24 * c)) 24)
-  have := fr_le (h L) 19 (subArgsR T d L c) [] (w := 6) rfl (by omega)
+  have := wordsFromR_le (h L) 24 ((mw T d L (val% «main» "child_fresh")).limb 0 * addressOfIndex (24 * c)) (by omega)
+  have := fixedOfCells_le (wordsFromR d L ((mw T d L (val% «main» "child_fresh")).limb 0 * addressOfIndex (24 * c)) 24)
   rw [decKidRC.price_eq]
   bound_ops
   link_norm
@@ -277,29 +400,27 @@ theorem decKid_le (h : Reads d κ dl₀ pdl₀ Dl) {T : CellTabs} (hT : TabsSmal
 def kidClaims (ks : List Node.Child) : ℕ :=
   (ks.map fun k ↦ k.statement.claims.xmss.length + k.statement.claims.sphincs.length).sum
 
-/-- **Children `c, c + 1, …`, `n` of them**: `54300` a claim, and each child's own. -/
+/-- **The children of the walks `outs`, the first one child `c`**: `78300` a claim, and each
+child's own. -/
 theorem kids_le (h : Reads d κ dl₀ pdl₀ Dl) {T : CellTabs} (hT : TabsSmall T)
-    (L : MemoryImage κ) {W : LeanVM.Guest.Fast.WhirTabs} {Vs : ℕ} {tx ts : Array ℕ × Array ℕ}
-    (hx : Region tx) (hs : Region ts) : ∀ n c, c + n ≤ 2 ^ 34 →
-      (∀ c', c ≤ c' → c' < c + n →
-        vsPiRC.price T W d L dl₀ pdl₀ (frR d 19 (subArgsR T d L c') []) ≤ Vs) →
-      kidsR.c0.price T W d L dl₀ pdl₀ tx ts n c ≤
-        kidClaims (kidsR T W d L dl₀ tx ts n c) * 54300 + n * (903000 + 2 * Dl + Vs) + 76
-  | 0, c, _, _ => by
+    (L : MemoryImage κ) {tx ts : Array ℕ × Array ℕ} (hx : Region tx) (hs : Region ts) :
+    ∀ (outs : List (List UInt8)) (c : ℕ), c + outs.length ≤ 2 ^ 34 →
+      kidsR.c0.price T d L dl₀ pdl₀ tx ts outs c ≤
+        kidClaims (kidsR T d L dl₀ tx ts outs c) * 78300 + outs.length * (903000 + 2 * Dl) + 76
+  | [], c, _ => by
     rw [kidsR.c0.price_eq]
-    simp only [Nat.rec_zero]
-    bound_ops
+    simp only [List.length_nil]
     link_norm
     omega
-  | n + 1, c, hc, hvs => by
-    have ih := kids_le h hT L hx hs n (c + 1) (by omega) fun c' h1 h2 ↦ hvs c' (by omega)
-      (by omega)
-    have := decKid_le h hT L hx hs (c := c) (by omega) (hvs c (by omega) (by omega))
+  | o :: outs, c, hc => by
+    simp only [List.length_cons] at hc
+    have ih := kids_le h hT L hx hs outs (c + 1) (by omega)
+    have := decKid_le h hT L hx hs o (c := c) (pdl₀ := pdl₀) (by omega)
     rw [kidsR.c0.price_eq]
-    simp only [Nat.lt_add_one, ↓reduceIte]
+    simp only [List.length_cons, Nat.lt_add_one, ↓reduceIte]
     simp only [kidsR, kidClaims, List.map_cons, List.sum_cons, decKidR] at *
     rw [Nat.succ_mul]
-    generalize n * (875768 + 2 * Dl + Vs) = Y at *
+    generalize outs.length * (903000 + 2 * Dl) = Y at *
     bound_ops
     link_norm
     omega

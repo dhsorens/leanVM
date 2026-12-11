@@ -40,7 +40,7 @@ def drop_module(n):
     """`CoreMode.AdvDrop.d<b>`: the advice list from block `b` on, its block's entries then the next block's drop."""
     out = [header('LeanVM.Guest.CoreMode.GlueA.Drop', 'The advice list by blocks, each block\'s entries named.'),
            'public import Statement.Data.AdviceHints\nimport all Statement.Data.AdviceHints\nmeta import '
-           'LeanVM.Guest.KernelRfl\n',
+           'LeanVM.KernelRfl\n',
            '\nnamespace LeanVM.Guest.CoreMode.AdvDrop\n\npublic section\n\n']
     for b in range((n + ADV_S - 1) // ADV_S):
         ents = ''.join(f'Data.adviceFn{j} :: ' for j in range(ADV_S * b, min(n, ADV_S * (b + 1))))
@@ -110,12 +110,12 @@ def main(check=False):
                  '(`tie`), its frame size its own (`fsEq`). -/\n\nnamespace LeanVM.Guest\n\npublic section\n\n')
         for k in ks:
             j = adv[name[k]]
-            a.append(f'abbrev Fn.«{k}».advice := Data.adviceFn{j}\nabbrev Fn.«{k}».idx : ℕ := {j}\n'
+            a.append(f'abbrev Fn.«{k}».advice := Data.adviceFn{j}\nabbrev Fn.«{k}».idx : Nat := {j}\n'
                      f'theorem Fn.«{k}».advAt : Data.adviceFns[idx]? = some advice := by\n'
                      f'  rw [show idx = {ADV_S * (j // ADV_S)} + {j % ADV_S} from rfl, ← List.getElem?_drop, '
                      f'CoreMode.AdvDrop.d{j // ADV_S}]; rfl\n')
             if k in jt0:
-                a.append(f'abbrev Fn.«{k}».jt0 : ℕ := {jt0[k]}\n')
+                a.append(f'abbrev Fn.«{k}».jt0 : Nat := {jt0[k]}\n')
             if j in link:
                 c.append(f'theorem Fn.«{k}».code_mem : code ∈ Data.functions := Checked.code{j} ▸ End.fnOf_mem (by decide)\n')
             if tied(j):

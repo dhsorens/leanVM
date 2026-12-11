@@ -132,6 +132,9 @@ HDR = '''/-
 module
 
 public import LeanVM.Guest.B1.Tables.VtC.SBase
+import Mathlib.Tactic.IntervalCases
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
 
 /-!
 # The block groups' keys and sizes, honestly
@@ -144,7 +147,7 @@ bytecode's group `2`), the exponent tables' rank key `g^(247 κ)` and square `g^
 
 namespace LeanVM.Guest.B1.Tables
 
-open LeanVM.Parameters LeanVM.Semantics LeanVM.Guest.Core LeanVM.Guest.Value
+open LeanVM.Parameters LeanVM.Semantics LeanVM.Guest.Core
 open LeanVM.Protocol LeanVM.Protocol.Verifier
 open LeanVM.Guest.B1.Fwd
 

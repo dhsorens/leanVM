@@ -22,10 +22,26 @@ pub enum Error {
         actual: usize,
     },
 
+    /// A pruned leanXMSS key was asked for over an empty range of leaf indices.
+    #[error("leanXMSS leaf-index range from {first} to {last} is empty")]
+    InvalidXmssRange {
+        /// The range's first leaf index.
+        first: LeafIndex,
+        /// The range's last leaf index.
+        last: LeafIndex,
+    },
+
     /// Bytes handed to [`SecretKey::from_cache_bytes`](crate::xmss::SecretKey::from_cache_bytes)
-    /// are not this key's tree cache: a wrong length, or trees that do not match its public key.
+    /// are not this key's tree cache: a wrong length, or nodes that do not match its public key.
     #[error("not this leanXMSS key's tree cache")]
     InvalidXmssCache,
+
+    /// A leanXMSS signature was asked for outside the key's range.
+    #[error("leanXMSS leaf index {leaf_index} is outside the key's range")]
+    XmssLeafIndex {
+        /// The leaf index.
+        leaf_index: LeafIndex,
+    },
 
     /// A leanXMSS signature does not verify.
     #[error("leanXMSS signature at leaf index {leaf_index} does not verify")]
@@ -118,7 +134,14 @@ pub enum Error {
         reason: String,
     },
 
-    /// The bytes are not an aggregate proof.
+    /// `warm_memory` could not reserve the memory.
+    #[error("cannot allocate {bytes} bytes to warm memory")]
+    WarmMemory {
+        /// The bytes asked for.
+        bytes: usize,
+    },
+
+    /// The bytes do not start with an aggregate proof's deferred claim. A damaged proof past it is [`Error::AggregateRejected`].
     #[error("malformed aggregate: the bytes are not a leanVM aggregate proof")]
     MalformedAggregate,
 
@@ -141,7 +164,7 @@ pub enum Encoding {
     XmssPublicKey,
     /// A 32-byte leanXMSS secret key, its seed.
     XmssSecretKey,
-    /// A 2404-byte leanXMSS signature.
+    /// A 1556-byte leanXMSS signature.
     XmssSignature,
     /// A 32-byte leanSPHINCS public key.
     SphincsPublicKey,

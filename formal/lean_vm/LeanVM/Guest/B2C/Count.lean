@@ -7,7 +7,10 @@
 
 module
 
-public import LeanVM.Guest.Exec
+public import LeanVM.Guest.Logic
+public import LeanVM.Guest.ExecCore
+import LeanVM.Semantics.Lemmas
+public import Mathlib.Algebra.Group.Pi.Basic
 
 /-!
 # Counted runs
@@ -86,7 +89,7 @@ theorem runC_step {pc : ℕ} {fp : K} {ins : OffsetInstruction} {r : Registers K
   refine ⟨1, ?_, fun op ↦ ?_⟩
   · rw [run_succ_of_ne (gpow_ne_pcFinal hpc), hs]
     rfl
-  · simp only [opcodeCountInRun, hf', hs, add_zero]
+  · simp only [opcodeCountInRun, hf', hs]
     by_cases ho : op = ins.toLeanIsaInstruction.opcode
     · simp [ho]
     · simp [ho, Ne.symm ho]
@@ -149,16 +152,6 @@ def itemOp : Item → Opcode → ℕ
 
 /-- The instructions of opcode `op` a path of items executes, at most. -/
 def itemOps (its : List Item) (op : Opcode) : ℕ := (its.map (itemOp · op)).sum
-
-theorem itemOps_nil (op : Opcode) : itemOps [] op = 0 := rfl
-
-theorem itemOps_append (l₁ l₂ : List Item) (op : Opcode) :
-    itemOps (l₁ ++ l₂) op = itemOps l₁ op + itemOps l₂ op := by
-  simp [itemOps]
-
-theorem itemOps_cons (a : Item) (l : List Item) (op : Opcode) :
-    itemOps (a :: l) op = itemOp a op + itemOps l op := by
-  simp [itemOps]
 
 /-- A counted run from `s` to `t` within the instructions of `its`. -/
 def ReachC {κ : ℕ} (L : MemoryImage κ) (prog : LeanIsaProgram) (s t : Registers K) (its : List Item) :

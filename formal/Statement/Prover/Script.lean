@@ -19,7 +19,7 @@ open LeanVM.Parameters
 
 /-- A committed matrix: the row at each position; one of `2^height` rows is read at its first
 `2^height` positions. -/
-abbrev Word : Type := ℕ → List K
+abbrev Word : Type := Nat → List K
 
 end LeanVM.Protocol.Compile
 
@@ -72,24 +72,21 @@ def sendList : List E → Script Unit
 def sampleE : Script E := sample ret
 
 /-- Receive `n` challenges, in order. -/
-def sampleN : ℕ → Script (List E)
+def sampleN : Nat → Script (List E)
   | 0 => ret []
   | n + 1 => do
     let x ← sampleE
     let xs ← sampleN n
     return x :: xs
 
-/-- Pass a proof of work. -/
-def grindS : Script Unit := grind false (ret ())
-
 /-- Pass a proof of work of `bits` bits: nothing at `0` bits, as the verifier's
 `grindProofOfWork`. -/
-def grindBits (bits : ℕ) : Script Unit := if bits = 0 then ret () else grindS
+def grindBits (bits : Nat) : Script Unit := if bits = 0 then ret () else grind false (ret ())
 
 /-- Pass a proof of work of `bits > 0` bits, then receive its challenge, which lies outside `K`
 (`nonceUsable`: its second limb nonzero, as the Keccak GKR's `s` asks); at `0` bits, only the
 challenge. -/
-def grindSample (bits : ℕ) : Script E := if bits = 0 then sampleE else grind true sampleE
+def grindSample (bits : Nat) : Script E := if bits = 0 then sampleE else grind true sampleE
 
 /-- Commit a matrix. -/
 def commitS (word : Word) : Script Unit := commit word (ret ())
@@ -105,9 +102,17 @@ def alongside {α : Type} [Inhabited α] : VerifierProgram α → Script β → 
   | .read k, send x S => send x (alongside (k x) S)
   | .sample k, sample S => sample fun c ↦ alongside (k c) (S c)
   | .grind _ k, grind o S => grind o (alongside k S)
-  | .commit _ _ k, commit w S => commit w (alongside k S)
+  | .commit _ _ _ k, commit w S => commit w (alongside k S)
   | .query _ _ k, query S => query fun rows ↦ alongside (k rows) (S rows)
   | _, _ => ret default
+
+/-- **The script of a verifier program that reads nothing**: its samples and its grinds, ending in
+its result; `default` where it reads, which such a program never does. -/
+def follow {α : Type} [Inhabited α] : VerifierProgram α → Script α
+  | .ret a => ret a
+  | .sample k => sample fun c ↦ follow (k c)
+  | .grind _ k => grind false (follow k)
+  | _ => ret default
 
 end Script
 
@@ -121,7 +126,7 @@ def wire : Option E → List E → List E
 
 /-- The grind after a round polynomial of these coefficients in the round's mode, for its degree,
 the equality factor included. -/
-def roundGrind (mode : Option E) (c : List E) : ℕ :=
+def roundGrind (mode : Option E) (c : List E) : Nat :=
   grindingBits (c.length - 1 + if mode.isSome then 1 else 0)
 
 /-- **A stateful sumcheck prover**: per round the coefficients `round st` (constant first) on the

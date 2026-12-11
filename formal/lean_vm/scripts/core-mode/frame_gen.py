@@ -18,6 +18,8 @@ import frame_data as FD  # noqa: E402
 import frame_run as RUN  # noqa: E402
 from pmap import pmap  # noqa: E402
 import compiled as MG  # noqa: E402
+import coreir  # noqa: E402
+CORE = coreir.load()['core']
 
 OUT = os.path.join(FD.ROOT, 'CoreMode', 'Pack')
 OUT_GLUE = os.path.join(FD.ROOT, 'CoreMode', 'GlueA')
@@ -110,7 +112,7 @@ def jt0Of(n):
     """The glue's first jump-table slot of `n` (`CoreMode/GlueA/*.lean`), or None."""
     if not JT0S:
         for f in glob.glob(os.path.join(OUT_GLUE, '*.lean')):
-            for k, v in re.findall(r'^abbrev Fn\.«([^»]+)»\.jt0 : ℕ := (\d+)$', open(f, encoding='utf-8').read(), re.M):
+            for k, v in re.findall(r'^abbrev Fn\.«([^»]+)»\.jt0 : Nat := (\d+)$', open(f, encoding='utf-8').read(), re.M):
                 JT0S[k] = int(v)
     return JT0S.get(n)
 
@@ -186,7 +188,7 @@ def fnData(D, n, cuts):
     for nm, tab, f in (('frameArm', tarms, str), ('frameCallee', tcalls, lambda pc: '%s.entry' % MG.fnq(byentry[pc]))):
         for k, ps in sorted(tab.items()):
             names[(nm, k)] = '%s%d' % (nm, k)
-            defs.append('noncomputable def %s%d : List ℕ := data%% %s\n' % (nm, k, lst(ps, f)))
+            defs.append('noncomputable def %s%d : List Nat := data%% %s\n' % (nm, k, lst(ps, f)))
     cutT, cutW = '.nil', 1
     if cuts:
         # the cuts at multiples of the stride, by index (`FFun.cutAt`)
@@ -195,7 +197,7 @@ def fnData(D, n, cuts):
         cn = {}
         for i in cuts:
             cn[i // cutW] = 'frameCut%d' % len(cn)
-            defs.append('/-- `%s`: its walk at offset %d. -/\nnoncomputable def %s : Option CoreMode.FSt × List (ℕ × List ℕ × '
+            defs.append('/-- `%s`: its walk at offset %d. -/\nnoncomputable def %s : Option CoreMode.FSt × List (Nat × List Nat × '
                         'CoreMode.FSt) :=\n  data%% %s\n\n' % (n, i, cn[i // cutW], cutLit(w.cutSt[i])))
         cutT = MG.trie(cn, lambda x: x)
     O, S = '%s.pairO' % MG.fnq(n), '%s.pairS' % MG.fnq(n)
@@ -220,6 +222,8 @@ def fnData(D, n, cuts):
             if t != '.nil': cl.append('%s %s' % (kw, t))
         if fnz: cl.append('fnz %s' % dat(MG.trie(fnz, lambda l: MG.lst(l, MG.res))))
         if n == 'main': cl.append('main')
+        # a function with frame runs: its walk checked by the core route, with its states' frame run cells
+        if coreir.frame_runs(CORE[f['ns']][1]): cl.append('whole')
         assert ln == f['count']
         return ('frame_fn%% %s %d [%s]%s\n' % (q(n), ln, ', '.join(callees), ''.join(' ' + c for c in cl))), defs, packs
     defs += envDefs(D, n, nzr)
@@ -255,13 +259,14 @@ def envDefs(D, n, nzr):
 
 
 def imports(pack, packs, gens, glue, pows=True):
-    out = ['public import LeanVM.Guest.CoreMode.FrameKEq', 'public import LeanVM.Guest.CoreMode.FrameLit',
+    out = ['public import LeanVM.Guest.CoreMode.FrameKEq', 'public import LeanVM.Guest.CoreMode.FrameFast',
+           'public import LeanVM.Guest.CoreMode.FrameLit',
            'public import LeanVM.Guest.DataLit',
            *(['public import LeanVM.Guest.CoreMode.GlueP.«%s»' % pack] if pows else ['public import LeanVM.Guest.Checked.PowTree']),
            'public import LeanVM.Guest.CoreMode.Env',
            *['public import %s' % m for m in sorted({genfiles.pack_module('CoreMode.GlueA', q) for q in set(glue) or {pack}})],
            'public import LeanVM.Guest.Pack.«%s».Bundle' % pack]
-    out += ['public import %s' % pair_mod(g, n) for g, n in sorted(set(gens))]
+    out += ['public import %s' % m for m in sorted({pair_mod(g, n) for g, n in gens})]
     out += ['public import %s' % m for m in sorted({genfiles.pack_module('CoreMode.Sig', p) for p in packs | {pack}})]
     # the walks read the advice's values, which `Statement/Data` does not expose
     out += ['import all Statement.Data.AdviceHints']
@@ -334,7 +339,7 @@ def chunk_cut(clens, i):
 
 def funDef(D, n, lit, defs):
     return (''.join(defs) + 'noncomputable def frameFun : CoreMode.FFun :=\n  %s\n\n' % lit +
-            '/-- `%s`: its stores\' offsets, the pairing\'s. -/\nnoncomputable def frameSl : List ℕ := offs_list%% %s.pairS\n\n'
+            '/-- `%s`: its stores\' offsets, the pairing\'s. -/\nnoncomputable def frameSl : List Nat := offs_list%% %s.pairS\n\n'
             % (n, MG.fnq(n)))
 
 
@@ -412,8 +417,8 @@ def main(argv):
                     header(wm, 'Windows of `%s`\'s frame walk.' % n) +
                     'public import LeanVM.Guest.CoreMode.Pack.«%s».FrameD%d\nimport all Statement.Data.AdviceHints\n\nset_option Elab.async false\n' % (p, k) +
                     ''.join(ns(ns_, 'set_option maxRecDepth 100000 in\n/-- `%s`: its frame walk accepts offsets %d to %d. -/\ntheorem frameWin%d : CoreMode.frameWinS '
-                               'frameFun code.chunks %s %s %d %d = true :=\n  CoreMode.FK.frameWinS_of_K (Sl := frameSl) rfl '
-                               '(by decide +kernel)\n' % (
+                               'frameFun code.chunks %s %s %d %d = true :=\n  CoreMode.FK.frameWinS_of_K (Sl := frameSl) rfl\n'
+                               '    (by rw [← CoreMode.FK.frameWinK.kc_eq]; decide +kernel)\n' % (
                                    n, bounds[m], bounds[m + 1], m, chunk_cut(clens, bounds[m]), chunk_cut(clens, bounds[m + 1]),
                                    bounds[m], bounds[m + 1])) for m in range(w, min(nw, w + WPM))))
             pairs = list(zip(bounds[:-1], bounds[1:]))
@@ -433,7 +438,7 @@ def main(argv):
                    '`offs_list%%`). -/\ntheorem frameOracle : CoreMode.oracleChk frameFun = true :=\n'
                    '  CoreMode.FK.oracleChk_of_offsT rfl (by decide +kernel)\n\n'
                    '/-- `%s`: its hints by pc increase. -/\ntheorem frameHints : Mode.pcsIncr frameFun.hints = true :=\n'
-                   '  CoreMode.FK.pcsIncr_of_K (by decide +kernel)\n\n/-- `%s`: its code\'s length. -/\n'
+                   '  Mode.pcsIncr_of_K (by decide +kernel)\n\n/-- `%s`: its code\'s length. -/\n'
                    'theorem frameLen : code.chunks.flatten.length = %d :=\n  CoreMode.FK.len_of_K (by decide +kernel)\n\n'
                    '/-- `%s`: its frame walk accepts its code, its windows chained. -/\n'
                    'theorem frameAcc : CoreMode.FrameAcc frameFun code.chunks.flatten := by\n'

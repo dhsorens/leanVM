@@ -6,13 +6,36 @@ Go bindings for leanXMSS and leanSPHINCS signatures, their recursive aggregation
 
 <!-- x-release-please-start-version -->
 ```sh
-go get leanvm.org/go@v0.19.2
+go get leanvm.org/go@v0.22.0
 ```
 <!-- x-release-please-end -->
 
 Prebuilt for linux/amd64 and linux/arm64 (glibc), darwin/amd64 and darwin/arm64, and windows/amd64: no Rust needed.
 
 Needs Go 1.24+ with cgo (`CGO_ENABLED=1`) and a C compiler: gcc or clang on Linux, the Xcode command line tools on macOS, [MinGW-w64](https://www.mingw-w64.org/) gcc on Windows (not MSVC).
+
+## Linking on Linux
+
+On Linux `amd64` and `arm64`, leanSPHINCS verification runs machine code whose instructions are proved in Lean (see [Verified leanSPHINCS notes](https://github.com/leanEthereum/leanVM/tree/main/bindings#verified-leansphincs-notes-linux)). The final link must keep those instructions as they are: GNU `ld` otherwise rewrites the `amd64` GOT loads to `lea`. cgo does not allow `-Wl,--no-relax` in `#cgo LDFLAGS`, so this module cannot set the flag. Set it for every `go build`, `go test` and `go install` that links this module:
+
+```sh
+CGO_LDFLAGS=-Wl,--no-relax go build ./...
+```
+
+or pass it to the external linker:
+
+```sh
+go build -ldflags='-linkmode=external -extldflags=-Wl,--no-relax' ./...
+```
+
+Without the flag, a plain `go build` on `amd64` with GNU `ld` gives a binary that works but does not hold the proved code. On `arm64`, GNU `ld` keeps the instructions; Zig as the C compiler (`CC="zig cc"`) rejects the flag and rewrites them, so link with gcc.
+
+Check a linked binary with the Lean checker, which fails on rewritten instructions (`check-linked-elf-arm` on `arm64`):
+
+```sh
+(cd formal/lean_sig_asm && lake build check-linked-elf-x64)
+formal/lean_sig_asm/.lake/build/bin/check-linked-elf-x64 --wrappers checked ./your-binary
+```
 
 ## Example
 
@@ -28,7 +51,8 @@ import (
 func main() {
     message := [32]byte{0x42}
 
-    xmssKey, err := leanpq.XmssSecretKeyFromSeed([32]byte{0x01})
+    // A testnet key: XmssSecretKeyFromSeed(seed) is the specification's.
+    xmssKey, err := leanpq.XmssSecretKeyFromSeedPruned([32]byte{0x01}, 0, 1023)
     if err != nil {
         log.Fatal(err)
     }
@@ -66,8 +90,11 @@ func main() {
 ```
 
 - leanXMSS keys are stateful: store your own leaf index next to `XmssSecretKey.Bytes()` and never sign two different messages at the same index.
+- Building a leanXMSS key (`GenerateXmssSecretKey`, `XmssSecretKeyFromSeed`, `XmssSecretKeyFromBytes`) hashes all 2^32 one-time keys, which takes hours on one core: build it once and keep its cache (below). The build runs on one thread and can be neither interrupted nor resumed; building the cache in parts, on several threads and with checkpoints, is a coming addition.
+- `XmssSecretKeyFromSeedPruned(seed, first, last)` builds a key over the leaf indices `first` to `last` only, both included, for testnets and custom setups as in the example: its public key is not the specification's, so keep the range with the seed. An empty range and a leaf index outside the range are errors.
 - leanSPHINCS keys are stateless and deterministic, and sign at most 2^30 messages.
-- `CacheBytes()` returns an `XmssSecretKey`'s trees, which are not secret; `XmssSecretKeyFromCacheBytes(seed, publicKey, cache)` loads the key from them instead of rebuilding them, checking them against the public key.
+- `Bytes()` is the key's 32-byte seed, which is secret, so `XmssSecretKeyFromBytes` rebuilds the specification's key. Restore a pruned leanXMSS key with `XmssSecretKeyFromSeedPruned` and its range, or from its cache.
+- `CacheBytes()` returns an `XmssSecretKey`'s cache, which is not secret: its range and the lowest level of its tree the key stores (64 MiB for the specification's key). `XmssSecretKeyFromCacheBytes(seed, publicKey, cache)` loads the key, pruned or not, from it instead of building the tree again, checking it against the public key.
 - Copies of a key or an `Aggregate` share one native object: `Close` on any closes all.
 
 ## VRF
@@ -145,7 +172,7 @@ rustup target add x86_64-unknown-linux-gnu
 rustup component add llvm-tools
 cargo install cargo-zigbuild --locked
 sh bindings/native/scripts/stage-static.sh x86_64-unknown-linux-gnu bindings/go/internal/native/linux_amd64
-cd bindings/go && go test ./...
+cd bindings/go && go test -ldflags='-linkmode=external -extldflags=-Wl,--no-relax' ./...
 ```
 
 Other platforms stage `aarch64-unknown-linux-gnu` into `linux_arm64`, `universal2-apple-darwin` into `darwin_universal` (on macOS, with both Apple Rust targets), and `x86_64-pc-windows-gnu` into `windows_amd64`.

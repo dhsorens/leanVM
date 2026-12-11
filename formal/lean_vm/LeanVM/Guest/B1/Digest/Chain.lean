@@ -11,6 +11,10 @@ module
 
 public import LeanVM.Guest.B1.Digest.Basic
 public import LeanVM.Guest.B2C.KernelList
+public import LeanVM.Guest.B1.Common.Basic
+public import LeanVM.Guest.Value.KeccakSponge
+import Mathlib.Data.List.GetD
+import Mathlib.Tactic.Ring
 
 /-!
 # `KECCAK` chains, checked by evaluation

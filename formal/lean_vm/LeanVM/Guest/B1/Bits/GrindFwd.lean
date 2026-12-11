@@ -9,6 +9,11 @@ module
 public import LeanVM.Guest.B1.Bits.Grind
 public import LeanVM.Guest.B1.Fwd.Eval
 import LeanVM.Guest.StmtsAppend
+import LeanVM.Guest.B1.Bits.GrindData
+import LeanVM.Guest.Value.Bits
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.Positivity
+import Mathlib.Tactic.IntervalCases
 
 /-!
 # `grind_check` inlined, evaluated
@@ -23,7 +28,7 @@ checks' complements and touched words being the only ones their relations allow.
 
 The proof is for `gcInlineOT b o off w tabs`, the expansion with its table reads at `off`, where
 the tables are a constant `tabs·g^off` folded into the reads (`gcInlineO_vals_of_good`, its blocks
-in `VerifySub/GrindOff`); `gcInlineT` is it at `off = 0`.
+in `VerifySub/Template`); `gcInlineT` is it at `off = 0`.
 -/
 
 namespace LeanVM.Guest.B1

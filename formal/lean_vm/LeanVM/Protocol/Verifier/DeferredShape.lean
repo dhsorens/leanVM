@@ -2,14 +2,13 @@
   LeanVM.Protocol.Verifier.DeferredShape
 
   The claim a deferring verifier accepts is of the verifier's shape: the bytecode's point has the
-  bytecode's log-length.
+  bytecode's log-length, and the bytecode's length is a power of two.
 -/
 
 module
 
 public import LeanVM.Protocol.Verifier.Claims
 public import LeanVM.Protocol.Verifier.Deferred
-import LeanVM.Protocol.WithHash
 import LeanVM.Protocol.WithHashBridge
 
 /-!
@@ -18,14 +17,14 @@ import LeanVM.Protocol.WithHashBridge
 The claimed evaluator (`claimedBytecodeValue c`) answers only at the point of `c`, so a run of
 the deferring verifier that returns passes through its call at `c`'s point, which is the
 verifier's own: the bus's `bytecodeLow` and the bytecode share's sumcheck point. Its length is fixed by the program
-(`verifyDeferred_shaped`).
+(`verifyDeferred_shaped`), and the bytecode's length is a power of two (`log2Strict` accepts it).
 
 The run is read through `VerifierProgram.Returns` (`returns_of_runProof`: an accepted proof's
 program may return `true`), and every phase on the way is walked with
 `VerifierProgram.returns_bind`:
 
-* `readSizes_logBytecode`: the layout's bytecode log-size is `Nat.log2 bytecode.length` less
-  `busBits`;
+* `readSizes_shape`: the layout's bytecode log-size is `Nat.log2 bytecode.length` less
+  `busBits`, and the bytecode's length is `2 ^ Nat.log2 bytecode.length`;
 * `busLayout_depth_ge`: the push side's GKR depth is at least the bytecode's log-size, so the
   bus point's `take` keeps all of it.
 -/
@@ -53,47 +52,30 @@ theorem returns_of_run (H : Bytes → Id Digest256) (F : KeccakState → Id Kecc
   | fail => intro s a s' h; simp [runWithHash] at h
   | read k ih =>
     intro s a s' h
-    simp only [runWithHash] at h
-    rcases hs : s.stream with _ | ⟨x, xs⟩ <;> rcases hg : s.sponge.ground with _ | g <;>
-      simp only [hs, hg] at h
-    · simp [pure] at h
-    · simp [pure] at h
-    · exact .read x (ih x h)
-    · simp [pure] at h
+    obtain ⟨x, _, -, -, h⟩ := (runWithHash_read_eq_some_iff H F k s _).mp h
+    exact .read x (ih x h)
   | sample k ih => intro s a s' h; simp only [runWithHash] at h; exact .sample _ (ih _ h)
   | grind bits k ih =>
     intro s a s' h
-    simp only [runWithHash] at h
-    rcases hs : s.stream with _ | ⟨n, xs⟩ <;> rcases hg : s.sponge.ground with _ | g <;>
-      simp only [hs, hg] at h
-    · simp [pure] at h
-    · simp [pure] at h
-    · revert h
-      generalize absorbNonce F s.sponge n = pr
-      obtain ⟨pow, sp⟩ := pr
-      intro h
-      change (if _ then _ else _) = _ at h
-      split at h
-      · exact .grind bits (ih h)
-      · simp [pure] at h
-    · simp [pure] at h
-  | commit height width k ih =>
+    obtain ⟨_, _, -, -, -, h⟩ := (runWithHash_grind_eq_some_iff H F bits k s _).mp h
+    exact .grind bits (ih h)
+  | commit height width row k ih =>
     intro s a s' h
-    simp only [runWithHash] at h
-    rcases hs : s.stream with _ | ⟨x0, _ | ⟨x1, xs⟩⟩ <;>
-      rcases hg : s.sponge.ground with _ | g <;> simp only [hs, hg] at h
-    all_goals first | exact .commit height width (ih h) | simp [pure] at h
+    obtain ⟨_, _, _, _, -, -, -, h⟩ :=
+      (runWithHash_commit_eq_some_iff H F height width row k s _).mp h
+    exact .commit height width row (ih h)
   | query i ps k ih =>
     intro s a s' h
-    obtain ⟨_, _, _, _, _, rows, _, _, _, hk⟩ := (runWithHash_query_eq_some_iff H F i ps k s _).mp h
-    exact .query i ps rows (ih rows hk)
+    obtain ⟨_, _, _, _, openings, _, -, -, hk⟩ :=
+      (runWithHash_query_eq_some_iff H F i ps k s _).mp h
+    exact .query i ps _ (ih _ hk)
 
 /-- An accepted proof's program may return `true`. -/
 theorem returns_of_runProof (H : Bytes → Id Digest256) (F : KeccakState → Id KeccakState) {P : VerifierProgram Bool}
     {seed : KeccakState} {π : Proof} (h : runProofWithHash H F P seed π = true) : Returns P true := by
   unfold runProofWithHash at h
   revert h
-  match hr : runWithHash H F P ⟨⟨seed, [], none⟩, π.stream, π.openings, []⟩ with
+  match hr : runWithHash H F P ⟨⟨seed, [], none⟩, π, [], {}⟩ with
   | some (true, s) => exact fun _ ↦ returns_of_run H F hr
   | some (false, _) => intro h; simp at h
   | none => intro h; simp at h
@@ -202,6 +184,23 @@ theorem returns_bytecodeShare {weights low : List E} {x : E × List E × E}
   obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
   rw [VerifierProgram.returns_ret h, List.length_append, returns_sumcheck hp, List.length_replicate]
 
+/-- A positive `n` with no bit in common with `n - 1` is `2 ^ log₂ n`: otherwise bit `log₂ n` is set
+in both. -/
+private theorem two_pow_log2_of_and_pred {n : ℕ} (hn : 0 < n) (h : n &&& (n - 1) = 0) :
+    2 ^ Nat.log2 n = n := by
+  have hle := Nat.log2_self_le (Nat.pos_iff_ne_zero.mp hn)
+  have hlt : n < 2 ^ (Nat.log2 n + 1) := Nat.lt_log2_self
+  rw [Nat.pow_succ] at hlt
+  generalize Nat.log2 n = k at hle hlt ⊢
+  by_contra hne
+  have bit : ∀ m, 2 ^ k ≤ m → m < 2 ^ k * 2 → m.testBit k = true := fun m h1 h2 ↦ by
+    rw [show m = 2 ^ k + (m - 2 ^ k) by omega, Nat.testBit_two_pow_add_eq,
+      Nat.testBit_lt_two_pow (show m - 2 ^ k < 2 ^ k by omega)]
+    rfl
+  have t : (n &&& (n - 1)).testBit k = false := by rw [h, Nat.zero_testBit]
+  rw [Nat.testBit_and, bit n hle hlt, bit (n - 1) (by omega) (by omega)] at t
+  cases t
+
 /-- `log2Strict` gives `Nat.log2`. -/
 theorem log2Strict_eq {n k : ℕ} (h : log2Strict n = some k) : k = Nat.log2 n := by
   unfold log2Strict at h
@@ -211,6 +210,14 @@ theorem log2Strict_eq {n k : ℕ} (h : log2Strict n = some k) : k = Nat.log2 n :
     rw [← h]
     unfold bitLength
     split <;> omega
+  · cases h
+
+/-- `log2Strict` returns only on a power of two. -/
+theorem log2Strict_pow {n k : ℕ} (h : log2Strict n = some k) : 2 ^ k = n := by
+  rw [log2Strict_eq h]
+  unfold log2Strict at h
+  split at h
+  · next hn => exact two_pow_log2_of_and_pred hn.1 hn.2
   · cases h
 
 /-- `log2Ceil N` is at least `k` once `2 ^ k ≤ N`. -/
@@ -246,10 +253,12 @@ theorem busLayout_depth_ge (logMemory logBytecode : ℕ) (blocks : List BusBlock
   rw [(List.mergeSort_perm _ _).mem_iff, List.mem_range]
   simp
 
-/-- The layout `readAnnouncedSizes` returns has the bytecode's log-size, in tuples of `2 ^ busBits`. -/
-theorem readSizes_logBytecode {bytecode : List K} {x : Layout × ℕ}
+/-- The layout `readAnnouncedSizes` returns has the bytecode's log-size, in tuples of `2 ^ busBits`,
+and the bytecode's length is a power of two. -/
+theorem readSizes_shape {bytecode : List K} {x : Layout × ℕ}
     (h : VerifierProgram.Returns (readAnnouncedSizes bytecode) x) :
-    x.1.logBytecode + busBits = Nat.log2 bytecode.length := by
+    x.1.logBytecode + busBits = Nat.log2 bytecode.length ∧
+      2 ^ Nat.log2 bytecode.length = bytecode.length := by
   rw [readAnnouncedSizes_eq] at h
   obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
   have ho := (sizesOf_spec (returns_liftOption h)).layout
@@ -261,46 +270,47 @@ theorem readSizes_logBytecode {bytecode : List K} {x : Layout × ℕ}
     · next hc =>
       simp only [Option.some.injEq] at ho
       rw [← ho, ← log2Strict_eq hlog]
+      refine ⟨?_, log2Strict_pow hlog⟩
       show logLength - busBits + busBits = logLength
       omega
     · simp at ho
 
-/-- The bus asks for the bytecode at a point of length `logBytecode + busBits`. -/
-theorem verifyBusBalance_bytecodePoint {c : BytecodeClaim} {layout : Layout} {b : BusResult}
-    (h : VerifierProgram.Returns (verifyBusBalance (claimedBytecodeValue c) layout) b) :
-    c.bytecodePoint.length = layout.logBytecode + busBits := by
+/-- The bus returns its bytecode point of length `logBytecode + busBits`. -/
+theorem verifyBusBalance_bytecodePoint {layout : Layout} {b : BusResult}
+    (h : VerifierProgram.Returns (verifyBusBalance layout) b) :
+    b.bytecodePoint.length = layout.logBytecode + busBits := by
   unfold verifyBusBalance at h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
+  iterate 4 obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
   obtain ⟨⟨cr, point, tv⟩, hg, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
+  iterate 4 obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
   obtain ⟨⟨share, bp, value⟩, hs, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, hv, -⟩ := VerifierProgram.returns_bind h
+  rw [VerifierProgram.returns_ret h]
   have hd := busLayout_depth_ge layout.logMemory layout.logBytecode layout.push
   have hp : point.length = _ := returns_verifyGkrGrandProducts hg
   have hb := returns_bytecodeShare hs
-  simp only at hb
-  rw [← returns_claimed_bytecode hv, hb, List.length_take, hp]
+  simp only at hb ⊢
+  rw [hb, List.length_take, hp]
   omega
 
 /-- **The verifier's claims, of the verifier's shapes**: a run of the verifier on the claimed
-evaluator that may return makes claims of the lengths the program fixes. -/
+evaluator that may return claims the bytecode at a point of `n = log₂ |bytecode|` coordinates, the
+bytecode of `2^n` words. -/
 theorem verifyExecution_shaped {c : BytecodeClaim} {bytecode : List K} {publicInput : Digest256}
     {u : Unit} (h : VerifierProgram.Returns (verifyExecutionClaims (claimedBytecodeValue c) bytecode
         publicInput) u) :
-    c.bytecodePoint.length = Nat.log2 bytecode.length := by
+    c.bytecodePoint.length = Nat.log2 bytecode.length ∧
+      2 ^ c.bytecodePoint.length = bytecode.length := by
   unfold verifyExecutionClaims at h
   obtain ⟨⟨layout, r⟩, hl, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
-  obtain ⟨_, hb, -⟩ := VerifierProgram.returns_bind h
-  rw [verifyBusBalance_bytecodePoint hb]
-  exact readSizes_logBytecode hl
+  iterate 2 obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
+  obtain ⟨_, hb, h⟩ := VerifierProgram.returns_bind h
+  iterate 2 obtain ⟨_, -, h⟩ := VerifierProgram.returns_bind h
+  obtain ⟨⟨_, _, _⟩, -, h⟩ := VerifierProgram.returns_bind h
+  obtain ⟨⟨_, _⟩, -, h⟩ := VerifierProgram.returns_bind h
+  obtain ⟨_, -, hv⟩ := VerifierProgram.returns_bind h
+  obtain ⟨hlog, hpow⟩ := readSizes_shape hl
+  rw [← returns_claimed_bytecode hv, verifyBusBalance_bytecodePoint hb, hlog]
+  exact ⟨rfl, hpow⟩
 
 /-- **An accepted proof's claims are of the verifier's shapes**: a proof the deferring verifier
 accepts claims the bytecode at a point of the bytecode's log-length. -/
@@ -311,7 +321,7 @@ theorem verifyDeferred_shaped {bytecode : List K} {iv publicInput : Digest256} {
   have hP := VerifierProgram.returns_of_runProof keccak256 keccakF1600 h
   rw [deferredProgram_eq] at hP
   obtain ⟨_, hu, -⟩ := VerifierProgram.returns_bind hP
-  exact verifyExecution_shaped hu
+  exact (verifyExecution_shaped hu).1
 
 end
 end LeanVM.Protocol.Verifier

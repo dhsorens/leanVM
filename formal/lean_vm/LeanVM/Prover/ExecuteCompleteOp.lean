@@ -1,7 +1,9 @@
 module
 
 public import LeanVM.Prover.ExecuteCompleteHint
-public import LeanVM.Prover.ExecuteKeccak
+import LeanVM.Prover.ExecuteOp
+import LeanVM.Parameters.Field
+import Mathlib.Tactic.NormNum
 
 /-!
 # The executor's instructions are complete

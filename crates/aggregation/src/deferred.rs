@@ -17,10 +17,6 @@ pub(super) const RECURSION_AGG_LABEL: &[u8] = b"leanvm/recursion-aggregation/v1"
 /// The claim on the stacked bytecode that a node defers rather than evaluating
 /// in-circuit: one point and value (`doc/leanvm/main.tex` §Deferred evaluation
 /// claims).
-///
-/// Only the point is transmitted; the value is derived from it on receipt, so a
-/// prover that lies about a value changes the statement its proof has to satisfy
-/// rather than the claim anyone checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DeferredBytecodeClaim {
     pub(super) bytecode_point: Vec<F128>,
@@ -65,11 +61,11 @@ impl DeferredBytecodeClaim {
         }
     }
 
-    /// The cells the statement digest absorbs, in the guest's `defer_stmt` order.
-    pub(super) fn cells(&self) -> Vec<F128> {
-        let mut cells = self.bytecode_point.clone();
-        cells.push(self.bytecode_value);
-        cells
+    /// The words the statement digest absorbs, in the guest's `defer_stmt` order.
+    pub(super) fn to_words(&self) -> Vec<F128> {
+        let mut words = self.bytecode_point.clone();
+        words.push(self.bytecode_value);
+        words
     }
 }
 
@@ -209,7 +205,7 @@ pub(super) fn aggregate_deferred_claims<P: Prover>(
         let words: Vec<F128> = public_input
             .iter()
             .copied()
-            .chain(pair.iter().flat_map(|claim| claim.cells()))
+            .chain(pair.iter().flat_map(|claim| claim.to_words()))
             .collect();
         for &value in &words {
             transcript.observe(value);

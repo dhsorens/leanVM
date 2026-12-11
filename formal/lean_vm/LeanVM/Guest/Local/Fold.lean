@@ -8,6 +8,7 @@
 module
 
 public import LeanVM.Guest.Local.Pos
+import Mathlib.Util.CompileInductive
 
 /-!
 # The kernel's walk of positions
@@ -153,14 +154,6 @@ theorem foldA_nil : foldA step [] = fun _ a st es ↦ some (a, st, es) := rfl
 theorem foldA_cons (b : List Stmt) (bs : List (List Stmt)) :
     foldA step (b :: bs) = armsF (foldL step b) (foldA step bs) := rfl
 
-/-- A statement without blocks walks as its step. -/
-theorem foldS_leaf (s : Stmt) (hs : ∀ x z n, s ≠ .ite x z n) (hm : ∀ x arms, s ≠ .match_ x arms) :
-    foldS step s = leafF step s := by
-  cases s with
-  | ite x z n => exact absurd rfl (hs x z n)
-  | match_ x arms => exact absurd rfl (hm x arms)
-  | _ => rfl
-
 end Eqns
 
 /-! ## What the walk shows -/
@@ -208,7 +201,7 @@ theorem foldS_spec : ∀ (s : Stmt) {c : Ctx} {p : ℕ} {st : St} {es : List ℕ
       refine ⟨by rw [hx1]; simp only [size]; omega,
         splice (fun _ ↦ st) (splice fz fn (p + 1 + sizeL z)) (p + 1), splice_lo (by omega), ?_, ?_, ?_⟩
       · rw [splice_hi (by rw [hx1]; omega), splice_hi (by rw [hx1]; omega), hx1, ← hr1, ← hn1, hfn1]
-      · rw [splice_lo (Nat.lt_succ_self p), splice_hi le_rfl]
+      · rw [splice_lo (Nat.lt_succ_self p), splice_hi (Nat.le_refl _)]
         by_cases hzs : sizeL z = 0
         · rw [splice_hi (by omega), show p + 1 = r.1 by omega, hfn0]
           have : fz (p + 1) = r.2.1 := by rw [← hfz1, hr1, hzs]
@@ -240,7 +233,7 @@ theorem foldS_spec : ∀ (s : Stmt) {c : Ctx} {p : ℕ} {st : St} {es : List ℕ
       obtain ⟨ha1, fa, hfa0, hfa1, hfa⟩ := foldA_spec arms h
       refine ⟨by rw [ha1]; simp only [size]; omega, splice (fun _ ↦ st) fa (p + 1), splice_lo (by omega), ?_, ?_, ?_⟩
       · rw [splice_hi (by rw [ha1]; omega), hfa1]
-      · rw [splice_lo (Nat.lt_succ_self p), splice_hi le_rfl, hfa0]; exact h1
+      · rw [splice_lo (Nat.lt_succ_self p), splice_hi (Nat.le_refl _), hfa0]; exact h1
       · intro q s' c' hq
         have hr := atS_range hq
         cases hq with
@@ -333,16 +326,10 @@ theorem leaf_spec {s : Stmt} {c : Ctx} {p : ℕ} {st : St} {es : List ℕ} {x : 
   rw [seqN_eq] at h
   cases h
   refine ⟨by rw [hs], splice (fun _ ↦ st) (fun _ ↦ st1) (p + 1), splice_lo (Nat.lt_succ_self p),
-    splice_hi (by omega), by rw [splice_lo (Nat.lt_succ_self p), splice_hi le_rfl]; exact h1,
+    splice_hi (by omega),
+    by rw [splice_lo (Nat.lt_succ_self p), splice_hi (Nat.le_refl _)]; exact h1,
     fun q s' c' hq ↦ (hn q s' c' hq).elim⟩
 end
-
-/-- **The walk of a body**: from position `p` and context `c`, ending at `c.e` with no arm end
-left, it visits every position, `c.e` being the block's exact end. -/
-theorem fold_body {ss : List Stmt} {c : Ctx} {p : ℕ} {st st' : St} {es : List ℕ}
-    (h : foldL step ss c p st es = some (c.e, st', [])) : c.e = p + sizeL ss ∧
-      ∃ f : ℕ → St, f p = st ∧ f c.e = st' ∧ ∀ q s c', AtL c p ss q s c' → step (f q) q s c' = some (f (q + 1)) :=
-  foldL_spec ss h
 
 end Spec
 
@@ -362,17 +349,6 @@ theorem foldL_append : ∀ (l₁ l₂ : List Stmt) (c : Ctx) (p : ℕ) (st : St)
       cases foldS step s c p st es with
       | none => rfl
       | some r => exact foldL_append l₁ l₂ c r.1 r.2.1 r.2.2
-
-/-- **A list of arms' walk in two pieces.** -/
-theorem foldA_append : ∀ (b₁ b₂ : List (List Stmt)) (t a : ℕ) (st : St) (es : List ℕ),
-    foldA step (b₁ ++ b₂) t a st es = bindO (foldA step b₁ t a st es) fun r ↦ foldA step b₂ t r.1 r.2.1 r.2.2
-  | [], b₂, t, a, st, es => rfl
-  | b :: b₁, b₂, t, a, st, es => by
-      rw [List.cons_append, foldA_cons, foldA_cons]
-      unfold armsF
-      cases armRun (foldL step b) t a st es with
-      | none => rfl
-      | some r => exact foldA_append b₁ b₂ t r.1 r.2.1 r.2.2
 
 end Append
 

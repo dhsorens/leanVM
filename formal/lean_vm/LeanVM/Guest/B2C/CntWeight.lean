@@ -7,14 +7,19 @@
 
 module
 
-public import LeanVM.Guest.B2C.Cells
+import LeanVM.Guest.B2C.Cells
 public import LeanVM.Guest.Data.NameStrings
+public import LeanVM.Guest.B2C.Defs
+public import LeanVM.Guest.B2C.ArmBound
+public import LeanVM.Guest.Memory.Size
+import LeanVM.Guest.CheckSound
+import Mathlib.Algebra.Group.Nat.Defs
 
 /-!
 # Counts as weights
 
-`cnt_le_weight_valid`: `cnt t op ≤ t.weight (ω op) + jtSets op` (`mainComplete_of_main`'s and
-`mainComplete_budget`'s `hcnt`, at `jt := jtSets`), whenever each instance's path count is within
+`cnt_le_weight_valid`: `cnt t op ≤ t.weight (ω op) + jtSets op` (`mainComplete_budgetPE`'s
+`hcnt`, at `jt := jtSets`), whenever each instance's path count is within
 its function's weight `ω op f`; `cnt_le_weight_arm`: at `ω := ωArm C`, the most a path runs and
 `main_loop2`'s arms within `C`.
 -/
@@ -99,10 +104,6 @@ theorem costArms_nil (σ : Val) (x : V) : ∀ (k : ℕ) (arms : List (List Stmt)
 end
 
 /-! ## The separately counted arms -/
-
-/-- The weights: the most a path runs, and for `main_loop2` its arms' counts `C`. -/
-noncomputable def ωArm (C : Opcode → ℕ) (op : Opcode) (f : FnId) : ℕ :=
-  pathMax f op + if f = fn_idx% «main_loop2» then C op else 0
 
 /-- Only `main_loop2` (function `Data.armFn`, leanXMSS's check inline) counts arms separately. -/
 theorem cplArms_only : ∀ j, j ≠ Data.armFn → listElementOrDefault Data.cplArms j [] = [] := by

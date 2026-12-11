@@ -9,14 +9,18 @@ module
 
 public import LeanVM.Guest.B1.Gkr.Holds
 public import LeanVM.Guest.B1.Gkr.Root
-public import LeanVM.Guest.B1.Gkr.EvalC
-public import LeanVM.Guest.B1.Gkr.LayerTail
 public import LeanVM.Guest.Data.NameStrings
 public import LeanVM.Guest.Word
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«verify_bus_gkr»
+import LeanVM.Guest.Data.ValNames.verify_bus_gkr
 import LeanVM.Guest.KernelLit
 import LeanVM.Guest.StmtsAppend
+public import LeanVM.Guest.B1.Gkr.GlCLayers
+public import LeanVM.Guest.B1.Fwd.Eval
+public import Mathlib.Tactic.Continuity
+import LeanVM.Guest.Value.Bits
+import Mathlib.Logic.Equiv.PartialEquiv
+import Mathlib.Tactic.NormNum
 
 namespace LeanVM.Guest.B1.Tables
 
@@ -159,8 +163,8 @@ theorem tb_list3_eq {l : List E} (h : l.length = 3) : ∃ a0 a1 a2, l = [a0, a1,
   | [a0, a1, a2], _ => exact ⟨a0, a1, a2, rfl⟩
 
 theorem tb_word_gpowK {k : ℕ} (hk : k < 2 ^ 64) : word (gpowK k).toBitVec.toNat 0 = gen ^ k := by
-  rw [word_eOfNat, eOfNat, show K.ofBits (gpowK k).toBitVec.toNat = gpowK k by
-    simp [K.ofBits, BitVec.ofNat_toNat], gpowK_eq (by unfold u128Bound; omega), gen_pow_eq_ofK]
+  rw [word_eOfNat, eOfNat, show K.ofBits (gpowK k).toBitVec.toNat = gpowK k from K.ofBits_toNat _,
+    gpowK_eq (by unfold u128Bound; omega), gen_pow_eq_ofK]
 
 theorem vbgSizesW_lo {d : ℕ} (hd : d < 33) : vbgSizesW.getD d 0 = gen ^ (7 * gkRecCount d) := by
   simp [vbgSizesW, List.getD_eq_getElem?_getD, List.getElem?_append_left, hd]

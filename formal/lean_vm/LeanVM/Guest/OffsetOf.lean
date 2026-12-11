@@ -1,6 +1,7 @@
 module
 
 public meta import Lean.Elab.Command
+public meta import Lean.Compiler.NoncomputableAttr
 
 /-!
 # The guest's blocks in offset form, read off the statement's
@@ -11,7 +12,8 @@ the current namespace: `.xor (a i) (a j) (a l)` becomes `.xor i j l`, `.setConst
 becomes `.set o k0 k1`, and so on, with the statement's own argument terms, so that
 `toLeanIsaInstruction` maps the new block back to the statement's up to unfolding `Data.a` and
 `Data.k`, which the kernel checks (`LeanVM.Guest.blocks_eq`) without evaluating a power of `g`.
-Nothing here is trusted: a wrong block fails that check.
+Nothing here is trusted: a wrong block fails that check. The blocks are noncomputable, data for the
+kernel and the proofs: compiled code reads the statement's blocks (`LeanVM.Cli.guestFunctions`).
 -/
 
 public meta section
@@ -29,16 +31,11 @@ def argsOf (f : Name) (n : Nat) (e : Expr) : Except String (Array Expr) := do
 /-- `i` of an operand `a i`. -/
 def operand (e : Expr) : Except String Expr := return (← argsOf `LeanVM.Guest.Data.a 1 e)[0]!
 
-/-- The four operands of `![a m0, a m1, a m2, a m3]`. -/
+/-- The four operands of `quad (a m0) (a m1) (a m2) (a m3)`. -/
 def operands4 (e : Expr) : Except String (Array Expr) := do
-  let mut e := e.consumeMData
-  let mut xs := #[]
-  while e.isAppOfArity `Matrix.vecCons 4 do
-    xs := xs.push (← operand e.appFn!.appArg!)
-    e := e.appArg!.consumeMData
-  unless e.isAppOfArity `Matrix.vecEmpty 1 && xs.size == 4 do
-    throw s!"not four operands: {e}"
-  return xs
+  let e := e.consumeMData
+  unless e.isAppOfArity `LeanVM.Semantics.quad 5 do throw s!"not four operands: {e}"
+  e.getAppArgs[1:5].toArray.mapM operand
 
 /-- The offset form of one instruction of the statement, `.xor (a i) (a j) (a l)` and so on: the
 operands' and limbs' terms. -/
@@ -95,6 +92,6 @@ syntax (name := offsetBlocks) "offset_blocks " ident+ : command
       let name := (← getCurrNamespace) ++ b.getId
       liftCoreM do
         addDecl (.defnDecl (mkDefinitionValEx name [] ty v (.regular 1) .safe []))
-        compileDecls #[name]
+        modifyEnv (addNoncomputable · name)
 
 end LeanVM.Guest.OffsetOf

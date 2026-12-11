@@ -7,7 +7,11 @@
 
 module
 
-public import LeanVM.Guest.B1.Sig.CompleteBasic
+import LeanVM.Guest.B1.Sig.CompleteBasic
+public import LeanVM.Guest.B1.Sig.Frame
+public import LeanVM.Guest.B1.Sig.KeccakMsg
+import Mathlib.Order.Defs.PartialOrder
+import Mathlib.Data.Nat.Basic
 
 /-!
 # Sequential blocks

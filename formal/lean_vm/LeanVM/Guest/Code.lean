@@ -7,7 +7,9 @@
 
 module
 
-public import LeanVM.Semantics.Lemmas
+import LeanVM.Semantics.Lemmas
+import Common.FieldLaws
+import Mathlib.Tactic.FinCases
 public import Statement.LeanIsa
 public import LeanVM.Guest.Compiled
 
@@ -85,30 +87,16 @@ def consecutive : ℕ → List CompiledFunction → ℕ → Bool
   | s, [], e => s == e
   | s, f :: fs, e => f.entryPc == s && consecutive (s + f.instructionCount) fs e
 
-/-- `assemble` with its instructions computed once, into an array: the same program
-(`assembleArray_eq`), for compiled code that reads every slot (`bytecodeWords` reads each sixteen
-times), where `assemble` would look each slot up again. -/
-def assembleArray (fns : List CompiledFunction) (logSize : ℕ) (h : logSize ≤ maxLogBytecode) :
-    LeanIsaProgram :=
-  let code : Array LeanIsaInstruction := Array.ofFn fun i : Fin (2 ^ logSize) ↦ (instructionAtPc fns
-      i).toLeanIsaInstruction
-  ⟨logSize, h, fun i ↦ code[i.val]'(by simp [code])⟩
-
-theorem assembleArray_eq (fns : List CompiledFunction) (logSize : ℕ) (h : logSize ≤
-    maxLogBytecode) :
-    assembleArray fns logSize h = assemble fns logSize h := by
-  simp [assembleArray, assemble]
-
 /-! ## Lemmas -/
 
 /-- `KECCAK`'s read offsets in offset form: read cell `c` of the instruction `toLeanIsaInstruction` gives is at
 the frame offset `keccakInOff … c`. -/
 theorem keccakInOffset_gpow (m0 m1 m2 m3 tail b8 cap : ℕ) (c : Fin 13) :
-    keccakInputCellOffset ![addressOfIndex m0, addressOfIndex m1, addressOfIndex m2, addressOfIndex
-        m3] (addressOfIndex tail) (addressOfIndex b8) (addressOfIndex cap) c =
+    keccakInputCellOffset (quad (addressOfIndex m0) (addressOfIndex m1) (addressOfIndex m2)
+        (addressOfIndex m3)) (addressOfIndex tail) (addressOfIndex b8) (addressOfIndex cap) c =
       addressOfIndex (keccakInOff m0 m1 m2 m3 tail b8 cap c.val) := by
-  fin_cases c <;> simp [keccakInputCellOffset, keccakInOff, addressOfIndex, ← pow_add, ← pow_succ',
-      Nat.add_comm]
+  fin_cases c <;> simp [keccakInputCellOffset, keccakInOff, addressOfIndex, quad, ← pow_add,
+      ← pow_succ', Nat.add_comm]
 
 /-- `KECCAK`'s write offsets in offset form: written cell `k` is at `out + k`. -/
 theorem keccakOutOffset_gpow (out k : ℕ) : g ^ k * addressOfIndex out = addressOfIndex (out +

@@ -7,17 +7,12 @@
 
 module
 
-import LeanVM.Protocol.EndToEnd.Completeness
 public import Statement.LeanVm
-import LeanVM.Facts.Verifier
-import Statement.Fast.Keccak
-import FastFields.QuadExt
-import FastFields.FieldWords
-import LeanVM.Protocol.WithHash
 public import LeanVM.Protocol.EndToEnd.Complete.Theorem
 import LeanVM.Protocol.LeanIsa.Complete
 import LeanVM.Arithmetization.Completeness.Theorem
 import LeanVM.Protocol.EndToEnd.Sound.Moves
+import LeanVM.Facts.CommittedSize
 
 /-!
 # Completeness for executions within the budget
@@ -120,7 +115,7 @@ theorem exists_admissible_witness {prog : LeanIsaProgram} {input : PublicInput} 
     have hk : 2 ^ Nat.clog 2 (t.opcodeCount .keccak) ≤ 2 ^ max (Nat.clog 2 (t.opcodeCount
         .keccak)) 9 :=
       Nat.pow_le_pow_right (by norm_num) (le_max_left _ _)
-    simp only [Execution.committedSize]
+    simp only [Execution.committedSize_eq_clog]
     cases op <;> omega
   have hcap : (2 : ℕ) ^ completeMu ≤ 2 ^ maxLogRows := Nat.pow_le_pow_right (by norm_num) (by decide)
   have hrows : ∀ op, t.runRows op ≤ 2 ^ maxLogRows := fun op ↦ by
@@ -138,7 +133,7 @@ theorem exists_admissible_witness {prog : LeanIsaProgram} {input : PublicInput} 
     have e : tableOpcode 0 = .xor ∧ tableOpcode 1 = .mulNative ∧ tableOpcode 2 = .setConstant ∧
         tableOpcode 3 = .deref ∧ tableOpcode 4 = .jump ∧ tableOpcode 5 = .keccak := by decide
     rw [blocks_total_eq, hmem, pow_add 2 _ 6]
-    simp only [Sizes.τ, hr, e, Execution.committedSize]
+    simp only [Sizes.τ, hr, e, Execution.committedSize_eq_clog]
     have f0 : tableLogFloors.getD ((0 : Fin 6) : ℕ) 0 = 0 := rfl
     have f1 : tableLogFloors.getD ((1 : Fin 6) : ℕ) 0 = 0 := rfl
     have f2 : tableLogFloors.getD ((2 : Fin 6) : ℕ) 0 = 0 := rfl
@@ -187,7 +182,7 @@ theorem verify_honestProofOf (H : Bytes → Digest256) (F : KeccakState → Kecc
   split_ifs at h with hc
   obtain ⟨hρ, hw, hs, hadm, -⟩ := hc.choose_spec.choose_spec
   have hq := m3Honest_stackOf hw hs
-  have hrun := runI_leanVmProgram hadm hρ hq
+  have hrun := runI_leanVmProgram hadm hρ hq (zeroPastBlocks_stackOf _)
   -- Unifying through the strategy unfolds it under Lean 4.35: name it first.
   generalize leanVmProver prog _ ρ (stackOf prog _ hc.choose) = S at h hrun
   exact runProof_prove H F _ _ _ fuel (Sound.grindThenSample_leanVmProgram _ _)

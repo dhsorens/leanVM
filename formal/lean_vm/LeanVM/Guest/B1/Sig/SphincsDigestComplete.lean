@@ -9,11 +9,15 @@ module
 
 public import LeanVM.Guest.B1.Sig.SphincsBytesComplete
 public import LeanVM.Guest.B1.Sig.SphincsSoundDigest
-public import LeanVM.Guest.B1.Sig.CwComplete
-public import LeanVM.Guest.B1.Sig.KMsgComplete
+import LeanVM.Guest.B1.Sig.CwComplete
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«verify_sig_lean_sphincs»
+import LeanVM.Guest.Data.ValNames.verify_sig_lean_sphincs
 import LeanVM.Guest.StmtsAppend
+import LeanVM.Guest.B1.Sig.CompleteKit
+import LeanVM.Guest.B1.Sig.CodewordComplete
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.IntervalCases
 
 /-!
 # The message and `H_msg`, complete

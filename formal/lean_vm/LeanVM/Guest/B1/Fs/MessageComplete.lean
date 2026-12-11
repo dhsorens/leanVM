@@ -9,7 +9,10 @@ module
 
 public import LeanVM.Guest.B1.Fs.MessageSound
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«opening_message__L»
+import LeanVM.Guest.Data.ValNames.opening_message__L
+import Mathlib.Data.List.GetD
+import Mathlib.Tactic.IntervalCases
+import Mathlib.Tactic.Ring
 
 /-!
 # `opening_message`: completeness

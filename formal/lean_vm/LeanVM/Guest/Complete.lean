@@ -2,31 +2,28 @@
   LeanVM.Guest.Complete
 
   The completeness of the aggregation guest, stated, and assembled from its pieces: `NodeRelation`
-  within the deployed limits, the caps agreeing, and the node within a budget give a valid execution of the guest that fits the verifier.
+  within the deployed limits, the children's openings agreeing, and the node within a budget give a
+  valid execution of the guest that fits the verifier.
 -/
 
 module
 
-public import LeanVM.Protocol.LeanVM
-public import LeanVM.Guest.Start
 public import LeanVM.Guest.Limits
 public import LeanVM.Guest.CoreData
-public import LeanVM.Guest.ChildShape
-public import LeanVM.Semantics.KeccakCells
-public import LeanVM.Facts.Verifier
-public import Statement.Fast.Keccak
-public import FastFields.QuadExt
-public import FastFields.FieldWords
 public import Statement.LeanVmGuest
-public import LeanVM.Guest.AcceptableChild
 public import LeanVM.Guest.Data.NameStrings
+public import LeanVM.Facts.Guest
+public import LeanVM.Guest.JumpTable
+public import LeanVM.Guest.Memory
+import LeanVM.Facts.CommittedSize
+import Mathlib.Tactic.NormNum
 
 /-!
 # Completeness
 
 **The statement** (`GuestComplete budget`): for every iv, statement `s` and witness `w` with
 `NodeRelation bytecode iv s w`, within the deployed limits (`GuestLimits`), every child one the guest
-accepts (`ChildrenOk`: its openings agreeing in the guest's Merkle caps, ...) and the node within the budget (`budget s w ≤ 2^30`),
+accepts (`ChildrenOk`: its openings agreeing, ...) and the node within the budget (`budget s w ≤ 2^30`),
 there is a valid execution of the guest on the statement's digest whose committed size is at most
 `2^30`, the most the verifier admits; the guest has an opening arm for every stack log the
 verifier admits of an execution (`20` to `30`), so no lower bound is needed (the memory is
@@ -56,14 +53,13 @@ placed at the certificates' cells `cert` (`Memory.HonestAt`):
 `guest_complete_within` gives `GuestCompleteWithin b`. `aggregate_complete_of`
 (`LeanVM/Guest/EndRpm.lean`) composes with the protocol's completeness in the random-permutation
 model: the honest prover's proof of that execution is rejected with probability at most
-`completenessError fuel + rpmError (completenessPermCalls fuel)` (`Rpm.completenessRpm`).
+`completenessError fuel + rpmError (completenessPermCalls fuel)` (`RpmVcv.completenessRpm`).
 -/
 
 namespace LeanVM.Guest.End
 
 open LeanVM.Parameters LeanVM.Semantics LeanVM.Guest.Core LeanVM.Node
 open LeanVM.Protocol LeanVM.Protocol.KeccakHash
-open scoped ENNReal
 
 @[expose] public section
 
@@ -144,12 +140,13 @@ theorem words_le_of_size {b : Budget} {u : Work} (h : b.size u ≤ 2 ^ 30) :
 /-- The committed size of a run on `2^logMem n` words is `sizeOf n` at its counts. -/
 theorem committedSize_eq_sizeOf {n : ℕ} (L : MemoryImage (Memory.logMem n)) (steps : ℕ) :
     (⟨_, L, steps⟩ : Execution guestProgram).committedSize =
-      sizeOf n (⟨_, L, steps⟩ : Execution guestProgram).opcodeCount := rfl
+      sizeOf n (⟨_, L, steps⟩ : Execution guestProgram).opcodeCount := by
+  simp only [Execution.committedSize_eq_clog, sizeOf]
 
 /-! ## The statement -/
 
 /-- **Completeness**, the statement: a witness of `NodeRelation` within the deployed limits, its
-children's openings agreeing in the caps, and the node within the budget give a valid execution of the guest on the statement's digest within the
+children's openings agreeing, and the node within the budget give a valid execution of the guest on the statement's digest within the
 verifier's committed size. -/
 def GuestComplete (budget : NodeStatement → NodeWitness → ℕ) : Prop :=
   ∀ iv s w, NodeRelation bytecode iv s w → GuestLimits s w → ChildrenOk bytecode iv w → budget s w ≤ 2 ^ 30 →

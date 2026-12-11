@@ -1,9 +1,15 @@
-"""`main`'s rules: its long loop `main_loop2` checked in windows of its own sizes (`windows.py`)."""
+"""`main`'s rules: its long loop `main_loop2`'s contract, and its checks in windows of its own sizes (`windows.py`)."""
+from sigseed import sig, cell, num, ex, run
 
 # instructions per code window (`core.py`), per pairing window (`pair.py`), per frame walk window (`frame_gen.py`)
 CORE_WIN = {'main_loop2': 6144}
 PAIR_WIN = {'main_loop2': 16384}
 FRAME_WIN = {'main_loop2': 4000}
+
+# `main_loop2(xi, bound, lx_slots_g, cover, lx_table)`: from `xi` to `bound`, the claims below `lx_slots_g` in
+# `lx_table`, four cells each
+CONTRACTS = {'main_loop2': sig(range(7), 7, [], preR=[run(cell(0, [(6, 1)]), num(0), ex(4), 4, d) for d in range(4)],
+                               term=['(%s, %s)' % (ex(2), ex(3))])}
 
 
 # ---- its counts (`scripts/count`)
@@ -186,7 +192,6 @@ theorem deployedBudget_instrs (Bvf : ℕ → ℕ → ℕ) (op : Opcode) :
 # it alone may change, by hand
 OWN = [
     'LeanVM/Guest/B1/Main/**',
-    'LeanVM/Guest/Budget/Main.lean',
     'LeanVM/Guest/Budget/MainCount.lean',
     'LeanVM/Guest/Budget/MainExact.lean',
     'LeanVM/Guest/Budget/Instrs.lean',
@@ -197,7 +202,6 @@ OWN = [
     'LeanVM/Guest/Budget/ClosedPE.lean',
     'LeanVM/Guest/Budget/Final.lean',
     'LeanVM/Guest/Budget/FinalP.lean',
-    'LeanVM/Guest/Budget/FinalPE.lean',
     'LeanVM/Guest/Budget/DeployedBudget.lean',
     'LeanVM/Guest/Budget/L5Count.lean',
     'LeanVM/Guest/Budget/MvCount.lean',

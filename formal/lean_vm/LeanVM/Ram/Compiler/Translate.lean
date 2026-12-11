@@ -2,6 +2,7 @@ module
 
 public import LeanVM.Ram.Compiler.Price
 public meta import LeanVM.Ram.Compiler.Price
+public import LeanVM.Ram.Compiler.Lemmas
 
 /-!
 # The translation
@@ -605,8 +606,8 @@ partial def translateSparse (ctx : Ctx) (f : Name) (e : Expr) :
   translateCasesCore ctx major bodyOf (fun x ↦ pure (mkAppN e.getAppFn (at_ x))) e
 
 /-- Whether the non-recursive definition `f` (applied in `e` to all its parameters) is compiled to
-a function of its own rather than unfolded: a large body (more than `outlineSize` nodes), not an
-instance, a projection, a matcher or a reducible definition. -/
+a function of its own rather than unfolded: a large body (more than `outlineSize` nodes) or one of
+`alwaysOutlined`, not an instance, a projection, a matcher or a reducible definition. -/
 partial def shouldOutline (f : Name) (e : Expr) : MetaM Bool := do
   let env ← getEnv
   let some (.defnInfo info) := env.find? f | return false
@@ -615,8 +616,15 @@ partial def shouldOutline (f : Name) (e : Expr) : MetaM Bool := do
   if (← getReducibilityStatus f) == .reducible then return false
   let arity ← forallTelescopeReducing info.type fun xs _ ↦ pure xs.size
   unless e.getAppNumArgs == arity do return false
+  if alwaysOutlined.contains f then return true
   return info.value.approxDepth.toNat > 0 && exprSize info.value > outlineSize
 where
+  /-- Small bodies compiled to functions of their own, whose prices the decoder's cite
+  (`Ram/Price/Decoder`). The names are not checked: a renamed one is unfolded again, and those
+  prices fail. -/
+  alwaysOutlined : List Name :=
+    [`LeanVM.Guest.Fast.readIs, `LeanVM.Guest.B1.Main.deferOfCells,
+      `LeanVM.Guest.B1.Main.fixedOfCells]
   outlineSize : Nat := 40
   exprSize (e : Expr) : Nat := Id.run do
     let mut n := 0
@@ -642,9 +650,36 @@ partial def isRecursive (f : Name) : MetaM Bool := do
   let ty := (← getConstInfo eqn).type
   return (ty.getForallBody.eq?.map fun (_, _, r) ↦ r.containsConst (· == f)).getD false
 
+/-- The positions of `f`'s parameters that a recursive call in `f`'s unfolding passes on
+unchanged: no measure of such a parameter decreases. -/
+partial def keptParams (f : Name) : MetaM (Array Nat) := do
+  let some eqn ← getUnfoldEqnFor? f | return #[]
+  forallTelescope (← getConstInfo eqn).type fun xs body ↦ do
+    let some (_, _, r) := body.eq? | return #[]
+    let mut kept := #[]
+    let mut stack := [r]
+    repeat
+      match stack with
+      | [] => break
+      | x :: rest =>
+        stack := rest
+        if x.isAppOf f then
+          let args := x.getAppArgs
+          for j in [0:min args.size xs.size] do
+            if args[j]! == xs[j]! && !kept.contains j then kept := kept.push j
+        match x with
+        | .app g a => stack := g :: a :: stack
+        | .lam _ t b _ | .forallE _ t b _ => stack := t :: b :: stack
+        | .letE _ t v b _ => stack := t :: v :: b :: stack
+        | .mdata _ b => stack := b :: stack
+        | .proj _ _ b => stack := b :: stack
+        | _ => pure ()
+    return kept
+
 /-- Compile the recursive `f` of the call `e`: at its types and instances fixed up to its last
 instance argument (its types otherwise parameters), with the first measure among the sizes of
-its encoded parameters (a natural number itself) that its recursive calls decrease. -/
+its encoded parameters (a natural number itself) that its recursive calls decrease, past those
+a recursive call passes on unchanged (`keptParams`). -/
 partial def compileOnDemand (ctx : Ctx) (f : Name) (e : Expr) : MetaM (Option CompiledFn) := do
   let recursive ← isRecursive f
   unless recursive || (← shouldOutline f e) do return none
@@ -678,9 +713,11 @@ partial def compileOnDemand (ctx : Ctx) (f : Name) (e : Expr) : MetaM (Option Co
     throwError "compile {f}: its types or instances are not closed"
   let term := mkAppN e.getAppFn static
   let ty ← inferType term
+  let kept ← if recursive then keptParams f else pure #[]
   let measures ← forallTelescopeReducing ty fun xs _ ↦ do
     let mut out := #[]
-    for x in xs do
+    for x in xs, j in [0:xs.size] do
+      if kept.contains (static.size + j) then continue
       if (← paramKind (← inferType x)) == .enc then
         let xty ← whnfR (← inferType x)
         let m ← if ← isDefEq xty (mkConst ``Nat) then pure x

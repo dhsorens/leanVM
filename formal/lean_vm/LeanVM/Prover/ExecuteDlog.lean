@@ -1,10 +1,10 @@
 module
 
-public import LeanVM.Prover.ExecuteMem
-public import LeanVM.Semantics.Lemmas
-public import LeanVM.Parameters.Generator
-import Mathlib.Data.List.Forall2
+import LeanVM.Semantics.Lemmas
+public import Mathlib.Data.List.Forall2
 import Mathlib.Tactic.Ring
+public import Statement.Prover.Execute
+import Common.FieldLaws
 
 /-!
 # The executor's logarithms are right
@@ -51,7 +51,7 @@ theorem baby_ok : IdxOk baby := fill_ok g 1 (pow_one g).symm _ 0 1 ∅ (pow_zero
 /-! ## Searches -/
 
 theorem gInv_mul_g : gInv * g = 1 := by
-  rw [mul_comm]; exact LeanVM.Parameters.FieldModulus.x_mul_inv_word
+  decide +kernel
 
 theorem giant_mul : giant * g ^ 2 ^ 17 = 1 := by
   rw [giant, ← mul_pow, gInv_mul_g, one_pow]

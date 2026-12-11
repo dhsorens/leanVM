@@ -9,12 +9,12 @@ module
 
 public import LeanVM.Guest.Budget.ClosedN
 public import LeanVM.Guest.Count.Deployed
-public import Statement.Corollaries
-public import LeanVM.Guest.AcceptableChild
-public import LeanVM.Guest.B1.Main.Plan
+import LeanVM.Guest.B1.Main.Plan
 public import LeanVM.Guest.GuestConst
 -- Private: `guest_const%` inserts literals, so importers need not see the guest's source.
 import LeanVM.Guest.Data.Consts
+import LeanVM.Guest.Bytecode
+import Clean.Circuit.Basic
 
 /-!
 # The nodes within the deployed limits
@@ -64,7 +64,7 @@ theorem childShape_le_childMax (op : Opcode) (μ r : ℕ) :
 
 /-- The log of the bound on each opcode's instructions at the deployed limits' caps. -/
 def instrLog : Opcode → ℕ
-  | .xor => 23 | .mulNative => 24 | .setConstant => 22 | .deref => 23 | .jump => 21 | .keccak => 21
+  | .xor => 23 | .mulNative => 24 | .setConstant => 23 | .deref => 24 | .jump => 21 | .keccak => 21
 
 section
 
@@ -105,8 +105,8 @@ theorem coverageSlots_le (hlim : DeployedLimitsB s w) : coverageSlots w ≤ 2048
 /-- The declared claims, at most the claims held (`SignatureClaimsHeld`'s sub-multisets). -/
 theorem declared_le (held : SignatureClaimsHeld s w) :
     s.claims.xmss.length + s.claims.sphincs.length ≤ coverageSlots w := by
-  have h1 := held.2.2.1.length_le
-  have h2 := held.2.2.2.length_le
+  have h1 := List.Subperm.length_le held.2.2.1
+  have h2 := List.Subperm.length_le held.2.2.2
   simp only [List.length_append, List.length_map, List.length_flatten, List.map_map,
     Function.comp_def] at h1 h2
   simp only [coverageSlots, List.sum_map_add]

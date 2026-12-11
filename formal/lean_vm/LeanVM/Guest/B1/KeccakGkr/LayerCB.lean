@@ -6,10 +6,11 @@
 
 module
 
-public import LeanVM.Guest.B1.KeccakGkr.LayerSecB
-public import LeanVM.Guest.B1.KeccakGkr.LayerCA
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«keccak_layer__L»
+import LeanVM.Guest.Data.ValNames.keccak_layer__L
+public import LeanVM.Guest.B1.KeccakGkr.LayerCBlock
+public import LeanVM.Guest.B1.KeccakGkr.LayerT
+import Mathlib.Tactic.IntervalCases
 
 /-!
 # The instance weights and the product at `s`, completely

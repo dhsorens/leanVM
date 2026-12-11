@@ -35,6 +35,7 @@ dependencies = [
 name = "allocator"
 version = "0.1.0"
 dependencies = [
+ "tikv-jemalloc-sys",
  "tikv-jemallocator",
 ]
 
@@ -243,12 +244,12 @@ version = "0.1.0"
 dependencies = [
  "allocator",
  "bench_harness",
- "experimental_keccak_gkr",
  "experimental_parallel",
  "experimental_pcs",
  "experimental_primitives",
  "fiat_shamir_prover",
  "isa",
+ "rand",
  "tracing",
  "verifier",
 ]
@@ -345,8 +346,8 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs",
  "experimental_primitives",
- "fiat_shamir_prover",
  "isa",
+ "rand",
  "tracing",
  "verifier",
 ]
@@ -359,7 +360,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_armaes",
  "experimental_primitives_armaes",
- "fiat_shamir_prover_armaes",
  "isa",
  "tracing",
  "verifier",
@@ -373,7 +373,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_armsha3",
  "experimental_primitives_armsha3",
- "fiat_shamir_prover_armsha3",
  "isa",
  "tracing",
  "verifier",
@@ -387,7 +386,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_x86avx2",
  "experimental_primitives_x86avx2",
- "fiat_shamir_prover_x86avx2",
  "isa",
  "tracing",
  "verifier",
@@ -401,7 +399,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_x86v3clmul",
  "experimental_primitives_x86v3clmul",
- "fiat_shamir_prover_x86v3clmul",
  "isa",
  "tracing",
  "verifier",
@@ -415,7 +412,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_x86v3gfni",
  "experimental_primitives_x86v3gfni",
- "fiat_shamir_prover_x86v3gfni",
  "isa",
  "tracing",
  "verifier",
@@ -429,7 +425,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_x86v4",
  "experimental_primitives_x86v4",
- "fiat_shamir_prover_x86v4",
  "isa",
  "tracing",
  "verifier",
@@ -443,7 +438,6 @@ dependencies = [
  "experimental_parallel",
  "experimental_pcs_x86v4gfni",
  "experimental_primitives_x86v4gfni",
- "fiat_shamir_prover_x86v4gfni",
  "isa",
  "tracing",
  "verifier",
@@ -466,6 +460,7 @@ dependencies = [
  "experimental_primitives",
  "fiat_shamir_prover",
  "isa",
+ "rand",
  "tracing",
  "verifier",
 ]
@@ -1027,7 +1022,7 @@ dependencies = [
  "bench_harness",
  "fiat_shamir_prover",
  "isa",
- "stable_keccak_gkr",
+ "rand",
  "stable_parallel",
  "stable_pcs",
  "stable_primitives",
@@ -1039,8 +1034,8 @@ dependencies = [
 name = "stable_lean_vm_core"
 version = "0.1.0"
 dependencies = [
- "fiat_shamir_prover",
  "isa",
+ "rand",
  "stable_keccak_gkr",
  "stable_parallel",
  "stable_pcs",
@@ -1062,6 +1057,7 @@ dependencies = [
  "bench_harness",
  "fiat_shamir_prover",
  "isa",
+ "rand",
  "stable_parallel",
  "stable_primitives",
  "tracing",
@@ -1073,10 +1069,10 @@ name = "stable_primitives"
 version = "0.1.0"
 dependencies = [
  "fiat_shamir_prover",
- "isa",
  "keccak256",
  "rand",
  "stable_parallel",
+ "verifier",
 ]
 
 [[package]]

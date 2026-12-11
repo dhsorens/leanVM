@@ -7,9 +7,16 @@
 module
 
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«verify_tables»
+import LeanVM.Guest.Data.ValNames.verify_tables
 import LeanVM.Guest.StmtsAppend
-public import LeanVM.Guest.B1.Tables.Vt.SelMath
+import LeanVM.Guest.B1.Tables.Vt.SelMath
+public import LeanVM.Guest.B1.Tables.Vt.SharedT
+public import LeanVM.Guest.B1.Tables.Vt.Sort
+import LeanVM.Guest.B1.Tables.Vt.Shared
+import LeanVM.Guest.B1.Selectors.BlockSelector
+import LeanVM.Guest.Value.FieldBits
+public import LeanVM.Guest.B1.Tables.Vt.Pads
+import Mathlib.Tactic.NormNum
 
 /-!
 # The framework blocks' selectors

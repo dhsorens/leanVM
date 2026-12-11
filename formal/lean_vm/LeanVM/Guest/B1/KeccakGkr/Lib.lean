@@ -10,6 +10,9 @@ module
 public import LeanVM.Guest.B1.KeccakGkr.InterfaceP
 public import LeanVM.Guest.B1.Fs.Templates
 public import LeanVM.Guest.B1.Common.Atoms
+import LeanVM.Guest.Value.Bits
+import Mathlib.Data.List.GetD
+import Mathlib.Tactic.IntervalCases
 
 /-!
 # The Keccak GKR proofs' shared lemmas

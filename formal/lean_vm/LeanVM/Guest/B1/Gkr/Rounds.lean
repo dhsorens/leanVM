@@ -6,11 +6,10 @@
 
 module
 
-public import LeanVM.Guest.B1.Gkr.Round
 public import LeanVM.Guest.B1.Sumcheck.MeaningP
-public import LeanVM.Guest.CoreData
 public import LeanVM.Guest.GuestConst
 import LeanVM.Guest.B1.Tables.Basic
+import Mathlib.Tactic.Ring
 
 /-!
 # Rounds between records

@@ -9,9 +9,15 @@ module
 
 public import LeanVM.Guest.B1.VerifySub.C.Vals
 public import LeanVM.Guest.B1.VerifySub.Ctab
-public import LeanVM.Guest.B1.VerifySub.Lam
+import LeanVM.Guest.B1.VerifySub.Lam
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«verify_sub»
+import LeanVM.Guest.Data.ValNames.verify_sub
+import LeanVM.Guest.B1.VerifySub.Known
+import LeanVM.Guest.B1.VerifySub.Mid
+import Clean.Circuit.Explicit
+import Mathlib.Data.List.GetD
+import Mathlib.Logic.Equiv.PartialEquiv
+import Mathlib.Tactic.IntervalCases
 
 /-!
 # The back, honestly

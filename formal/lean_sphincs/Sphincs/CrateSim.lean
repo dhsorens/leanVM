@@ -2,6 +2,7 @@ module
 
 public import Sphincs.Model
 public import FORS.Scheme.RandomOracle
+import Common.MonadMorphism
 
 @[expose] public section
 
@@ -12,12 +13,12 @@ public import FORS.Scheme.RandomOracle
 `crates/lean_sphincs/src/scheme.rs`) in FORS's primitives and types, function for
 function as `Statement/LeanSphincs.lean` transcribes them (`KeyGenerationAndSigning`). Here, their
 queries answered by Keccak-256 over `π` (`schemeHashOverPermutation`), they are the statement's
-(`simulateQ_keygen`, `simulateQ_sign`), through the maps of the keys and signatures of
+(`simulateQ_keygenInternal`, `simulateQ_sign`), through the maps of the keys and signatures of
 `Sphincs/Model.lean`: the layers reversed (`toLayer`), each node's domain the statement's
 (`toDomain`), and a FORS node's index in its tree, as every tree built level by level computes it
 (`simulateQ_merkleLevelsFrom`: the levels' lengths halve). Mapped back to the statement's types
-(`ofModelPublicKey`, `ofModelSignature`) they are `Sphincs.Model.simulateQ_crateKeygen` and
-`Sphincs.Model.simulateQ_crateSign`, which `Sphincs/Bridge.lean` reads.
+(`ofModelPublicKeyBytes`, `ofModelSignature`) they are `Sphincs.Model.simulateQ_crateKeygen` and
+`Sphincs.Model.simulateQ_crateSign`, which `Sphincs/Security.lean` reads.
 -/
 
 open OracleComp OracleSpec
@@ -42,13 +43,10 @@ theorem sim_ite {α : Type} (c : Prop) [Decidable c] (a b : OracleComp FORS.Hash
       if c then simulateQ σ a else simulateQ σ b := by
   split <;> rfl
 
-theorem simulateQ_mapM {α β : Type} (f : α → OracleComp FORS.HashSpec β) :
-    ∀ l : List α, simulateQ σ (List.mapM (m := OracleComp FORS.HashSpec) f l) =
-      l.mapM fun a ↦ simulateQ σ (f a)
-  | [] => by rw [List.mapM_nil, List.mapM_nil, sim_pure]
-  | a :: l => by
-    rw [List.mapM_cons, List.mapM_cons, sim_bind]
-    simp only [sim_bind, sim_pure, simulateQ_mapM f l]
+theorem simulateQ_mapM {α β : Type} (f : α → OracleComp FORS.HashSpec β) (l : List α) :
+    simulateQ σ (List.mapM (m := OracleComp FORS.HashSpec) f l) =
+      l.mapM fun a ↦ simulateQ σ (f a) :=
+  mapM_natural (fun x ↦ simulateQ σ x) (fun _ ↦ sim_pure ..) (fun _ _ ↦ sim_bind ..) f l
 
 /-- `mapM` of functions that agree on the list. -/
 theorem mapM_congr_mem {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} {f g : α → m β} :
@@ -80,7 +78,7 @@ theorem keygenHashInput_ots (parameter : FORS.PublicParameter) (lay : FORS.Layer
     FORS.keygenHashInput parameter (.ots lay tree leaf chain) seed =
       addressedHashInput parameter
         (keygenDomainFields (.oneTimeChain (toLayer lay) tree (toLeaf leaf) chain))
-        (littleEndianBytes 32 seed) := by
+        seed.toList := by
   simp only [FORS.keygenHashInput, FORS.keygenDomainFields, FORS.treeFields,
     keygenDomainFields, addressedHashInput, hasherInput,
     ← fieldBytes_tweakFields .wotsPrf _ _ _ _ _ (lt_trans tree.isLt (by decide))]
@@ -90,7 +88,7 @@ theorem keygenHashInput_fors (parameter : FORS.PublicParameter) (index : FORS.In
     (κ : FORS.FTree) (leaf : FORS.FLeaf) (seed : FORS.MasterSeed) :
     FORS.keygenHashInput parameter (.fors index κ leaf) seed =
       addressedHashInput parameter (keygenDomainFields (.forsSecret index κ leaf))
-        (littleEndianBytes 32 seed) := by
+        seed.toList := by
   have hidx : FORS.forsTreeIndex κ 0 leaf.val =
       forsTreeIndex (show ForsTreeIndex from κ) 0 leaf.val := by
     unfold FORS.forsTreeIndex forsTreeIndex
@@ -107,18 +105,18 @@ theorem keygenHashInput_fors (parameter : FORS.PublicParameter) (index : FORS.In
 
 /-- The statement's expanded key as the copy's. -/
 def ofExpandedKey (key : KeyGenerationAndSigning.ExpandedKey) : FORS.Crate.ExpandedKey :=
-  ⟨key.secretSeed, key.secretPrfKey, key.publicSeed⟩
+  ⟨key.secretSeed.bytes, key.secretPrfKey, key.publicSeed⟩
 
 /-- The copy's expanded key as the statement's. -/
 def toExpandedKey (key : FORS.Crate.ExpandedKey) : KeyGenerationAndSigning.ExpandedKey :=
-  ⟨key.secretSeed, key.secretPrfKey, key.publicSeed⟩
+  ⟨⟨key.secretSeed⟩, key.secretPrfKey, key.publicSeed⟩
 
 theorem toExpandedKey_ofExpandedKey (key : KeyGenerationAndSigning.ExpandedKey) :
     toExpandedKey (ofExpandedKey key) = key := rfl
 
 theorem simulateQ_expandKey (seed : FORS.MasterSeed) :
     simulateQ σ (FORS.Crate.expandKey (m := OracleComp FORS.HashSpec) seed) =
-      ofExpandedKey <$> KeyGenerationAndSigning.expandKey queryPermutation seed := by
+      ofExpandedKey <$> KeyGenerationAndSigning.expandKey queryPermutation ⟨seed⟩ := by
   simp only [FORS.Crate.expandKey, KeyGenerationAndSigning.expandKey, sim_bind, sim_pure,
     simulateQ_oracleHash, map_bind, map_pure]
   rfl
@@ -339,17 +337,6 @@ theorem simulateQ_keygenInternal (key : FORS.Crate.ExpandedKey) :
     sim_pure, simulateQ_treeLevels, map_bind, map_pure]
   rfl
 
-/-- **Key generation**: the crate's, as FORS's copy writes it, is the statement's. -/
-theorem simulateQ_keygen (seed : FORS.MasterSeed) :
-    simulateQ σ (FORS.Crate.keygen (m := OracleComp FORS.HashSpec) seed) =
-      Prod.map toModelPublicKey id <$>
-        KeyGenerationAndSigning.keygenFromSeed queryPermutation seed := by
-  simp only [FORS.Crate.keygen, KeyGenerationAndSigning.keygenFromSeed, sim_bind, sim_pure,
-    simulateQ_expandKey, bind_map_left, map_bind, simulateQ_keygenInternal,
-    toExpandedKey_ofExpandedKey]
-  refine bind_congr fun key ↦ ?_
-  exact (bind_map_left _ _ _).trans (bind_congr fun keys ↦ rfl)
-
 /-! ## Signing -/
 
 /-- A statement digest as the model's (the same bits). -/
@@ -514,8 +501,8 @@ theorem simulateQ_signWithExpandedKey (key : FORS.Crate.ExpandedKey) (message : 
 theorem simulateQ_sign (seed : FORS.MasterSeed) (message : FORS.Message) :
     simulateQ σ (FORS.Crate.sign (m := OracleComp FORS.HashSpec) seed message) =
       Option.map toModelSignature <$>
-        KeyGenerationAndSigning.sign queryPermutation seed message := by
-  simp only [FORS.Crate.sign, KeyGenerationAndSigning.sign, sim_bind, simulateQ_expandKey,
+        KeyGenerationAndSigning.signFields queryPermutation ⟨seed⟩ message := by
+  simp only [FORS.Crate.sign, KeyGenerationAndSigning.signFields, sim_bind, simulateQ_expandKey,
     map_bind]
   exact (bind_map_left _ _ _).trans (bind_eq_of rfl fun key ↦
     simulateQ_signWithExpandedKey (ofExpandedKey key) message)
@@ -531,20 +518,25 @@ attribute [local instance] params
 local notation "σ" => schemeHashOverPermutation
 
 /-- **The crate's key generation** (`key_gen`, FORS's copy `FORS.Crate.keygen`), its
-queries answered by Keccak-256 over `π`, is the statement's, through the map of public keys. -/
+queries answered by Keccak-256 over `π`, is the statement's, beside the secret key, through the
+maps of public and secret keys. -/
 theorem simulateQ_crateKeygen (seed : FORS.MasterSeed) :
-    (fun keys ↦ (ofModelPublicKey keys.1, keys.2)) <$>
+    (fun keys ↦ (ofModelPublicKeyBytes keys.1, SecretKey.mk keys.2)) <$>
       simulateQ σ (FORS.Crate.keygen seed : OracleComp FORS.HashSpec _) =
-    KeyGenerationAndSigning.keygenFromSeed queryPermutation seed := by
-  rw [CrateSim.simulateQ_keygen, Functor.map_map]
-  exact (congrArg (· <$> _) (funext fun _ ↦ rfl)).trans (id_map _)
+    (·, ⟨seed⟩) <$> KeyGenerationAndSigning.keygen queryPermutation ⟨seed⟩ := by
+  simp only [FORS.Crate.keygen, KeyGenerationAndSigning.keygen, sim_bind, sim_pure,
+    CrateSim.simulateQ_expandKey, bind_map_left, map_bind, CrateSim.simulateQ_keygenInternal,
+    CrateSim.toExpandedKey_ofExpandedKey]
+  refine bind_congr fun key ↦ ?_
+  refine (map_bind _ _ _).trans ((bind_map_left _ _ _).trans ?_)
+  exact bind_congr fun keys ↦ map_pure _ _
 
 /-- **The crate's signer** (`sign`, FORS's copy `FORS.Crate.sign`), its queries answered by
-Keccak-256 over `π`, is the statement's, through the map of signatures. -/
+Keccak-256 over `π`, is the statement's, through the map to the statement's signature fields. -/
 theorem simulateQ_crateSign (seed : FORS.MasterSeed) (message : FORS.Message) :
     Option.map ofModelSignature <$>
       simulateQ σ (FORS.Crate.sign seed message : OracleComp FORS.HashSpec _) =
-    KeyGenerationAndSigning.sign queryPermutation seed message := by
+    KeyGenerationAndSigning.signFields queryPermutation ⟨seed⟩ message := by
   rw [CrateSim.simulateQ_sign, Functor.map_map]
   refine (congrArg (· <$> _) (funext fun signature ↦ ?_)).trans (id_map _)
   rcases signature with _ | signature

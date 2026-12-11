@@ -32,7 +32,12 @@ package=$(ls "$feed" | grep '^Ethereum\.LeanPq\..*\.nupkg$')
 version=${package#Ethereum.LeanPq.}
 version=${version%.nupkg}
 echo "Ethereum.LeanPq $version; bundled natives:"
-unzip -Z1 "$feed/$package" | grep -E '^runtimes/[^/]+/native/(lib)?lean_pq_native\.'
+# A Windows runner may have no `unzip`: Windows' own tar (bsdtar) reads a zip, Git Bash's GNU tar does not.
+if command -v unzip >/dev/null 2>&1; then
+    unzip -Z1 "$feed/$package"
+else
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -tf "$feed/$package"
+fi | grep -E '^runtimes/[^/]+/native/(lib)?lean_pq_native\.'
 
 mkdir -p "$consumer"
 cat > "$consumer/nuget.config" <<NUGET
@@ -74,7 +79,7 @@ Check(Environment.GetEnvironmentVariable("LEAN_PQ_NATIVE_PATH") is null, "LEAN_P
 
 byte[] message = Filled(0x42);
 byte[] other = Filled(0x43);
-using (XmssSecretKey xmss = XmssSecretKey.FromSeed(Filled(1)))
+using (XmssSecretKey xmss = XmssSecretKey.FromSeedPruned(Filled(1), 0, 15))
 using (SphincsSecretKey sphincs = SphincsSecretKey.FromSeed(Filled(2)))
 {
     byte[] xmssSignature = xmss.Sign(message, 0);

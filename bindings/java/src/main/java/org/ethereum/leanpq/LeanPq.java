@@ -20,12 +20,29 @@ public final class LeanPq {
         Native.setup(threads);
     }
 
+    /** When {@code on}, lower peak memory, slower proving. Off by default. */
+    public static void setLowMemory(boolean on) {
+        Native.setLowMemory(on);
+    }
+
+    /**
+     * Prepares {@code bytes} of memory so that the next aggregation runs faster. The memory stays
+     * until 12 seconds after that aggregation ends. Call {@link #setup} first to choose the thread
+     * count. Does nothing on Windows.
+     */
+    public static void warmMemory(long bytes) {
+        if (bytes < 0) {
+            throw new IllegalArgumentException("bytes must not be negative");
+        }
+        Native.warmMemory(bytes);
+    }
+
     /** Proofs and signatures are compatible only between builds with the same protocol version. */
     public static int protocolVersion() {
         return Native.protocolVersion();
     }
 
-    /** Returns whether the 2404-byte leanXMSS signature is valid for the public key and message. */
+    /** Returns whether the 1556-byte leanXMSS signature is valid for the public key and message. */
     public static boolean xmssVerify(byte[] publicKey, byte[] message, byte[] signature) {
         return Native.xmssVerify(
             Native.requireLength(publicKey, Native.PUBLIC_KEY_LENGTH, "publicKey"),

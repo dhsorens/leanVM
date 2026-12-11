@@ -1,7 +1,7 @@
 module
 
 public import LeanVM.Ram.Lang
-public import LeanVM.Ram.Lang.Encoding
+public import Mathlib.Logic.Function.Basic
 
 /-!
 # The RAM simulation's interface
@@ -49,6 +49,15 @@ open LeanVM.Ram.Lang (MachineValue MachineProgram Term PrimitiveOperation)
 open LeanVM.CostMachine (Instruction Program State Op limbs)
 
 @[expose] public section
+
+/-- The statement's memory update is `Function.update`. -/
+@[simp] theorem _root_.LeanVM.CostMachine.update_eq_update (m : ℕ → ℕ) (d v : ℕ) :
+    LeanVM.CostMachine.update m d v = Function.update m d v := by
+  funext a
+  by_cases h : a = d
+  · subst h
+    simp [LeanVM.CostMachine.update]
+  · simp [LeanVM.CostMachine.update, h]
 
 /-! ## Registers -/
 
@@ -224,7 +233,7 @@ def CodeAt (Q : Program) (pc : ℕ) (code : List Instruction) : Prop :=
 /-- The reserve a node's code leaves for its consumer: one `fetch` and one `fwd`. -/
 def reserve (a : ℕ) : ℕ := 4 * a
 
-/-- The machine's initial state on the input `l` (`CostMachine.outputWithin`'s). -/
+/-- The machine's initial state on the input `l` (`CostMachine.output`'s). -/
 def initState (l : List ℕ) : State := ⟨0, fun _ ↦ 0, l.length :: l, [], 0⟩
 
 /-! ## Snippets -/

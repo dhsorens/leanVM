@@ -4,7 +4,8 @@
 use std::sync::LazyLock;
 
 use lean_pq::{
-    aggregate, aggregate_only, setup, sphincs, xmss, Aggregate, Error, Message, MAX_CHILDREN,
+    aggregate, aggregate_only, setup, sphincs, warm_memory, xmss, Aggregate, Error, Message,
+    MAX_CHILDREN,
 };
 
 /// Two signers, shared by every test so each key is generated once.
@@ -14,7 +15,7 @@ struct Signers {
 }
 
 static SIGNERS: LazyLock<Signers> = LazyLock::new(|| Signers {
-    xmss: xmss::SecretKey::from_seed([5; 32]),
+    xmss: xmss::SecretKey::pruned([5; 32], 0..=7).unwrap(),
     sphincs: sphincs::SecretKey::from_seed([6; 32]),
 });
 
@@ -32,7 +33,8 @@ type SphincsClaims<'a> = &'a [(sphincs::PublicKey, Message)];
 fn xmss_input(message: Message, leaf_index: u32) -> (xmss::PublicKey, Message, xmss::Signature) {
     // A fresh leanXMSS signature of the message at the leaf index.
     let key = &SIGNERS.xmss;
-    (key.public_key(), message, key.sign(&message, leaf_index))
+    let signature = key.sign(&message, leaf_index).unwrap();
+    (key.public_key(), message, signature)
 }
 
 fn sphincs_input(message: Message) -> (sphincs::PublicKey, Message, sphincs::Signature) {
@@ -210,6 +212,18 @@ fn rejects_tampered_and_truncated_bytes() {
         assert!(
             matches!(error, Error::MalformedAggregate | Error::AggregateRejected),
             "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn warms_memory() {
+    warm_memory(1 << 20).unwrap();
+    warm_memory(0).unwrap();
+    if cfg!(unix) {
+        assert_eq!(
+            warm_memory(usize::MAX),
+            Err(Error::WarmMemory { bytes: usize::MAX })
         );
     }
 }

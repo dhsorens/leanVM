@@ -8,15 +8,23 @@
 module
 
 public import LeanVM.Guest.B1.Main.AggAtT
-public import LeanVM.Guest.B1.Main.BatchPops
+import LeanVM.Guest.B1.Main.BatchPops
 public import LeanVM.Guest.Budget.Bounded
 public import LeanVM.Guest.Memory.LoopPre
 public import LeanVM.Guest.B1.Main.IterK
 public import LeanVM.Guest.Data.NameStrings
-public import LeanVM.Guest.Budget.BoundedE
-public import LeanVM.Guest.B1.Bits.GrindPlaced
+import LeanVM.Guest.Budget.BoundedE
 import LeanVM.Guest.ValRef
-import LeanVM.Guest.Data.ValNames.«aggregate_claims»
+import LeanVM.Guest.Data.ValNames.aggregate_claims
+public import LeanVM.Guest.Exact.Free
+public import LeanVM.Guest.B1.Main.Interface
+public import LeanVM.Guest.Hints
+import LeanVM.Guest.B1.Bits.GrindRc
+import LeanVM.Guest.B1.Da.AtBase
+import LeanVM.Guest.B1.Da.LevelsComplete
+import LeanVM.Guest.B1.Main.RelAtInE
+import LeanVM.Guest.Memory.GuestWf
+import LeanVM.Guest.Value.Bits
 
 /-!
 # `aggregate_claims`, bounded
@@ -83,7 +91,6 @@ theorem agg_pinned : Stmt.blockNextOk (fun a => isComputed a && !decide (a ∈ a
     (fn% «aggregate_claims»).body = true := by
   decide +kernel
 
-set_option maxRecDepth 20000 in
 /-- **`aggregate_claims` is complete, placed, its tree of honest shape popping the batching's hints and exact, within
 `aggB`**: on
 `m ≤ 16` children whose words the caller's words `Lin` hold, the window tables at `tabs`, the hints of an accepting
@@ -105,7 +112,7 @@ theorem aggregate_claims_completeAtTBRE (fs : FnId → ℕ) (cert : FnId → V �
     (hcw : ∀ rd, Main.MemL rd Lin → ∀ c (hc : c < cs.length), ChildWordsAt rd cpi cfresh ccarried c cs[c])
     (htabs : ∀ rd, LowDef 16 rd → Main.MemL rd Lin → WinTabs rd tabs)
     (htR : ∀ e < 2 ^ 11, ∃ i, (tabs * gen ^ e).limb 0 * addressOfIndex 0 = addressOfIndex i ∧ Main.RegionL Lin i)
-    (hdst : (ds, out.cells) ∈ Lin) :
+    (hdst : (ds, out.toWords) ∈ Lin) :
     CompleteAtDTBR fs cert 16 fn_idx% «aggregate_claims» Lin [gen ^ m, cpi, cfresh, ccarried, gen ^ ds, tabs]
       (Returns []) (fun rd t => (aggHonest m t ∧ t.pops coreProgram rd = Hints.batchPushes h) ∧
         t.Every (ExactAt coreProgram rd)) (aggB fs SB SK m) := by
@@ -329,8 +336,8 @@ theorem aggregate_claims_completeAtTBRE (fs : FnId → ℕ) (cert : FnId → V �
         (by omega))⟩
       show (σ (.n (val% «aggregate_claims» "bc_wsum"))).limb 0 * addressOfIndex 0 = _
       rw [hV.v188]; exact limb0_gen_pow_mul _ _
-    · have hcl2 : (aggOut cs h).cells.length = 24 := by
-        simp [aggOut, BytecodeClaim.cells, aggRun, bsRun_len, hrl]
+    · have hcl2 : (aggOut cs h).toWords.length = 24 := by
+        simp [aggOut, BytecodeClaim.toWords, aggRun, bsRun_len, hrl]
       refine ⟨ds + k, ?_, Or.inr (Or.inl (regionL_of_mem hdst (by rw [hcl2]; exact hk)))⟩
       show (σ (.n (val% «aggregate_claims» "defer_stmt"))).limb 0 * addressOfIndex k = _
       rw [hV.e4]; exact limb0_gen_pow_mul _ _

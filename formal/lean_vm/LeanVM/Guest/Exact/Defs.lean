@@ -11,6 +11,7 @@ module
 public import LeanVM.Guest.Pops
 public import LeanVM.Guest.Memory.Fresh
 public import Statement.Prover.Execute
+import Common.FieldLaws
 
 /-!
 # Exact hints
@@ -113,11 +114,6 @@ def Stmt.armsNextOk (p : Atom → Bool) (q : Atom → Atom → Bool) : List (Lis
   | [] => true
   | a :: as => Stmt.blockNextOk p q a && Stmt.armsNextOk p q as
 end
-
-/-- An `inverse` hint. -/
-def isInverse : Atom → Bool
-  | .hint (.inverse ..) => true
-  | _ => false
 
 /-- `assertNe` on the hint's two values. -/
 def pinsInverse : Atom → Atom → Bool

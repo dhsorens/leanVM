@@ -2,6 +2,7 @@ module
 
 public import LeanVM.Guest.DecoderTables.GuestTables
 public import LeanVM.Guest.DecoderTables.GuestLanes
+import Mathlib.Tactic.NormNum
 
 /-!
 # The guest's frame cells, packed four to a number
@@ -104,11 +105,6 @@ theorem packLanesN_getD (n : ℕ) (rows : List (List ℕ)) (i : ℕ) :
         intro r _
         cases r <;> simp
       · rfl
-
-theorem packLanesN_length (n : ℕ) (rows : List (List ℕ)) : (packLanesN n rows).length = n := by
-  induction n generalizing rows with
-  | zero => rfl
-  | succ n ih => simp [packLanesN, ih]
 
 theorem length_le_maxLength {rows : List (List ℕ)} {r : List ℕ} (h : r ∈ rows) :
     r.length ≤ maxLength rows := by

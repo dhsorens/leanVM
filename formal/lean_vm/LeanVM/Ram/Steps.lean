@@ -6,7 +6,7 @@ public import LeanVM.Ram.Defs
 # Runs of the RAM inside a program
 
 `Steps` composes (`Steps.trans`), never lowers the price (`Steps.cost_mono`), and a run that ends
-outside the program is `CostMachine.run`'s (`run_of_steps`, `run_eq_of_steps`).
+outside the program is `CostMachine.run`'s (`run_of_steps`).
 
 The simulation chains code pieces through `StepsWithin Q s s' c`: steps from `s` to `s'` at price
 at most `c`, input and output unchanged, composed by `StepsWithin.trans` (prices add). Every
@@ -78,18 +78,6 @@ theorem run_of_steps {Q : Program} {s s' : State} {fuel : ℕ} (h : Steps Q s s'
     have h₂ := hs.cost_mono
     simp only [CostMachine.run, hi]
     exact ih hend (by omega)
-
-theorem run_eq_of_steps {Q : Program} {s s' s'' : State} {fuel : ℕ} (h : Steps Q s s')
-    (hend : Q[s'.pc]? = none) (hr : CostMachine.run Q fuel s = some s'') : s'' = s' := by
-  induction h generalizing fuel with
-  | refl s =>
-    cases fuel with
-    | zero => simp only [CostMachine.run, reduceCtorEq] at hr
-    | succ n => simp only [CostMachine.run, hend, Option.some.injEq] at hr; exact hr.symm
-  | step hi _ ih =>
-    cases fuel with
-    | zero => simp only [CostMachine.run, reduceCtorEq] at hr
-    | succ n => simp only [CostMachine.run, hi] at hr; exact ih hend hr
 
 /-! ## Runs at a price -/
 
@@ -181,22 +169,26 @@ theorem steps_of_codeAt {i : Instruction} (hc : CodeAt Q pc [i]) (hpc : s.pc = p
 
 theorem const_spec {d n : ℕ} (hc : CodeAt Q pc [.const d n]) (hpc : s.pc = pc) :
     ∃ s', StepsWithin Q s s' 1 ∧ s'.pc = pc + 1 ∧ s'.m = Function.update s.m d n :=
-  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc, rfl⟩
+  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc,
+    LeanVM.CostMachine.update_eq_update _ _ _⟩
 
 theorem op_spec {o : Op} {d x y : ℕ} (hc : CodeAt Q pc [.op o d x y]) (hpc : s.pc = pc) :
     ∃ s', StepsWithin Q s s' (o.price (s.m x) (s.m y)) ∧ s'.pc = pc + 1 ∧
       s'.m = Function.update s.m d (o.eval (s.m x) (s.m y)) :=
-  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc, rfl⟩
+  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc,
+    LeanVM.CostMachine.update_eq_update _ _ _⟩
 
 theorem load_spec {d x : ℕ} (hc : CodeAt Q pc [.load d x]) (hpc : s.pc = pc) :
     ∃ s', StepsWithin Q s s' (limbs (s.m x)) ∧ s'.pc = pc + 1 ∧
       s'.m = Function.update s.m d (s.m (s.m x)) :=
-  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc, rfl⟩
+  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc,
+    LeanVM.CostMachine.update_eq_update _ _ _⟩
 
 theorem store_spec {x v : ℕ} (hc : CodeAt Q pc [.store x v]) (hpc : s.pc = pc) :
     ∃ s', StepsWithin Q s s' (limbs (s.m x)) ∧ s'.pc = pc + 1 ∧
       s'.m = Function.update s.m (s.m x) (s.m v) :=
-  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc, rfl⟩
+  ⟨_, ⟨steps_of_codeAt hc hpc, Nat.le_refl _, rfl, rfl⟩, congrArg (· + 1) hpc,
+    LeanVM.CostMachine.update_eq_update _ _ _⟩
 
 theorem jumpIf_spec {c x : ℕ} (hc : CodeAt Q pc [.jumpIf c x]) (hpc : s.pc = pc) :
     ∃ s', StepsWithin Q s s' 1 ∧ s'.pc = (if s.m c ≠ 0 then s.m x else pc + 1) ∧ s'.m = s.m :=
@@ -206,7 +198,8 @@ theorem jumpIf_spec {c x : ℕ} (hc : CodeAt Q pc [.jumpIf c x]) (hpc : s.pc = p
 theorem input_spec {d : ℕ} (hc : CodeAt Q pc [.input d]) (hpc : s.pc = pc) :
     ∃ s', Steps Q s s' ∧ s'.pc = pc + 1 ∧ s'.m = Function.update s.m d (s.input.headD 0) ∧
       s'.cost = s.cost + 1 ∧ s'.input = s.input.tail ∧ s'.output = s.output :=
-  ⟨_, steps_of_codeAt hc hpc, congrArg (· + 1) hpc, rfl, rfl, rfl, rfl⟩
+  ⟨_, steps_of_codeAt hc hpc, congrArg (· + 1) hpc, LeanVM.CostMachine.update_eq_update _ _ _,
+    rfl, rfl, rfl⟩
 
 /-- `output`: `m[v]` appended to the output. -/
 theorem output_spec {v : ℕ} (hc : CodeAt Q pc [.output v]) (hpc : s.pc = pc) :

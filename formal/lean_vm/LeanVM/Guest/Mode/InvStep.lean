@@ -1,6 +1,11 @@
 module
 
 public import LeanVM.Guest.Mode.InvDefs
+public import LeanVM.Guest.Mode.Frame
+public import LeanVM.Prover.ExecuteComplete
+import LeanVM.Prover.ExecuteSound
+import LeanVM.Semantics.Lemmas
+import Mathlib.Tactic.NormNum
 
 /-!
 # One step, along the reference

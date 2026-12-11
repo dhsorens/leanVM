@@ -82,10 +82,11 @@ module
 public import LeanVM.Guest.Data.NameStrings
 public import LeanVM.Guest.B1.Tables.VtC.BGlue
 public import LeanVM.Guest.B1.Tables.Vt.SelFw
+import Mathlib.Tactic.NormNum
 
 namespace LeanVM.Guest.B1.Tables
 
-open LeanVM.Parameters LeanVM.Semantics LeanVM.Guest.Core LeanVM.Guest.Value
+open LeanVM.Parameters LeanVM.Semantics LeanVM.Guest.Core
 open LeanVM.Guest.B1.Fwd LeanVM.Protocol.Verifier
 
 @[expose] public section
