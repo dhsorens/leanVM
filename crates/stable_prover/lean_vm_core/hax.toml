@@ -156,4 +156,5 @@ exclude = [
   "core::iter::traits::iterator::Iterator::unzip",
   "core::iter::traits::iterator::Iterator::cloned",
   "{impl core::hash::Hasher for crate::cpu::hints::QuickHasher}",  # Lean: `write_u32` is not a field of structure `core.hash.hasher`
+  "{impl isa::prover::Prover for crate::prover::StableProver}",  # Lean: fields missing: `set_low_memory`
 ]

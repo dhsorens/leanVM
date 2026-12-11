@@ -81,6 +81,10 @@ opaque = [
   "crate::field::powers",  # Lean: unknown identifier `core.array.insts.coremarkercopy`
   "crate::field::div_by_g",  # Lean: unknown identifier `core.array.insts.coremarkercopy`
   "crate::field::lanes::{impl core::ops::arith::MulAssign for crate::field::lanes::portable::F128x8}::mul_assign",  # Lean: unknown identifier `core.array.insts.coremarkercopy`
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::multilinear::product_sumcheck",  # Aeneas: unreachable
 ]
 exclude = [
   # SIMD modules and kernels under a bare `cfg(target_arch)`, present on one host only.

@@ -82,6 +82,10 @@ opaque = [
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
   "crate::layout::table_bus_blocks",  # Aeneas: internal error, please file an issue
+  "crate::keccak::instance_weights",  # Aeneas: could not find: trait_impl_id: 48
+  "crate::layout::_::evaluate",  # Aeneas: could not find: trait_impl_id: 48
+  "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
+  "crate::field::powers",  # Lean: unknown identifier `core.iter.sources.successors.successors`
 ]
 exclude = [
   # `dyn Fn` claims and weights: Aeneas has no dynamic trait types, and an opaque item still
@@ -99,4 +103,9 @@ exclude = [
   "core::iter::traits::iterator::Iterator::copied",
   "core::iter::traits::iterator::Iterator::find",
   "core::slice::iter::_::find",
+  "core::iter::traits::iterator::Iterator::cloned",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::filter",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::unzip",  # its signature crashes Aeneas on the `Iterator` trait
+  "{impl core::iter::traits::accum::Product<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
+  "{impl core::iter::traits::accum::Sum<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
 ]

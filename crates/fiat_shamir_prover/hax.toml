@@ -18,6 +18,11 @@ opaque = [
   "crate::_::sample_vec",  # Lean: type mismatch
   "crate::merkle::hash_words",  # Lean: invalid field `flat_map`: the environment does not contain `core.iter.
   "crate::merkle::open",  # Lean: invalid field `map`: the environment does not contain `core.iter.trait
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::transcript::_::into_proof",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
+  "crate::transcript::_::send",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
 ]
 exclude = [
   # Wire encoding, derived by serde: its traits are mutually recursive, which Aeneas does not
