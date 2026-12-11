@@ -18,10 +18,10 @@ layer 1 (`1..layer`) -> it fails; `of_index`'s sum from layer 1 -> it fails; `co
 chunk 1 (`1..V`) -> it fails. Each fails its own test.
 
 diff --git a/crates/lean_sphincs/src/hash.rs b/crates/lean_sphincs/src/hash.rs
-index d7e52dd76..ce17f800f 100644
+index c3c84e888b..6638ae4398 100644
 --- a/crates/lean_sphincs/src/hash.rs
 +++ b/crates/lean_sphincs/src/hash.rs
-@@ -133,8 +133,9 @@ pub fn h_msg(r: &Digest, pk_seed: &PkSeed, pk_root: &Digest, m: &Message) -> [u8
+@@ -132,8 +132,9 @@ pub fn h_msg(r: &Digest, pk_seed: &PkSeed, pk_root: &Digest, m: &Message) -> [u8
      let mut z = Hasher::new();
      z.update(r).update(pk_seed).update(pk_root).update(m);
      let mut out = [0; 32 * DIGEST_CALLS];
@@ -33,7 +33,7 @@ index d7e52dd76..ce17f800f 100644
      }
      out
  }
-@@ -164,4 +165,21 @@ mod tests {
+@@ -163,4 +164,21 @@ mod tests {
          assert_eq!(adrs.as_bytes()[..], bytes[..]);
          assert_eq!(adrs.with_type(WOTS_PK).as_bytes()[20..], [0; 12]);
      }
@@ -56,7 +56,7 @@ index d7e52dd76..ce17f800f 100644
 +    }
  }
 diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
-index 0844f6107..77ab95779 100644
+index 0844f6107e..77ab957793 100644
 --- a/crates/lean_sphincs/src/scheme.rs
 +++ b/crates/lean_sphincs/src/scheme.rs
 @@ -89,7 +89,10 @@ pub struct LeanSphincsSignature {
@@ -90,7 +90,7 @@ index 0844f6107..77ab95779 100644
 +    }
 +}
 diff --git a/crates/lean_sphincs/src/wots.rs b/crates/lean_sphincs/src/wots.rs
-index a3c1b545b..dda152101 100644
+index a3c1b545b7..dda1521012 100644
 --- a/crates/lean_sphincs/src/wots.rs
 +++ b/crates/lean_sphincs/src/wots.rs
 @@ -25,7 +25,11 @@ impl OtsKey {

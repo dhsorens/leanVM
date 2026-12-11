@@ -20,10 +20,10 @@ mutation: `bus_block_sizes` pushing `log_rows + 1` -> the real-proof suite fails
 the four.
 
 diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
-index 849df1074..d53d67389 100644
+index bff59061cc..f02a490538 100644
 --- a/crates/verifier/src/bus.rs
 +++ b/crates/verifier/src/bus.rs
-@@ -87,11 +87,11 @@ pub(crate) fn framework_log_rows(log_memory: usize, log_bytecode: usize) -> [usi
+@@ -84,11 +84,11 @@ pub(crate) fn framework_log_rows(log_memory: usize, log_bytecode: usize) -> [usi
  }
  
  pub(crate) fn bus_block_sizes(framework_log_rows: &[usize], blocks: &[BusBlock]) -> Vec<usize> {
@@ -41,23 +41,23 @@ index 849df1074..d53d67389 100644
  
  fn bus_layout(framework_log_rows: &[usize], blocks: &[BusBlock]) -> BusLayout {
 diff --git a/crates/verifier/src/keccak.rs b/crates/verifier/src/keccak.rs
-index 01f352766..f536c6368 100644
+index 7962f2876b..67ec9509f6 100644
 --- a/crates/verifier/src/keccak.rs
 +++ b/crates/verifier/src/keccak.rs
 @@ -115,7 +115,7 @@ fn instance_weights(s: E) -> Vec<E> {
      }
      RMFE_EMBED
          .iter()
--        .map(|&e| E::sum((0..EMBED_BITS).filter(|b| e >> b & 1 == 1).map(|b| powers[b])))
-+        .map(|&e| E::sum((0..EMBED_BITS).map(|b| if e >> b & 1 == 1 { powers[b] } else { ZERO })))
+-        .map(|&e| (0..EMBED_BITS).filter(|b| e >> b & 1 == 1).map(|b| powers[b]).sum())
++        .map(|&e| (0..EMBED_BITS).map(|b| if e >> b & 1 == 1 { powers[b] } else { E::ZERO }).sum())
          .collect()
  }
  
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index 88ccb02b3..e0077b9f2 100644
+index 77a5fb5fa1..a07f9c8163 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -207,8 +207,14 @@ impl Table {
+@@ -212,8 +212,14 @@ impl Table {
          self.columns.len()
      }
  
@@ -74,7 +74,7 @@ index 88ccb02b3..e0077b9f2 100644
      }
  }
  
-@@ -429,7 +435,7 @@ pub const _ASSERT_36144350: () = {
+@@ -452,7 +458,7 @@ pub const _ASSERT_36144350: () = {
  /// there rather than a block of zeros and a block of its own.
  pub fn qkeccak_slot(column: usize) -> Option<usize> {
      let local = column.checked_sub(GLOBAL_COLUMN_BASES[OP_KECCAK])?;
@@ -83,7 +83,7 @@ index 88ccb02b3..e0077b9f2 100644
          return Some(QKECCAK_SLOTS + k);
      }
      (KECCAK_IN..KECCAK_OUT).contains(&local).then(|| local - KECCAK_IN)
-@@ -522,7 +528,12 @@ fn table_bus_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &
+@@ -545,7 +551,12 @@ fn table_bus_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &
          };
          push.extend(table.flushes.push.iter().map(block));
          pull.extend(table.flushes.pull.iter().map(block));

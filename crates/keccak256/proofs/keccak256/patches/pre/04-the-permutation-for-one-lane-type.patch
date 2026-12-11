@@ -32,7 +32,7 @@ short (`0..4`) -> it fails, at the `theta` comparison; `Batch for u64`'s `absorb
 the_scalar_batch_matches_one_shot and every_backend_matches_the_scalar_one fail.
 
 diff --git a/crates/keccak256/src/lanes.rs b/crates/keccak256/src/lanes.rs
-index e99148e23..e87d7ff76 100644
+index e99148e23f..e87d7ff768 100644
 --- a/crates/keccak256/src/lanes.rs
 +++ b/crates/keccak256/src/lanes.rs
 @@ -38,29 +38,38 @@ pub(crate) trait Lane: Copy {

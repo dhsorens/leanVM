@@ -1,0 +1,122 @@
+Gap: `LeanXmssSignature::from_bytes`'s `core::array::from_fn(|_| take(&mut rest))` on the cursor `rest: &[u8]` - Aeneas stops on the function (`end_abs_aux: detected a loop in the chain of ids`): closures that capture the `&mut` cursor
+`from_bytes` reads the fields after the leaf index by offsets. The source pops every field off the
+one cursor: the leaf index, the randomizer, then the `V` chain values, then the `LOG_LIFETIME` path
+nodes, each of the last three kinds `N` bytes, each `take` moving the cursor on. The patch pops the
+leaf index with `take`, as the source does, and reads field `k` of the rest at `N * k` of the bytes
+the cursor then stands at (the randomizer at 0, chain value `i` at `RANDOMIZER_LEN + N * i`, path
+node `j` at `RANDOMIZER_LEN + V * N + N * j`) through `at`, added here, which is `take` on a cursor
+of its own at that offset; the closures capture the bytes by shared reference. The cursor is moved
+once, by the sum of those fields' lengths, so the source's `debug_assert!(rest.is_empty())` stays,
+on the same cursor. `take` and the public key's `from_bytes` are not changed: `take` extracts with
+the model of `split_first_chunk` in `formal/extraction/CoreModelsExt/Slices.lean`. No tool issue
+is filed for the Aeneas failure.
+Tests: from_bytes_by_offsets_matches_the_cursor (`from_bytes` has no branch), against `from_bytes`
+and `take` copied from the source, on three signatures' worth of bytes no two 16-byte windows of
+which are equal, so a field read at any other offset is another value: the same signature; its
+fields, in order, are the bytes; `to_bytes` of it gives the bytes back; `at` against the source's
+`take` at every offset of the fields; and the known answer's bytes read back to it.
+mutation: chain values in reverse order (`N * (V - 1 - i)`) -> it fails; chain values `N + 1`
+apart -> it fails; the path one value early (`(V - 1) * N`) -> it fails; the randomizer read at
+`N` -> it fails; `at` one byte late (`offset + 1`) -> it fails.
+
+diff --git a/crates/lean_xmss/src/scheme.rs b/crates/lean_xmss/src/scheme.rs
+index 52560f7d56..cc2372289c 100644
+--- a/crates/lean_xmss/src/scheme.rs
++++ b/crates/lean_xmss/src/scheme.rs
+@@ -69,17 +69,25 @@ impl LeanXmssSignature {
+ 
+     pub fn from_bytes(bytes: &[u8; SIG_SIZE]) -> Self {
+         let mut rest = &bytes[..];
++        let leaf_index = LeafIndex::from_le_bytes(take(&mut rest));
++        let fields = rest;
++        rest = &fields[RANDOMIZER_LEN + V * N + LOG_LIFETIME * N..];
+         let signature = Self {
+-            leaf_index: LeafIndex::from_le_bytes(take(&mut rest)),
+-            randomizer: take(&mut rest),
+-            chain_values: core::array::from_fn(|_| take(&mut rest)),
+-            path: core::array::from_fn(|_| take(&mut rest)),
++            leaf_index,
++            randomizer: at(fields, 0),
++            chain_values: core::array::from_fn(|i| at(fields, RANDOMIZER_LEN + N * i)),
++            path: core::array::from_fn(|j| at(fields, RANDOMIZER_LEN + V * N + N * j)),
+         };
+         debug_assert!(rest.is_empty());
+         signature
+     }
+ }
+ 
++/// The `L` bytes of `bytes` from `offset`.
++fn at<const L: usize>(bytes: &[u8], offset: usize) -> [u8; L] {
++    take(&mut &bytes[offset..])
++}
++
+ /// A [`SecretKey`] with some cached values to make signing faster.
+ #[cfg(feature = "std")]
+ pub struct LeanXmssExpandedSecretKey {
+@@ -421,4 +429,66 @@ mod tests {
+             );
+         }
+     }
++
++    /// `take` as the source has it.
++    fn take_with_a_cursor<const L: usize>(rest: &mut &[u8]) -> [u8; L] {
++        let (first, tail) = rest.split_first_chunk().unwrap();
++        *rest = tail;
++        *first
++    }
++
++    /// `LeanXmssSignature::from_bytes` as the source has it: every field popped off the one cursor, in order.
++    fn signature_from_bytes_with_a_cursor(bytes: &[u8; SIG_SIZE]) -> LeanXmssSignature {
++        let mut rest = &bytes[..];
++        let signature = LeanXmssSignature {
++            leaf_index: LeafIndex::from_le_bytes(take_with_a_cursor(&mut rest)),
++            randomizer: take_with_a_cursor(&mut rest),
++            chain_values: core::array::from_fn(|_| take_with_a_cursor(&mut rest)),
++            path: core::array::from_fn(|_| take_with_a_cursor(&mut rest)),
++        };
++        assert!(rest.is_empty());
++        signature
++    }
++
++    /// Bytes no two 16-byte windows of which are equal, so that a field read at any other offset is another value.
++    fn distinct_bytes(len: usize, salt: u32) -> Vec<u8> {
++        let bytes: Vec<u8> = (0..len as u32)
++            .map(|k| ((k ^ salt).wrapping_mul(0x9E37_79B1) >> 24) as u8)
++            .collect();
++        let mut windows: Vec<&[u8]> = bytes.windows(N).collect();
++        windows.sort_unstable();
++        assert!(windows.windows(2).all(|pair| pair[0] != pair[1]), "a repeated window");
++        bytes
++    }
++
++    /// `LeanXmssSignature::from_bytes`, by offsets, against the source's, by a cursor, on bytes whose 16-byte
++    /// windows all differ: the same signature; its fields, in order, are the bytes; and `to_bytes` puts every field
++    /// back where it was read. `at` against the source's `take` at every offset of the fields.
++    #[test]
++    fn from_bytes_by_offsets_matches_the_cursor() {
++        for salt in [1, 2, 3] {
++            let bytes: [u8; SIG_SIZE] = distinct_bytes(SIG_SIZE, salt).try_into().unwrap();
++            let signature = LeanXmssSignature::from_bytes(&bytes);
++            assert_eq!(signature, signature_from_bytes_with_a_cursor(&bytes));
++            assert_eq!(signature.to_bytes(), bytes);
++            let fields: Vec<u8> = [signature.randomizer]
++                .into_iter()
++                .chain(signature.chain_values)
++                .chain(signature.path)
++                .flatten()
++                .collect();
++            assert_eq!(signature.leaf_index.to_le_bytes(), bytes[..LEAF_INDEX_SIZE]);
++            assert_eq!(fields, bytes[LEAF_INDEX_SIZE..]);
++            let fields = &bytes[LEAF_INDEX_SIZE..];
++            for offset in 0..=fields.len() - N {
++                assert_eq!(
++                    at::<N>(fields, offset),
++                    take_with_a_cursor(&mut &fields[offset..]),
++                    "offset {offset}"
++                );
++            }
++        }
++        let known = known_answer().3;
++        assert_eq!(LeanXmssSignature::from_bytes(&known.to_bytes()), known);
++    }
+ }

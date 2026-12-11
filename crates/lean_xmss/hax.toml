@@ -7,8 +7,8 @@
 backend = "lean"
 opaque = [
   # `verify` and everything it calls are extracted with their bodies, down to `keccak256::Hasher`
-  # (patch 01), and so are the byte parsers: both `from_bytes`, `take` (over the model of
-  # `split_first_chunk` in CoreModelsExt) and `LayerSignature::read` (patch 02). The proofs need
+  # (patch 01), and so are the byte parsers: both `from_bytes` (the signature's by patch 02) and
+  # `take` (over the model of `split_first_chunk` in CoreModelsExt). The proofs need
   # those bodies: none of them may go back on this list. What is left is signing, key generation,
   # `to_bytes` and the caches.
 

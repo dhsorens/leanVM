@@ -21,7 +21,7 @@ fails, NOT caught by `cargo test -p verifier`; `Digest::from_halves` with its wo
 the same: caught by the real-proof suite only.
 
 diff --git a/crates/verifier/src/hash.rs b/crates/verifier/src/hash.rs
-index ede515873..4733cfadc 100644
+index ede5158739..4733cfadce 100644
 --- a/crates/verifier/src/hash.rs
 +++ b/crates/verifier/src/hash.rs
 @@ -49,27 +49,32 @@ pub const KECCAK_PI: [usize; STATE_LANES] = {

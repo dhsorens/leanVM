@@ -114,7 +114,7 @@ index e87d7ff768..4d4dbe0490 100644
      #[test]
      fn the_permutation_matches_the_source_on_every_backend() {
 diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
-index ed6ee32f31..a952d4ffdb 100644
+index e722ce6fc1..1bb8e3a843 100644
 --- a/crates/keccak256/src/lib.rs
 +++ b/crates/keccak256/src/lib.rs
 @@ -109,6 +109,11 @@ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {

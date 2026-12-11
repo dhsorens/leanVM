@@ -8,10 +8,10 @@ whir::tests::affine_row_fold_and_high_correction, which go through `at`;
 mutation: the inverses taken in reverse -> the three and the real-proof suite fail.
 
 diff --git a/crates/verifier/src/whir.rs b/crates/verifier/src/whir.rs
-index 48cbbde0c..6516836c1 100644
+index 4f1b227102..f289810827 100644
 --- a/crates/verifier/src/whir.rs
 +++ b/crates/verifier/src/whir.rs
-@@ -129,9 +129,9 @@ impl Subspace {
+@@ -137,9 +137,9 @@ impl Subspace {
      pub fn at(&self, x: K) -> Vec<K> {
          let mut basis = x;
          let mut values = Vec::with_capacity(self.roots.len());

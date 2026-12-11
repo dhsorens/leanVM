@@ -11,10 +11,10 @@ mutation: the opcode test flipped (`!=`) -> the real-proof suite fails. NOT caug
 `cargo test -p verifier`.
 
 diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
-index d53d67389..1de9fbb69 100644
+index f02a490538..c10acbc674 100644
 --- a/crates/verifier/src/bus.rs
 +++ b/crates/verifier/src/bus.rs
-@@ -293,7 +293,7 @@ pub fn table_sumcheck(
+@@ -294,7 +294,7 @@ pub fn table_sumcheck(
              let n_constraints = table.n_constraints();
              let summand = dot(
                  &constraint_powers[cursor..cursor + n_constraints],
@@ -24,10 +24,10 @@ index d53d67389..1de9fbb69 100644
              let form_values: Vec<E> = forms.iter().map(|form| form.evaluate(evaluations)).collect();
              terminal += weight * (summand + dot(form_powers, &form_values));
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index e0077b9f2..1037c18ef 100644
+index a07f9c8163..efb01b52c5 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -195,12 +195,19 @@ pub struct Table {
+@@ -200,12 +200,19 @@ pub struct Table {
      pub columns: Vec<String>,
      pub padding: Vec<E>, // the row a padding row holds
      pub flushes: Flushes,
@@ -44,19 +44,19 @@ index e0077b9f2..1037c18ef 100644
 +    }
 +
      pub fn n_constraints(&self) -> usize {
--        (self.constraints)(&vec![ZERO; self.width()]).len()
-+        self.constraints(&vec![ZERO; self.width()]).len()
+-        (self.constraints)(&vec![E::ZERO; self.width()]).len()
++        self.constraints(&vec![E::ZERO; self.width()]).len()
      }
  
      pub fn width(&self) -> usize {
-@@ -453,15 +460,14 @@ fn keccak_columns() -> Vec<String> {
+@@ -476,15 +483,14 @@ fn keccak_columns() -> Vec<String> {
  }
  
  pub fn tables() -> Vec<Table> {
 -    let table = |opcode, columns: Vec<String>, flushes, constraints| Table {
 +    let table = |opcode, columns: Vec<String>, flushes| Table {
          opcode,
-         padding: vec![ZERO; columns.len()],
+         padding: vec![E::ZERO; columns.len()],
          columns,
          flushes,
 -        constraints,
@@ -67,7 +67,7 @@ index e0077b9f2..1037c18ef 100644
      // A padding row is zero, but for KECCAK's output lanes: a padding row permutes zeros.
      let mut output = [0; STATE_LANES];
      keccak_f(&mut output);
-@@ -469,11 +475,11 @@ pub fn tables() -> Vec<Table> {
+@@ -492,11 +498,11 @@ pub fn tables() -> Vec<Table> {
          *padding = E::new(lane, 0);
      }
      vec![

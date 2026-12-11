@@ -38,10 +38,10 @@ Not mutated: `xor_block`'s parameter type, `pending` and `1..log_n + 1`, which h
 break that still compiles and differs.
 
 diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
-index 1de9fbb69..051bd42af 100644
+index c10acbc674..1e76426d5c 100644
 --- a/crates/verifier/src/bus.rs
 +++ b/crates/verifier/src/bus.rs
-@@ -99,8 +99,8 @@ fn bus_layout(framework_log_rows: &[usize], blocks: &[BusBlock]) -> BusLayout {
+@@ -96,8 +96,8 @@ fn bus_layout(framework_log_rows: &[usize], blocks: &[BusBlock]) -> BusLayout {
      let (offsets, depth) = stack_offsets(&sizes);
      let mut framework: Vec<Placement> = sizes
          .iter()
@@ -53,12 +53,12 @@ index 1de9fbb69..051bd42af 100644
      let tables = framework.split_off(framework_log_rows.len());
      BusLayout {
 diff --git a/crates/verifier/src/field.rs b/crates/verifier/src/field.rs
-index be27bdb19..debd55fb7 100644
+index 6e559f914a..a80fa9e7a8 100644
 --- a/crates/verifier/src/field.rs
 +++ b/crates/verifier/src/field.rs
-@@ -217,12 +217,13 @@ impl Scaled {
+@@ -254,12 +254,13 @@ impl Scaled {
          // r * x^k * y^t, k ascending: each step multiplies every limb by x.
-         let mut tables = vec![ZERO; (2 * WINDOWS_PER_LIMB) << WINDOW];
+         let mut tables = vec![E::ZERO; (2 * WINDOWS_PER_LIMB) << WINDOW];
          let mut monomial = r;
 -        for limb_tables in tables.as_chunks_mut::<{ WINDOWS_PER_LIMB << WINDOW }>().0 {
 +        for limb in 0..2 {
@@ -74,7 +74,7 @@ index be27bdb19..debd55fb7 100644
                      power = E::new(times_x(power.c0), times_x(power.c1));
                  }
 diff --git a/crates/verifier/src/hash.rs b/crates/verifier/src/hash.rs
-index 4733cfadc..2cd7daaf3 100644
+index 4733cfadce..2cd7daaf38 100644
 --- a/crates/verifier/src/hash.rs
 +++ b/crates/verifier/src/hash.rs
 @@ -72,7 +72,7 @@ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {
@@ -96,10 +96,10 @@ index 4733cfadc..2cd7daaf3 100644
      }
      let tail = &data[n_blocks * RATE..];
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index 3784f2555..15bad417a 100644
+index 0f4ce0bf95..82982f0638 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -162,12 +162,18 @@ impl Flushes {
+@@ -167,12 +167,18 @@ impl Flushes {
  
      /// A pull at `count` and a push at `counter`, the same otherwise.
      fn counted(&mut self, prefix: &[Form; 2], counter: Form, count: usize, suffix: &[Form]) {
@@ -120,9 +120,9 @@ index 3784f2555..15bad417a 100644
          self.counted(&[constant(SEP_BYTECODE), col(pc, 0)], col(count, 1), count, &suffix);
      }
  
-@@ -336,15 +342,15 @@ fn layout_limb(even: Option<usize>, odd: Option<usize>, flag: usize, missing: Op
+@@ -359,15 +365,15 @@ fn layout_limb(even: Option<usize>, odd: Option<usize>, flag: usize, missing: Op
      if a == b {
-         return a.map_or(constant(ZERO), |a| col(a, 0));
+         return a.map_or(constant(E::ZERO), |a| col(a, 0));
      }
 -    Form::sum(
 -        [
@@ -146,10 +146,10 @@ index 3784f2555..15bad417a 100644
  
  fn flushes_keccak() -> Flushes {
 diff --git a/crates/verifier/src/multilinear.rs b/crates/verifier/src/multilinear.rs
-index 9d408a523..9e8966f15 100644
+index d5ffc1381b..580805faa4 100644
 --- a/crates/verifier/src/multilinear.rs
 +++ b/crates/verifier/src/multilinear.rs
-@@ -121,7 +121,9 @@ pub struct Placement {
+@@ -120,7 +120,9 @@ pub struct Placement {
  impl Placement {
      pub fn stack_point(&self, point: &[E], stack_log: usize) -> Vec<E> {
          let above = selector_point(self.index >> self.variables, stack_log - self.variables);
@@ -160,7 +160,7 @@ index 9d408a523..9e8966f15 100644
      }
  
      /// eq weight of the coordinates above the window.
-@@ -133,8 +135,15 @@ impl Placement {
+@@ -132,8 +134,15 @@ impl Placement {
  
  /// Blocks of `2^size` laid end to end, largest first, ties by index: their offsets, and the total's `log2`, rounded up.
  pub fn stack_offsets(sizes: &[usize]) -> (Vec<u64>, usize) {
@@ -178,7 +178,7 @@ index 9d408a523..9e8966f15 100644
      let mut offsets = vec![0; sizes.len()];
      let mut total = 0;
      for index in order {
-@@ -147,3 +156,41 @@ pub fn stack_offsets(sizes: &[usize]) -> (Vec<u64>, usize) {
+@@ -146,3 +155,41 @@ pub fn stack_offsets(sizes: &[usize]) -> (Vec<u64>, usize) {
  fn selector_point(selector: u64, length: usize) -> Vec<E> {
      (0..length).map(|bit| E::new(selector >> bit & 1, 0)).collect()
  }
@@ -221,7 +221,7 @@ index 9d408a523..9e8966f15 100644
 +    }
 +}
 diff --git a/crates/verifier/src/ring_switch.rs b/crates/verifier/src/ring_switch.rs
-index 9ba09d9ef..a002bd678 100644
+index 917aaf9dc6..455dd388bf 100644
 --- a/crates/verifier/src/ring_switch.rs
 +++ b/crates/verifier/src/ring_switch.rs
 @@ -58,9 +58,9 @@ fn ring_weight(r: &[E], r_prime: &[E], coefficients: &[E]) -> E {
@@ -229,35 +229,35 @@ index 9ba09d9ef..a002bd678 100644
      for &c in coefficients {
          let mut product = c;
 -        for (value, &challenge) in frobenius.iter_mut().zip(r_prime) {
--            product *= ONE + *value + challenge;
+-            product *= E::ONE + *value + challenge;
 -            *value = value.square();
 +        for i in 0..frobenius.len() {
-+            product *= ONE + frobenius[i] + r_prime[i];
++            product *= E::ONE + frobenius[i] + r_prime[i];
 +            frobenius[i] = frobenius[i].square();
          }
          total += product;
      }
 diff --git a/crates/verifier/src/transcript.rs b/crates/verifier/src/transcript.rs
-index 872512b18..b8d8f65b7 100644
+index e50c3938c8..471054443a 100644
 --- a/crates/verifier/src/transcript.rs
 +++ b/crates/verifier/src/transcript.rs
-@@ -42,7 +42,7 @@ impl Sponge {
+@@ -41,7 +41,7 @@ impl Sponge {
                  keccak_f(&mut state);
                  state
              },
--            pending: [(ZERO, 0); RATE_SCALARS],
-+            pending: [(ZERO, 0), (ZERO, 0), (ZERO, 0), (ZERO, 0)],
+-            pending: [(E::ZERO, 0); RATE_SCALARS],
++            pending: [(E::ZERO, 0), (E::ZERO, 0), (E::ZERO, 0), (E::ZERO, 0)],
              n_pending: 0,
              ground: None,
          }
 diff --git a/crates/verifier/src/whir.rs b/crates/verifier/src/whir.rs
-index 3b476110b..48cbbde0c 100644
+index 243d2b4c03..4f1b227102 100644
 --- a/crates/verifier/src/whir.rs
 +++ b/crates/verifier/src/whir.rs
-@@ -101,11 +101,11 @@ fn sample_queries(transcript: &mut Transcript, block_length: u64, count: usize)
+@@ -109,11 +109,11 @@ fn sample_queries(transcript: &mut Transcript, block_length: u64, count: usize)
  /// The subspace polynomials' normalizers. The subspaces are spanned by powers of x, so every one lies in K.
  pub fn subspace_roots(log_n: usize) -> Vec<K> {
-     let mut roots = vec![K(1)];
+     let mut roots = vec![K::ONE];
 -    let mut layer: Vec<K> = (1..=log_n).map(|i| K(1 << i)).collect();
 +    let mut layer: Vec<K> = (1..log_n + 1).map(|i| K(1 << i)).collect();
      for _ in 0..log_n {

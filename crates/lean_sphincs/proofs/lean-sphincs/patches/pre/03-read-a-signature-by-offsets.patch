@@ -37,7 +37,7 @@ layer 1 (`1..layer`) -> it fails; `layer_offset` without the randomizer -> it fa
 late (`offset + 1`) -> it fails, by a panic at the signature's last value.
 
 diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
-index e5059c9..a26fa91 100644
+index e5059c9752..a26fa919c4 100644
 --- a/crates/lean_sphincs/src/scheme.rs
 +++ b/crates/lean_sphincs/src/scheme.rs
 @@ -127,28 +127,21 @@ impl LeanSphincsSignature {

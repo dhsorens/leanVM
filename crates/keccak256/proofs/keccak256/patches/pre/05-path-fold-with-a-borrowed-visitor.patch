@@ -15,10 +15,10 @@ mutation: children swapped (`== 0` -> `!= 0`) -> it fails; the `visit` call drop
 node index `e >> z` -> it fails; node height `z` for `z + 1` -> it fails.
 
 diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
-index dc727b9119..ed6ee32f31 100644
+index e402f98eb5..e722ce6fc1 100644
 --- a/crates/keccak256/src/lib.rs
 +++ b/crates/keccak256/src/lib.rs
-@@ -228,6 +228,28 @@ pub fn path_fold<const N: usize>(
+@@ -229,6 +229,28 @@ pub fn path_fold<const N: usize>(
      current
  }
  
@@ -39,7 +39,7 @@ index dc727b9119..ed6ee32f31 100644
 +            [sibling, current]
 +        };
 +        visit(&children);
-+        current = node(z + 1, e >> (z + 1), &children);
++        current = node(z + 1, (e >> z) >> 1, &children);
 +    }
 +    current
 +}
@@ -47,7 +47,7 @@ index dc727b9119..ed6ee32f31 100644
  /// [`path_fold`] with nothing watching.
  pub fn path_root<const N: usize>(
      leaf: [u8; N],
-@@ -538,4 +560,28 @@ mod tests {
+@@ -555,4 +577,28 @@ mod tests {
              assert_eq!(digest_of(&state), want);
          }
      }

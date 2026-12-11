@@ -8,13 +8,13 @@ Tests: bytecode::tests::evaluate_matches_the_fold, where `Bytecode::evaluate` go
 mutation: the inner loop from 1 (`1..half`) -> both fail.
 
 diff --git a/crates/verifier/src/multilinear.rs b/crates/verifier/src/multilinear.rs
-index 9e8966f15..0b046a2ad 100644
+index 580805faa4..3a470eb1dc 100644
 --- a/crates/verifier/src/multilinear.rs
 +++ b/crates/verifier/src/multilinear.rs
 @@ -7,12 +7,13 @@ use crate::{VerifierError, require};
  pub fn eq_kernel(point: &[E]) -> Vec<E> {
-     let mut out = vec![ZERO; 1 << point.len()];
-     out[0] = ONE;
+     let mut out = vec![E::ZERO; 1 << point.len()];
+     out[0] = E::ONE;
 -    for (k, &r) in point.iter().enumerate() {
 -        let (low, high) = out[..2 << k].split_at_mut(1 << k);
 -        let scale = Scaler::new(r, low.len());
