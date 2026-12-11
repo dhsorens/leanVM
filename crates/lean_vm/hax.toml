@@ -1,15 +1,19 @@
 # The Lean extraction of this crate (formal/extraction/README.md), regenerated with
 # `formal/extraction/hax.sh extract` into proofs/lean-vm/lean.
 #
-# The crate is the public API: re-exports, and two setup functions over other crates' items.
-# Nothing is opaque.
+# The crate is the public API: re-exports, and a few functions that call the prover's.
+# They are opaque while `stable_lean_vm_core` excludes `StableProver`'s `Prover` instance.
 [scenario.lean-vm]
 backend = "lean"
 opaque = [
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
-  "crate::__map_collect",  # Lean: unknown constant `stable_lean_vm_core.prover.stableprover.insts.isapro
   "crate::aggregate",  # Lean: unknown constant `stable_lean_vm_core.prover.stableprover.insts.isapro
   "crate::set_low_memory",  # Lean: unknown constant `stable_lean_vm_core.prover.stableprover.insts.isapro
   "crate::setup",  # Lean: unknown constant `stable_lean_vm_core.prover.stableprover.insts.isapro
+]
+exclude = [
+  # A `#[doc(hidden)]` helper that nothing extracted calls. Excluded, not opaque: a Lean
+  # declaration of this name, with or without a body, breaks the naming linter (`__`).
+  "crate::__map_collect",
 ]
