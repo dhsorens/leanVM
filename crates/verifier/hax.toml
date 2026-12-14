@@ -11,24 +11,20 @@ opaque = [
   # Aeneas cannot join loop states that hold shared borrows of borrowed data.
   "crate::bytecode::_::new",  # bytecode.rs:58, a BTreeMap entry pushed per word
 
-  # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..) and found by name
-  # (`cols`): Aeneas does not translate the string constants, nor `cols`'s array `map`.
-  "crate::layout::cols",
-  "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value contains borrows
-  "crate::layout::flushes_arith",
-  "crate::layout::flushes_deref",
-  "crate::layout::flushes_jump",
-  "crate::layout::flushes_keccak",
-  "crate::layout::flushes_set",
-  "crate::layout::tables",
-  "crate::layout::keccak_cell_lanes",  # an array's `into_iter` as an iterator
-  "crate::layout::_::memory_if_any",  # Lean: application type mismatch
+  # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..): Aeneas reports
+  # "unimplemented" on each use of a constant slice of `&str`, a borrow of borrows, and does not
+  # translate `format!`. Patch 20 leaves the names to these two, which `table` calls for the
+  # `columns` field alone: the walk of a proof reads the columns' numbers, never their names.
+  "crate::layout::column_names",
+  "crate::layout::keccak_columns",  # `format!`, and an internal error at layout.rs:440
+
+  # Outside the walk of a proof: the recursion guest's sources, and a form's terms.
   "crate::layout::column_kappa_sources",  # Lean: application type mismatch
   "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
+  "crate::layout::_::terms",  # `Form::terms`, for the provers. Aeneas: can't end abstraction 7 as it is set as non-endable
 
   # Aeneas internal errors, each still to be reduced to a reportable case.
   "crate::da::encode",
-  "crate::layout::keccak_columns",  # layout.rs:440
 
   # Rejected by Aeneas: each still to be patched or reduced to a reportable case.
   "crate::bytecode::is_valid_encoding_of_a_leanisa_program",  # `find` in a closure: internal error
@@ -45,10 +41,6 @@ opaque = [
   "crate::wire::_::hash",  # `as_array`
   "crate::wire::_::u32",  # `as_array`
   "crate::wire::_::words",  # `as_chunks`
-
-  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
-  # patched, modelled, or reduced to a reportable case.
-  "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
 ]
 exclude = [
   # Derived `Clone` of a container of tuples: Aeneas's builtin `Clone` does not match the hax
