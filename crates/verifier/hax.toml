@@ -10,12 +10,9 @@ backend = "lean"
 opaque = [
   # Aeneas does not yet translate an early return or a break out of a loop: the verifier's
   # `require(..)?` inside its rounds.
-  "crate::bus::table_sumcheck",
-  "crate::bus::verify_gkr_grand_products",  # a break to an outer loop
   "crate::keccak::verify_keccak",
 
   # Aeneas cannot join loop states that hold shared borrows of borrowed data.
-  "crate::bus::verify_bus_balance",  # bus.rs:192
   "crate::bytecode::_::new",  # bytecode.rs:58, a BTreeMap entry pushed per word
   "crate::bytecode::_::evaluate",  # bytecode.rs:121
 
@@ -64,7 +61,6 @@ opaque = [
   "crate::keccak::instance_weights",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::_::evaluate",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
-  "crate::bus::xi_form_base",  # Aeneas: unimplemented
   "crate::keccak::_::push_all",  # Aeneas: not allowed to expand enumerations with several variants
   "crate::keccak::input_slice_weights",  # Aeneas: could not find: trait_impl_id: 48
   "crate::keccak::input_weights",  # Aeneas: invalid input for unop: fn_def_to_fn_ptr on verifier::keccak::input_wo
@@ -76,7 +72,6 @@ opaque = [
   "crate::layout::_::n_constraints",  # Aeneas: unimplemented: found an occurrence of a lifetime constraint relating
   "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
   "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value
-  "crate::bus::xi_offsets",  # Lean: type mismatch
   "crate::keccak::slot_row",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
   "crate::layout::_::memory_if_any",  # Lean: application type mismatch: the argument
   "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`

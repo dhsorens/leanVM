@@ -1,0 +1,1253 @@
+Gap: the bus's adapters and loops: in `verify_gkr_grand_products`, a `while` whose body holds `?`s, a `require(..)?`, `(0..N_TREES).map(|_| transcript.next_scalars(..)).collect::<Result<..>>()`, a `product` per tree and `[y, x].concat()`; in `verify_bus_balance`, the closures `claim` and `framework`, an array `map` into a `Vec`, and the loop over `sides.into_iter().enumerate()`, an array of tuples of borrows, with `&mut forms[block.owner][side]` held across the block's loop; in `table_sumcheck`, `iter().copied().max()`, `into_iter().rev()`, and loops over `enumerate` and over zips of four slices with `?` and `require(..)?` beside them; `xi_form_base`'s `map(Table::n_constraints).sum()` and `xi_offsets`'s `map` with a closure that writes its capture - Aeneas does not translate an early return out of a loop it cannot join, nor a function item as a function pointer, nor join the loop's states over the sides' borrows, and the hax Lean library has no `sum`, `max`, `rev` or `concat` on these adapters
+Each loop is a function added here, by index, called where the loop was, so the `?`s and the
+`require(..)?`s stay in the callers, as the source has them.
+`verify_gkr_grand_products`: the `while`'s body is `gkr_step`, which returns the next values and
+point where the body assigned them, so the loop's only exit is its condition. In `gkr_step`,
+`some_each` (added to `multilinear.rs`) is `point.iter().copied().map(Some).collect()`;
+`read_children` reads `N_TREES` runs of scalars in order and returns at the first that fails, which
+is the `collect` into a `Result`; `products_of` multiplies each tree's children from one, in order,
+which is `product`; `children_at` evaluates each tree's children at `y`, returning at the first that
+fails; and the point is `y` extended by `x`, which is `[y, x].concat()`.
+`verify_bus_balance`: `column_claim` is the closure `claim`, and the five claims are a `vec!` of
+them, in the source's order, the memory's read at `MEMORY_0`, `MEMORY_1` and `MEMORY_2`, the columns
+the array `map` ran over. `framework_fingerprints` is the closure `framework`, its captures
+(`weights`, `memory_index`, `memory`, `bytecode_index`, `bytecode_share`) passed. The bytecode's
+point is `bytecode_low` extended by `slot_point`, which is the `concat`. `side_total` is the body of
+the loop over the sides, called for the push, the pull and the count side in that order, each with
+the tuple the source built for it (the count side's framework empty, its weights `[E::ONE]`, its beta
+zero) and with its index, so each adds its blocks to `forms[owner][side]` and the totals are the
+three, in order. Within it, `selectors_at` is `iter().map(|p| p.eq_above(&point)).collect()`; the
+zip of the tables' selectors and the blocks runs over the shorter of the two; `forms[owner][side]`
+is indexed where the block's form is added, the borrow the source held across the block's loop,
+which nothing else reads meanwhile; the padding is read from `tables`, the layout's; and the ones'
+padding is the framework's selectors then the tables', summed from zero in that order, plus one,
+which is the `chain` and its `sum`.
+`xi_form_base`: the tables' `n_constraints`, summed from zero in order. `xi_offsets`: each table's
+offset is the sum before it, pushed and then advanced, where the closure advanced and then
+subtracted.
+`table_sumcheck`: `largest` is `max().unwrap_or(0)`; `reversed` is `into_iter().rev().collect()`;
+`table_weights` is the loop over the point and the heights, by index; `read_table_rows` is the loop
+over the zip of the tables and their heights, over the shorter of the two, returning at the first
+`next_scalars` that fails; `table_terminal` is the loop of the checked branch, over the shortest of
+the four slices, with `forms_at` for `forms.iter().map(|form| form.evaluate(..)).collect()`.
+Tests, added here, the source's `verify_gkr_grand_products`, `verify_bus_balance`, `xi_form_base`,
+`xi_offsets` and `table_sumcheck` copied into the test module:
+bus::tests::gkr_by_step_matches_the_source (no layer, odd and even depths; a walk that checks
+nothing, which reads the whole of it, and a checked walk, which a random proof stops at its first
+layer; every prefix of the proof, where both stop at the scalar that is missing; the result and
+what the transcript read and holds);
+bus::tests::gkr_loops_by_index_match_the_source (each of `products_of`, `children_at`, `some_each`
+and `read_children` against the source's adapter: no tree, trees of no child, of one and of several,
+a point too short, a proof too short);
+bus::tests::bus_balance_by_side_matches_the_source (layouts built by `build_layout` of several
+shapes; a walk that checks nothing, which reaches the claims, the points, the forms and the totals;
+a checked walk; every prefix of the proof on the smallest layout);
+bus::tests::xi_ranges_by_index_match_the_source (the tables twice, so two have constraints: every
+run from the first and to the last);
+bus::tests::table_sumcheck_by_helper_matches_the_source (the same layouts, with the forms the bus
+leaves; unchecked, checked, and every prefix; no table, where a checked walk accepts a zero target
+and no other; then `largest`, `reversed`, `table_weights`, `forms_at` and `table_terminal` against
+the source's loops, the terminal also over the tables twice, since only a proof that verifies
+would show the weights and the terminal through `table_sumcheck`).
+No test here has a proof that verifies: no prover is at hand in this crate. The real-proof suite
+(`-p stable_lean_vm_core --test verifiers`, in `patches/pre/tests`) verifies and replays executions
+through all of it.
+mutation, each caught by the test named for its item; the ones marked also run against the
+real-proof suite, which fails on each of them:
+`gkr_step` with the point `x` then `y` -> gkr_by_step and bus_balance fail (real-proof too);
+`read_children` reading one tree fewer -> it fails (real-proof too); `products_of` adding where it
+multiplies -> gkr_loops fails (real-proof too); `children_at` evaluating the first tree for each ->
+it fails (real-proof too); `some_each` giving the first coordinate for each -> it fails (real-proof
+too).
+`verify_bus_balance` with the second memory claim's value read at `MEMORY_2` -> bus_balance fails
+(real-proof too); the bytecode count's claim at `memory_low` -> it fails (real-proof too); the
+bytecode's point as `slot_point` then `bytecode_low` -> it fails (real-proof too); the pull side's
+memory count as one -> it fails (real-proof too); the push side's bytecode count as zero -> it
+fails (real-proof too); `framework_fingerprints` without the bytecode's share -> it fails
+(real-proof too); the pull side given the push side's fingerprints -> it fails (real-proof too);
+the pull side given the push side's blocks -> it fails; the pull side given the push side's
+placements, or the push side the pull side's -> it fails on the layouts with a side's blocks
+reordered, and on no other: `build_layout` gives both sides blocks of the same sizes in the same
+order, so the real-proof suite passes under this break; the pull side at index 0 -> it fails
+(real-proof too); the count side at `beta` -> it fails; the count side with the pull tree's value
+-> it fails; the totals with the first two swapped -> it fails.
+`side_total` without `side_beta` in the shifted fingerprints -> bus_balance fails (real-proof
+too); every slot at the first slot's weight -> it fails (real-proof too); every block into the
+first tree's form -> it fails (real-proof too); every block at the first selector -> it fails; the
+ones' padding without its one -> it fails; without the tables' selectors -> it fails.
+`xi_form_base` keeping the last table's count alone -> xi_ranges fails; `xi_offsets` advancing
+before it pushes -> it fails.
+`table_weights` with `>=` for `>` -> table_sumcheck_by_helper fails; `read_table_rows` with the
+whole point for each table -> it fails; with the first table's width for each -> it fails;
+`forms_at` evaluating the first form for each -> it fails; `table_terminal` without advancing its
+cursor -> it fails, on the tables twice alone; with the first table's weight for each -> it fails;
+`largest` with `<` for `>` -> it fails; `reversed` in order -> it fails.
+diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
+index a86cda37f2..9e483a51e3 100644
+--- a/crates/verifier/src/bus.rs
++++ b/crates/verifier/src/bus.rs
+@@ -6,7 +6,7 @@ use crate::layout::{
+     MEMORY_FINAL_COUNTERS, SEP_BYTECODE, SEP_MEM, SEP_STATE, Table, constant, gpow,
+ };
+ use crate::multilinear::{
+-    Placement, dot, eq_kernel, index_mle, multilinear_eval, padding_weight, poly_eval, stack_offsets,
++    Placement, dot, eq_kernel, index_mle, multilinear_eval, padding_weight, poly_eval, some_each, stack_offsets,
+ };
+ use crate::transcript::{Transcript, sumcheck};
+ use crate::{StackClaim, StackWeight, VerifierError, require};
+@@ -29,34 +29,76 @@ fn verify_gkr_grand_products(depth: usize, transcript: &mut Transcript) -> Resul
+     while layer > 0 {
+         // Two levels a step. An odd depth starts with one.
+         let step = if layer % 2 == 1 { 1 } else { 2 };
+-        // The combiner batches the trees' claims.
+-        let combiner = transcript.sample();
+-        let claim = poly_eval(&values, combiner);
+-        // The product is degree 2^step, so one more coefficient than that per round.
+-        let equalities: Vec<Option<E>> = point.iter().copied().map(Some).collect();
+-        let (x, claim) = sumcheck(transcript, claim, (1 << step) + 1, &equalities)?;
+-
+-        let children = (0..N_TREES)
+-            .map(|_| transcript.next_scalars(1 << step))
+-            .collect::<Result<Vec<_>, _>>()?;
+-        if transcript.checked() {
+-            let products: Vec<E> = children.iter().map(|child| child.iter().product()).collect();
+-            require(claim == poly_eval(&products, combiner), VerifierError::GkrLayer(layer))?;
+-        }
+-
+-        // `y`: the last layer's are zeta's first coordinates, which the table sumcheck's zerocheck also reads.
+-        let y = transcript.samples(step);
+-        values = children
+-            .iter()
+-            .map(|child| multilinear_eval(child, &y))
+-            .collect::<Result<_, _>>()?;
+-        point = [y, x].concat();
++        let (next_values, next_point) = gkr_step(layer, step, &values, &point, transcript)?;
++        values = next_values;
++        point = next_point;
+         layer -= step;
+     }
+ 
+     Ok((count, point, values))
+ }
+ 
++/// One step of the batched GKR, `step` levels down from `layer`: the combiner, the sumcheck rounds, every tree's
++/// children, and `y`. Returns the trees' values at the step's point, and that point.
++fn gkr_step(
++    layer: usize,
++    step: usize,
++    values: &[E],
++    point: &[E],
++    transcript: &mut Transcript,
++) -> Result<(Vec<E>, Vec<E>), VerifierError> {
++    // The combiner batches the trees' claims.
++    let combiner = transcript.sample();
++    let claim = poly_eval(values, combiner);
++    // The product is degree 2^step, so one more coefficient than that per round.
++    let equalities = some_each(point);
++    let (x, claim) = sumcheck(transcript, claim, (1 << step) + 1, &equalities)?;
++
++    let children = read_children(transcript, 1 << step)?;
++    if transcript.checked() {
++        let products = products_of(&children);
++        require(claim == poly_eval(&products, combiner), VerifierError::GkrLayer(layer))?;
++    }
++
++    // `y`: the last layer's are zeta's first coordinates, which the table sumcheck's zerocheck also reads.
++    let y = transcript.samples(step);
++    let values = children_at(&children, &y)?;
++    let mut point = y;
++    point.extend_from_slice(&x);
++    Ok((values, point))
++}
++
++/// Every tree's children at a layer, `count` each, read in the trees' order.
++fn read_children(transcript: &mut Transcript, count: usize) -> Result<Vec<Vec<E>>, VerifierError> {
++    let mut children = Vec::with_capacity(N_TREES);
++    for _ in 0..N_TREES {
++        children.push(transcript.next_scalars(count)?);
++    }
++    Ok(children)
++}
++
++/// Each tree's children multiplied together, from one, in order.
++fn products_of(children: &[Vec<E>]) -> Vec<E> {
++    let mut products = Vec::with_capacity(children.len());
++    for tree in 0..children.len() {
++        let mut product = E::ONE;
++        for i in 0..children[tree].len() {
++            product *= children[tree][i];
++        }
++        products.push(product);
++    }
++    products
++}
++
++/// Each tree's children as a multilinear, at `y`.
++fn children_at(children: &[Vec<E>], y: &[E]) -> Result<Vec<E>, VerifierError> {
++    let mut values = Vec::with_capacity(children.len());
++    for tree in 0..children.len() {
++        values.push(multilinear_eval(&children[tree], y)?);
++    }
++    Ok(values)
++}
++
+ /// Where a side's blocks sit in the stacked leaf cube. Split by kind because framework coordinates are
+ /// public, so the verifier evaluates their fingerprints outright, while a table's stay symbolic until its sumcheck.
+ struct BusLayout {
+@@ -107,9 +149,6 @@ impl ColumnClaim {
+     }
+ }
+ 
+-/// One bus tree: its blocks, their layout, its framework fingerprints, its tuple weights and its beta.
+-type Side<'a> = (&'a [BusBlock], &'a BusLayout, Vec<E>, &'a [E], E);
+-
+ pub struct BusResult {
+     pub claims: Vec<ColumnClaim>,
+     pub bytecode_point: Vec<E>, // where the bytecode sumcheck leaves the stacked bytecode: zeta's low coordinates, then its point
+@@ -119,6 +158,91 @@ pub struct BusResult {
+     pub totals: Vec<E>,         // what the tables owe each tree, derived
+ }
+ 
++fn column_claim(column: usize, point: &[E], value: E) -> ColumnClaim {
++    ColumnClaim {
++        column,
++        point: point.to_vec(),
++        value,
++    }
++}
++
++/// The three framework tuples' fingerprints, each its coordinates weighted by the slots' weights; slots past the
++/// ones named are zero. A side differs only in `pc` and the two counts.
++fn framework_fingerprints(
++    weights: &[E],
++    pc: E,
++    memory_index: E,
++    memory_count: E,
++    memory: &[E],
++    bytecode_index: E,
++    bytecode_count: E,
++    bytecode_share: E,
++) -> Vec<E> {
++    vec![
++        dot(&weights[..3], &[SEP_STATE, pc, gpow(0)]),
++        dot(
++            &weights[..6],
++            &[SEP_MEM, memory_index, memory_count, memory[0], memory[1], memory[2]],
++        ),
++        dot(&weights[..3], &[SEP_BYTECODE, bytecode_index, bytecode_count]) + bytecode_share,
++    ]
++}
++
++/// Each placement's selector at `point`.
++fn selectors_at(placements: &[Placement], point: &[E]) -> Vec<E> {
++    let mut selectors = Vec::with_capacity(placements.len());
++    for i in 0..placements.len() {
++        selectors.push(placements[i].eq_above(point));
++    }
++    selectors
++}
++
++/// What the tables' forms owe one tree: its GKR value, less the framework's blocks and the padding. The side's
++/// blocks accumulate into the forms of the tables that own them.
++fn side_total(
++    side: usize,
++    blocks: &[BusBlock],
++    side_layout: &BusLayout,
++    framework_fingerprints: &[E],
++    side_weights: &[E],
++    side_beta: E,
++    point: &[E],
++    tables: &[Table],
++    tree_value: E,
++    forms: &mut [Vec<Form>],
++) -> E {
++    let framework_selectors = selectors_at(&side_layout.framework, point);
++    let table_selectors = selectors_at(&side_layout.tables, point);
++    let mut shifted = Vec::with_capacity(framework_fingerprints.len());
++    for i in 0..framework_fingerprints.len() {
++        shifted.push(side_beta + framework_fingerprints[i]);
++    }
++    let known = dot(&framework_selectors, &shifted);
++    // A table's blocks stay symbolic: they accumulate into the form its sumcheck settles over its own columns.
++    // That form is summed over the padding rows too, whose leaves hold 1 instead: the difference is public.
++    let mut padding_rows = E::ZERO;
++    for b in 0..table_selectors.len().min(blocks.len()) {
++        let selector = table_selectors[b];
++        let mut block_form = constant(side_beta);
++        for slot in 0..blocks[b].coordinates.len() {
++            block_form.add_scaled(&blocks[b].coordinates[slot], side_weights[slot]); // the fingerprint, one tuple slot at a time
++        }
++        forms[blocks[b].owner][side].add_scaled(&block_form, selector);
++        let weight = padding_weight(&point[..blocks[b].log_rows], blocks[b].rows);
++        padding_rows += selector * weight * (block_form.evaluate(&tables[blocks[b].owner].padding) + E::ONE);
++    }
++    // The leaves outside every block hold 1.
++    let mut ones_padding = E::ZERO;
++    for i in 0..framework_selectors.len() {
++        ones_padding += framework_selectors[i];
++    }
++    for i in 0..table_selectors.len() {
++        ones_padding += table_selectors[i];
++    }
++    ones_padding += E::ONE;
++    tree_value + known + ones_padding + padding_rows // what the forms owe: the GKR value, less framework and padding
++}
++
+ /// The bus, in the proof's order: the fingerprint `(weights, beta)`, a weight per tuple slot; the batched GKR;
+ /// the framework blocks' committed columns at zeta; the bytecode's share and its sumcheck.
+ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Result<BusResult, VerifierError> {
+@@ -143,16 +267,13 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
+     let memory = transcript.next_scalars(3)?;
+     let memory_final = transcript.next_scalar()?;
+     let bytecode_final = transcript.next_scalar()?;
+-    let claim = |column: usize, point: &[E], value: E| ColumnClaim {
+-        column,
+-        point: point.to_vec(),
+-        value,
+-    };
+-    let mut claims: Vec<ColumnClaim> = [MEMORY_0, MEMORY_1, MEMORY_2]
+-        .map(|column| claim(column, memory_low, memory[column]))
+-        .into();
+-    claims.push(claim(MEMORY_FINAL_COUNTERS, memory_low, memory_final));
+-    claims.push(claim(BYTECODE_FINAL_COUNTERS, bytecode_low, bytecode_final));
++    let claims = vec![
++        column_claim(MEMORY_0, memory_low, memory[MEMORY_0]),
++        column_claim(MEMORY_1, memory_low, memory[MEMORY_1]),
++        column_claim(MEMORY_2, memory_low, memory[MEMORY_2]),
++        column_claim(MEMORY_FINAL_COUNTERS, memory_low, memory_final),
++        column_claim(BYTECODE_FINAL_COUNTERS, bytecode_low, bytecode_final),
++    ];
+     let memory_index = index_mle(memory_low);
+     let bytecode_index = index_mle(bytecode_low);
+ 
+@@ -162,7 +283,8 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
+     let bytecode_share = transcript.next_scalar()?;
+     let (slot_point, claim) = sumcheck(transcript, bytecode_share, 3, &[None; BUS_BITS])?;
+     let bytecode_value = transcript.next_scalar()?;
+-    let bytecode_point = [bytecode_low, &slot_point].concat();
++    let mut bytecode_point = bytecode_low.to_vec();
++    bytecode_point.extend_from_slice(&slot_point);
+     if transcript.checked() {
+         require(
+             claim == dot(&eq_kernel(&slot_point), &weights) * bytecode_value,
+@@ -173,62 +295,68 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
+     // The three framework tuples, each its coordinates weighted by the slots' weights; slots past the ones
+     // named are zero. A side differs only here: push seeds each array at count one, pull finalizes it
+     // with the committed final count and ends at the last pc. Both boundaries sit in frame 0.
+-    let framework = |pc: E, memory_count: E, bytecode_count: E| {
+-        vec![
+-            dot(&weights[..3], &[SEP_STATE, pc, gpow(0)]),
+-            dot(
+-                &weights[..6],
+-                &[SEP_MEM, memory_index, memory_count, memory[0], memory[1], memory[2]],
+-            ),
+-            dot(&weights[..3], &[SEP_BYTECODE, bytecode_index, bytecode_count]) + bytecode_share,
+-        ]
+-    };
+-
+     let final_pc = gpow((1 << layout.log_bytecode) - 1); // the execution ends at the bytecode's last instruction
+-    let sides: [Side; N_TREES] = [
+-        (
+-            &layout.push,
+-            &push_layout,
+-            framework(gpow(0), E::ONE, E::ONE),
+-            &weights,
+-            beta,
+-        ),
+-        (
+-            &layout.pull,
+-            &pull_layout,
+-            framework(final_pc, memory_final, bytecode_final),
+-            &weights,
+-            beta,
+-        ),
+-        (&layout.count, &count_layout, vec![], &[E::ONE], E::ZERO), // The count channel owns no framework block and weighs its count alone, at beta = 0.
+-    ];
++    let push_framework = framework_fingerprints(
++        &weights,
++        gpow(0),
++        memory_index,
++        E::ONE,
++        &memory,
++        bytecode_index,
++        E::ONE,
++        bytecode_share,
++    );
++    let pull_framework = framework_fingerprints(
++        &weights,
++        final_pc,
++        memory_index,
++        memory_final,
++        &memory,
++        bytecode_index,
++        bytecode_final,
++        bytecode_share,
++    );
+ 
+-    let mut totals = Vec::new(); // what remains to be proven by the next table sumcheck
++    // What remains to be proven by the next table sumcheck: a total per tree, in the trees' order.
+     let mut forms = vec![vec![Form::default(); N_TREES]; layout.tables.len()];
+-    for (side, (blocks, side_layout, framework_fingerprints, side_weights, side_beta)) in sides.into_iter().enumerate()
+-    {
+-        let framework_selectors: Vec<E> = side_layout.framework.iter().map(|p| p.eq_above(&point)).collect();
+-        let table_selectors: Vec<E> = side_layout.tables.iter().map(|p| p.eq_above(&point)).collect();
+-        let shifted: Vec<E> = framework_fingerprints.iter().map(|&f| side_beta + f).collect();
+-        let known = dot(&framework_selectors, &shifted);
+-        // A table's blocks stay symbolic: they accumulate into the form its sumcheck settles over its own columns.
+-        // That form is summed over the padding rows too, whose leaves hold 1 instead: the difference is public.
+-        let mut padding_rows = E::ZERO;
+-        for (&selector, block) in table_selectors.iter().zip(blocks) {
+-            let form = &mut forms[block.owner][side];
+-            let mut block_form = constant(side_beta);
+-            for (slot, coordinate) in block.coordinates.iter().enumerate() {
+-                block_form.add_scaled(coordinate, side_weights[slot]); // the fingerprint, one tuple slot at a time
+-            }
+-            form.add_scaled(&block_form, selector);
+-            let padding = &layout.tables[block.owner].padding;
+-            let weight = padding_weight(&point[..block.log_rows], block.rows);
+-            padding_rows += selector * weight * (block_form.evaluate(padding) + E::ONE);
+-        }
+-        // The leaves outside every block hold 1.
+-        let ones_padding = framework_selectors.into_iter().chain(table_selectors).sum::<E>() + E::ONE;
+-        totals.push(tree_values[side] + known + ones_padding + padding_rows); // what the forms owe: the GKR value, less framework and padding
+-    }
++    let push_total = side_total(
++        0,
++        &layout.push,
++        &push_layout,
++        &push_framework,
++        &weights,
++        beta,
++        &point,
++        &layout.tables,
++        tree_values[0],
++        &mut forms,
++    );
++    let pull_total = side_total(
++        1,
++        &layout.pull,
++        &pull_layout,
++        &pull_framework,
++        &weights,
++        beta,
++        &point,
++        &layout.tables,
++        tree_values[1],
++        &mut forms,
++    );
++    // The count channel owns no framework block and weighs its count alone, at beta = 0.
++    let count_total = side_total(
++        2,
++        &layout.count,
++        &count_layout,
++        &[],
++        &[E::ONE],
++        E::ZERO,
++        &point,
++        &layout.tables,
++        tree_values[2],
++        &mut forms,
++    );
++    let totals = vec![push_total, pull_total, count_total];
+ 
+     Ok(BusResult {
+         claims,
+@@ -245,7 +373,11 @@ pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Resul
+ /// which the verifier derives from the trees' leaf claims: a power per table would not factor through the trees'
+ /// totals, and nothing would pin the tables' share of the bus.
+ pub fn xi_form_base(tables: &[Table]) -> usize {
+-    tables.iter().map(Table::n_constraints).sum()
++    let mut base = 0;
++    for i in 0..tables.len() {
++        base += tables[i].n_constraints();
++    }
++    base
+ }
+ 
+ /// The batch's xi-powers: one per constraint, then one per bus tree. The batch is degree their count less one in xi.
+@@ -257,18 +389,105 @@ pub fn n_xi_powers(tables: &[Table]) -> usize {
+ /// and the guest: `table_sumcheck` walks the same ranges with a cursor.
+ pub fn xi_offsets(tables: &[Table]) -> Vec<usize> {
+     let mut start = 0;
+-    tables
+-        .iter()
+-        .map(|table| {
+-            start += table.n_constraints();
+-            start - table.n_constraints()
+-        })
+-        .collect()
++    let mut offsets = Vec::with_capacity(tables.len());
++    for i in 0..tables.len() {
++        offsets.push(start);
++        start += tables[i].n_constraints();
++    }
++    offsets
+ }
+ 
+ /// A table's point, and its columns' evaluations there.
+ pub type TableEvaluations = (Vec<E>, Vec<E>);
+ 
++/// Each table's weight at the sumcheck's point: per variable, the equality factor while the table still has the
++/// variable, the challenge alone past its height.
++fn table_weights(point: &[E], equality_point: &[E], table_log_heights: &[usize], tables: usize) -> Vec<E> {
++    let mut weights = vec![E::ONE; tables];
++    for variable in 0..point.len() {
++        let challenge = point[variable];
++        let equality = E::ONE + equality_point[variable] + challenge;
++        for index in 0..table_log_heights.len() {
++            weights[index] *= if table_log_heights[index] > variable {
++                equality
++            } else {
++                challenge
++            };
++        }
++    }
++    weights
++}
++
++/// Each table's point, the sumcheck's cut to its height, and its columns' evaluations there, read in table order.
++fn read_table_rows(
++    tables: &[Table],
++    table_log_heights: &[usize],
++    point: &[E],
++    transcript: &mut Transcript,
++) -> Result<Vec<TableEvaluations>, VerifierError> {
++    let mut rows = Vec::with_capacity(tables.len());
++    for i in 0..tables.len().min(table_log_heights.len()) {
++        let table_point = point[..table_log_heights[i]].to_vec();
++        let values = transcript.next_scalars(tables[i].width())?;
++        rows.push((table_point, values));
++    }
++    Ok(rows)
++}
++
++/// Each form at a table's evaluations.
++fn forms_at(forms: &[Form], evaluations: &[E]) -> Vec<E> {
++    let mut values = Vec::with_capacity(forms.len());
++    for i in 0..forms.len() {
++        values.push(forms[i].evaluate(evaluations));
++    }
++    values
++}
++
++/// The batch at the sumcheck's point: each table's constraints, on its own range of powers, and its bus forms, on
++/// the trees' shared powers, weighed by the table's weight.
++fn table_terminal(
++    tables: &[Table],
++    rows: &[TableEvaluations],
++    bus_forms: &[Vec<Form>],
++    weights: &[E],
++    constraint_powers: &[E],
++    form_powers: &[E],
++) -> E {
++    let mut terminal = E::ZERO;
++    let mut cursor = 0;
++    for i in 0..tables.len().min(rows.len()).min(bus_forms.len()).min(weights.len()) {
++        let n_constraints = tables[i].n_constraints();
++        let summand = dot(
++            &constraint_powers[cursor..cursor + n_constraints],
++            &tables[i].constraints(&rows[i].1),
++        );
++        let form_values = forms_at(&bus_forms[i], &rows[i].1);
++        terminal += weights[i] * (summand + dot(form_powers, &form_values));
++        cursor += n_constraints;
++    }
++    terminal
++}
++
++/// The largest of the heights, zero when there is none.
++fn largest(table_log_heights: &[usize]) -> usize {
++    let mut largest = 0;
++    for i in 0..table_log_heights.len() {
++        if table_log_heights[i] > largest {
++            largest = table_log_heights[i];
++        }
++    }
++    largest
++}
++
++/// The values, last first.
++fn reversed(values: &[E]) -> Vec<E> {
++    let mut reversed = Vec::with_capacity(values.len());
++    for i in 0..values.len() {
++        reversed.push(values[values.len() - 1 - i]);
++    }
++    reversed
++}
++
+ pub fn table_sumcheck(
+     tables: &[Table],
+     table_log_heights: &[usize],
+@@ -279,27 +498,477 @@ pub fn table_sumcheck(
+     target: E,
+     transcript: &mut Transcript,
+ ) -> Result<Vec<TableEvaluations>, VerifierError> {
+-    let n_rounds = table_log_heights.iter().copied().max().unwrap_or(0);
++    let n_rounds = largest(table_log_heights);
+     let (challenges, claim) = sumcheck(transcript, target, 4, &vec![None; n_rounds])?;
+-    let point: Vec<E> = challenges.into_iter().rev().collect();
+-    let mut weights = vec![E::ONE; tables.len()];
+-    for (variable, &challenge) in point.iter().enumerate() {
+-        let equality = E::ONE + equality_point[variable] + challenge;
+-        for (index, &height) in table_log_heights.iter().enumerate() {
+-            weights[index] *= if height > variable { equality } else { challenge };
++    let point = reversed(&challenges);
++    let weights = table_weights(&point, equality_point, table_log_heights, tables.len());
++
++    let rows = read_table_rows(tables, table_log_heights, &point, transcript)?;
++    if transcript.checked() {
++        let terminal = table_terminal(tables, &rows, bus_forms, &weights, constraint_powers, form_powers);
++        require(terminal == claim, VerifierError::TableSumcheckTerminal)?;
++    }
++    Ok(rows)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::bytecode::Bytecode;
++    use crate::field::{random_e, xorshift};
++    use crate::hash::Digest;
++    use crate::layout::{N_TABLES, OP_XOR, build_layout, tables};
++
++    /// One bus tree, as the source has it: its blocks, their layout, its framework fingerprints, its tuple weights
++    /// and its beta.
++    type Side<'a> = (&'a [BusBlock], &'a BusLayout, Vec<E>, &'a [E], E);
++
++    // The source's functions, copied.
++
++    fn verify_gkr_grand_products_source(
++        depth: usize,
++        transcript: &mut Transcript,
++    ) -> Result<(E, Vec<E>, Vec<E>), VerifierError> {
++        let (shared, count) = (transcript.next_scalar()?, transcript.next_scalar()?);
++        let mut values = vec![shared, shared, count];
++        let mut point: Vec<E> = Vec::new();
++
++        let mut layer = depth;
++        while layer > 0 {
++            // Two levels a step. An odd depth starts with one.
++            let step = if layer % 2 == 1 { 1 } else { 2 };
++            // The combiner batches the trees' claims.
++            let combiner = transcript.sample();
++            let claim = poly_eval(&values, combiner);
++            // The product is degree 2^step, so one more coefficient than that per round.
++            let equalities: Vec<Option<E>> = point.iter().copied().map(Some).collect();
++            let (x, claim) = sumcheck(transcript, claim, (1 << step) + 1, &equalities)?;
++
++            let children = (0..N_TREES)
++                .map(|_| transcript.next_scalars(1 << step))
++                .collect::<Result<Vec<_>, _>>()?;
++            if transcript.checked() {
++                let products: Vec<E> = children.iter().map(|child| child.iter().product()).collect();
++                require(claim == poly_eval(&products, combiner), VerifierError::GkrLayer(layer))?;
++            }
++
++            // `y`: the last layer's are zeta's first coordinates, which the table sumcheck's zerocheck also reads.
++            let y = transcript.samples(step);
++            values = children
++                .iter()
++                .map(|child| multilinear_eval(child, &y))
++                .collect::<Result<_, _>>()?;
++            point = [y, x].concat();
++            layer -= step;
+         }
++
++        Ok((count, point, values))
+     }
+ 
+-    let mut rows = Vec::with_capacity(tables.len());
+-    for (table, &height) in tables.iter().zip(table_log_heights) {
+-        let point = point[..height].to_vec();
+-        let values = transcript.next_scalars(table.width())?;
+-        rows.push((point, values));
++    fn verify_bus_balance_source(layout: &Layout, transcript: &mut Transcript) -> Result<BusResult, VerifierError> {
++        let framework_log_rows = framework_log_rows(layout.log_memory, layout.log_bytecode);
++        let push_layout = bus_layout(&framework_log_rows, &layout.push);
++        let pull_layout = bus_layout(&framework_log_rows, &layout.pull);
++        let count_layout = bus_layout(&[], &layout.count);
++        // Each push block is the size of a committed column, so the tree is no deeper than the stack.
++        debug_assert!(push_layout.depth <= layout.stack_log);
++
++        let weights = transcript.samples(1 << BUS_BITS);
++        let beta = transcript.sample();
++        let (count_root, point, tree_values) = verify_gkr_grand_products_source(push_layout.depth, transcript)?;
++        if transcript.checked() {
++            require(count_root != E::ZERO, VerifierError::BusCountZero)?;
++        }
++
++        // The framework blocks' committed columns, in the order the trees first
++        // name them: the memory image on push, then each array's final count on pull.
++        let memory_low = &point[..layout.log_memory];
++        let bytecode_low = &point[..layout.log_bytecode];
++        let memory = transcript.next_scalars(3)?;
++        let memory_final = transcript.next_scalar()?;
++        let bytecode_final = transcript.next_scalar()?;
++        let claim = |column: usize, point: &[E], value: E| ColumnClaim {
++            column,
++            point: point.to_vec(),
++            value,
++        };
++        let mut claims: Vec<ColumnClaim> = [MEMORY_0, MEMORY_1, MEMORY_2]
++            .map(|column| claim(column, memory_low, memory[column]))
++            .into();
++        claims.push(claim(MEMORY_FINAL_COUNTERS, memory_low, memory_final));
++        claims.push(claim(BYTECODE_FINAL_COUNTERS, bytecode_low, bytecode_final));
++        let memory_index = index_mle(memory_low);
++        let bytecode_index = index_mle(bytecode_low);
++
++        // The program's share of a bytecode leaf, `sum_x weights[x] P(bytecode_low, x)` over the stacked bytecode's slots,
++        // then a sumcheck over `x`, its low bit first, down to one evaluation of `P`, the claim an aggregate defers,
++        // checked last.
++        let bytecode_share = transcript.next_scalar()?;
++        let (slot_point, claim) = sumcheck(transcript, bytecode_share, 3, &[None; BUS_BITS])?;
++        let bytecode_value = transcript.next_scalar()?;
++        let bytecode_point = [bytecode_low, &slot_point].concat();
++        if transcript.checked() {
++            require(
++                claim == dot(&eq_kernel(&slot_point), &weights) * bytecode_value,
++                VerifierError::BytecodeShare,
++            )?;
++        }
++
++        // The three framework tuples, each its coordinates weighted by the slots' weights; slots past the ones
++        // named are zero. A side differs only here: push seeds each array at count one, pull finalizes it
++        // with the committed final count and ends at the last pc. Both boundaries sit in frame 0.
++        let framework = |pc: E, memory_count: E, bytecode_count: E| {
++            vec![
++                dot(&weights[..3], &[SEP_STATE, pc, gpow(0)]),
++                dot(
++                    &weights[..6],
++                    &[SEP_MEM, memory_index, memory_count, memory[0], memory[1], memory[2]],
++                ),
++                dot(&weights[..3], &[SEP_BYTECODE, bytecode_index, bytecode_count]) + bytecode_share,
++            ]
++        };
++
++        let final_pc = gpow((1 << layout.log_bytecode) - 1); // the execution ends at the bytecode's last instruction
++        let sides: [Side; N_TREES] = [
++            (
++                &layout.push,
++                &push_layout,
++                framework(gpow(0), E::ONE, E::ONE),
++                &weights,
++                beta,
++            ),
++            (
++                &layout.pull,
++                &pull_layout,
++                framework(final_pc, memory_final, bytecode_final),
++                &weights,
++                beta,
++            ),
++            (&layout.count, &count_layout, vec![], &[E::ONE], E::ZERO), // The count channel owns no framework block and weighs its count alone, at beta = 0.
++        ];
++
++        let mut totals = Vec::new(); // what remains to be proven by the next table sumcheck
++        let mut forms = vec![vec![Form::default(); N_TREES]; layout.tables.len()];
++        for (side, (blocks, side_layout, framework_fingerprints, side_weights, side_beta)) in
++            sides.into_iter().enumerate()
++        {
++            let framework_selectors: Vec<E> = side_layout.framework.iter().map(|p| p.eq_above(&point)).collect();
++            let table_selectors: Vec<E> = side_layout.tables.iter().map(|p| p.eq_above(&point)).collect();
++            let shifted: Vec<E> = framework_fingerprints.iter().map(|&f| side_beta + f).collect();
++            let known = dot(&framework_selectors, &shifted);
++            // A table's blocks stay symbolic: they accumulate into the form its sumcheck settles over its own columns.
++            // That form is summed over the padding rows too, whose leaves hold 1 instead: the difference is public.
++            let mut padding_rows = E::ZERO;
++            for (&selector, block) in table_selectors.iter().zip(blocks) {
++                let form = &mut forms[block.owner][side];
++                let mut block_form = constant(side_beta);
++                for (slot, coordinate) in block.coordinates.iter().enumerate() {
++                    block_form.add_scaled(coordinate, side_weights[slot]); // the fingerprint, one tuple slot at a time
++                }
++                form.add_scaled(&block_form, selector);
++                let padding = &layout.tables[block.owner].padding;
++                let weight = padding_weight(&point[..block.log_rows], block.rows);
++                padding_rows += selector * weight * (block_form.evaluate(padding) + E::ONE);
++            }
++            // The leaves outside every block hold 1.
++            let ones_padding = framework_selectors.into_iter().chain(table_selectors).sum::<E>() + E::ONE;
++            totals.push(tree_values[side] + known + ones_padding + padding_rows); // what the forms owe: the GKR value, less framework and padding
++        }
++
++        Ok(BusResult {
++            claims,
++            bytecode_point,
++            bytecode_value,
++            point,
++            forms,
++            totals,
++        })
+     }
+-    if transcript.checked() {
++
++    fn xi_form_base_source(tables: &[Table]) -> usize {
++        tables.iter().map(Table::n_constraints).sum()
++    }
++
++    fn xi_offsets_source(tables: &[Table]) -> Vec<usize> {
++        let mut start = 0;
++        tables
++            .iter()
++            .map(|table| {
++                start += table.n_constraints();
++                start - table.n_constraints()
++            })
++            .collect()
++    }
++
++    fn table_sumcheck_source(
++        tables: &[Table],
++        table_log_heights: &[usize],
++        bus_forms: &[Vec<Form>],
++        constraint_powers: &[E],
++        form_powers: &[E],
++        equality_point: &[E],
++        target: E,
++        transcript: &mut Transcript,
++    ) -> Result<Vec<TableEvaluations>, VerifierError> {
++        let n_rounds = table_log_heights.iter().copied().max().unwrap_or(0);
++        let (challenges, claim) = sumcheck(transcript, target, 4, &vec![None; n_rounds])?;
++        let point: Vec<E> = challenges.into_iter().rev().collect();
++        let mut weights = vec![E::ONE; tables.len()];
++        for (variable, &challenge) in point.iter().enumerate() {
++            let equality = E::ONE + equality_point[variable] + challenge;
++            for (index, &height) in table_log_heights.iter().enumerate() {
++                weights[index] *= if height > variable { equality } else { challenge };
++            }
++        }
++
++        let mut rows = Vec::with_capacity(tables.len());
++        for (table, &height) in tables.iter().zip(table_log_heights) {
++            let point = point[..height].to_vec();
++            let values = transcript.next_scalars(table.width())?;
++            rows.push((point, values));
++        }
++        if transcript.checked() {
++            let mut terminal = E::ZERO;
++            let mut cursor = 0;
++            for (((table, (_, evaluations)), forms), &weight) in tables.iter().zip(&rows).zip(bus_forms).zip(&weights) {
++                let n_constraints = table.n_constraints();
++                let summand = dot(
++                    &constraint_powers[cursor..cursor + n_constraints],
++                    &table.constraints(evaluations),
++                );
++                let form_values: Vec<E> = forms.iter().map(|form| form.evaluate(evaluations)).collect();
++                terminal += weight * (summand + dot(form_powers, &form_values));
++                cursor += n_constraints;
++            }
++            require(terminal == claim, VerifierError::TableSumcheckTerminal)?;
++        }
++        Ok(rows)
++    }
++
++    fn random_bytes(seed: u64, length: usize) -> Vec<u8> {
++        let mut next = xorshift(seed);
++        (0..length).map(|_| next() as u8).collect()
++    }
++
++    /// Two transcripts of one proof, the first for the extraction's form and the second for the source's.
++    fn two<'p>(proof: &'p [u8], checked: bool) -> (Transcript<'p>, Transcript<'p>) {
++        let new = || Transcript::new(proof, Digest([1; 32]), Digest([2; 32]), checked);
++        (new(), new())
++    }
++
++    /// The two transcripts read the same scalars and hold the same sponge: the next challenge is the same.
++    fn same_transcripts(mut transcript: Transcript, mut source: Transcript) {
++        assert_eq!(transcript.scalars_read(), source.scalars_read());
++        assert_eq!(transcript.sample(), source.sample());
++        assert_eq!(transcript.finish(), source.finish());
++    }
++
++    /// A program of XORs with random operands, of `1 << log_bytecode` instructions.
++    fn program(log_bytecode: usize, seed: u64) -> Bytecode {
++        let mut next = xorshift(seed);
++        let n = 1 << log_bytecode;
++        let mut stacked_bytecode = vec![0u64; n << BUS_BITS];
++        stacked_bytecode[3 * n..4 * n].fill(1 << OP_XOR);
++        stacked_bytecode[4 * n..7 * n].fill_with(&mut next);
++        Bytecode::new(&stacked_bytecode).expect("a program")
++    }
++
++    /// The shapes the tests build layouts of: the bytecode's and the memory's log sizes, and the tables' rows. Every
++    /// table at its floor; then tables of differing heights, some with padding rows and some full.
++    const SHAPES: [(usize, u64, [u64; 6]); 3] = [
++        (0, 1, [0, 0, 0, 0, 0, 0]),
++        (3, 5, [5, 3, 40, 16, 9, 600]),
++        (1, 9, [64, 1, 7, 2, 33, 512]),
++    ];
++
++    fn terms(form: &Form) -> Vec<(&[usize], E)> {
++        form.terms().collect()
++    }
++
++    fn same_results(result: &Result<BusResult, VerifierError>, source: &Result<BusResult, VerifierError>) {
++        match (result, source) {
++            (Ok(result), Ok(source)) => {
++                assert_eq!(result.claims.len(), source.claims.len());
++                for (claim, claim_source) in result.claims.iter().zip(&source.claims) {
++                    assert_eq!(claim.column, claim_source.column);
++                    assert_eq!(claim.point, claim_source.point);
++                    assert_eq!(claim.value, claim_source.value);
++                }
++                assert_eq!(result.bytecode_point, source.bytecode_point);
++                assert_eq!(result.bytecode_value, source.bytecode_value);
++                assert_eq!(result.point, source.point);
++                assert_eq!(result.totals, source.totals);
++                assert_eq!(result.forms.len(), source.forms.len());
++                for (forms, forms_source) in result.forms.iter().zip(&source.forms) {
++                    assert_eq!(forms.len(), forms_source.len());
++                    for (form, form_source) in forms.iter().zip(forms_source) {
++                        assert_eq!(terms(form), terms(form_source));
++                    }
++                }
++            }
++            (Err(error), Err(error_source)) => assert_eq!(error, error_source),
++            _ => panic!("one accepts where the other rejects"),
++        }
++    }
++
++    /// The GKR by a step function against the source's loop: no layer, odd and even depths, each on a walk that
++    /// checks nothing, which reads the whole of it, on a checked walk, which a random proof stops at its first layer,
++    /// and on every prefix of the proof, where both stop at the scalar that is missing.
++    #[test]
++    fn gkr_by_step_matches_the_source() {
++        let proof = random_bytes(0x9E37_79B9_7F4A_7C15, 24 * 400);
++        for depth in 0..8 {
++            for checked in [false, true] {
++                let (mut transcript, mut source) = two(&proof, checked);
++                let result = verify_gkr_grand_products(depth, &mut transcript);
++                assert_eq!(result, verify_gkr_grand_products_source(depth, &mut source));
++                match &result {
++                    Ok((_, point, values)) => {
++                        assert!(!checked || depth == 0);
++                        assert_eq!(point.len(), depth);
++                        assert_eq!(values.len(), N_TREES);
++                    }
++                    Err(error) => assert_eq!(*error, VerifierError::GkrLayer(depth)),
++                }
++                same_transcripts(transcript, source);
++            }
++        }
++        let depth = 5;
++        let (mut whole, _) = two(&proof, false);
++        verify_gkr_grand_products(depth, &mut whole).expect("a walk that checks nothing");
++        let read = whole.scalars_read();
++        for scalars in 0..read {
++            for cut in [24 * scalars, 24 * scalars + 11] {
++                let (mut transcript, mut source) = two(&proof[..cut], false);
++                let result = verify_gkr_grand_products(depth, &mut transcript);
++                assert!(result.is_err());
++                assert_eq!(result, verify_gkr_grand_products_source(depth, &mut source));
++                assert_eq!(transcript.scalars_read(), source.scalars_read());
++                assert_eq!(transcript.sample(), source.sample());
++            }
++        }
++    }
++
++    /// The GKR step's loops, each against the source's adapter: no tree, the bus's trees, trees of no child, of one
++    /// and of several; a point too short for the children, where both reject.
++    #[test]
++    fn gkr_loops_by_index_match_the_source() {
++        let mut next = random_e(0x2545_F491_4F6C_DD1D);
++        for (trees, log_children) in [(0, 0), (1, 0), (N_TREES, 1), (N_TREES, 2), (5, 3)] {
++            let children: Vec<Vec<E>> = (0..trees)
++                .map(|_| (0..1 << log_children).map(|_| next()).collect())
++                .collect();
++            let products: Vec<E> = children.iter().map(|child| child.iter().product()).collect();
++            assert_eq!(products_of(&children), products);
++            for variables in [log_children, log_children + 1] {
++                let y: Vec<E> = (0..variables).map(|_| next()).collect();
++                let values: Result<Vec<E>, VerifierError> =
++                    children.iter().map(|child| multilinear_eval(child, &y)).collect();
++                assert_eq!(children_at(&children, &y), values);
++                assert_eq!(values.is_err(), trees > 0 && variables != log_children);
++                let equalities: Vec<Option<E>> = y.iter().copied().map(Some).collect();
++                assert_eq!(some_each(&y), equalities);
++            }
++        }
++        assert_eq!(products_of(&[vec![], vec![E::GEN]]), vec![E::ONE, E::GEN]);
++
++        let proof = random_bytes(0xD1B5_4A32_D192_ED03, 24 * 9 + 5);
++        for count in [0, 1, 2, 4] {
++            let (mut transcript, mut source) = two(&proof, true);
++            let children = read_children(&mut transcript, count);
++            let children_source = (0..N_TREES)
++                .map(|_| source.next_scalars(count))
++                .collect::<Result<Vec<_>, _>>();
++            assert_eq!(children, children_source);
++            assert_eq!(children.is_err(), count == 4);
++            same_transcripts(transcript, source);
++        }
++    }
++
++    /// The bus by a function per side against the source's loop over its sides, on layouts of every shape: a walk
++    /// that checks nothing, which reaches the claims, the forms and the totals; a checked walk; on the smallest
++    /// layout, every prefix of the proof, where both stop at the scalar that is missing; and each layout with its pull
++    /// and count blocks reordered, so each side is seen to be placed by its own blocks.
++    #[test]
++    fn bus_balance_by_side_matches_the_source() {
++        let proof = random_bytes(0xA076_1D64_78BD_642F, 24 * 4000);
++        for (shape, (log_bytecode, log_memory, table_rows)) in SHAPES.into_iter().enumerate() {
++            let bytecode = program(log_bytecode, 7 + shape as u64);
++            let layout = build_layout(&bytecode, log_memory, &table_rows).expect("a layout");
++            // The pull side's blocks in another order than the push side's, which `build_layout` never gives: the two
++            // sides' placements differ.
++            let mut reordered = build_layout(&bytecode, log_memory, &table_rows).expect("a layout");
++            reordered.pull.reverse();
++            reordered.count.reverse();
++            let (mut transcript, mut source) = two(&proof, false);
++            let result = verify_bus_balance(&reordered, &mut transcript);
++            assert!(result.is_ok());
++            same_results(&result, &verify_bus_balance_source(&reordered, &mut source));
++            same_transcripts(transcript, source);
++            if shape > 0 {
++                let (mut transcript, _) = two(&proof, false);
++                let in_order = verify_bus_balance(&layout, &mut transcript).expect("a walk that checks nothing");
++                assert_ne!(result.expect("a walk that checks nothing").totals, in_order.totals);
++            }
++            for checked in [false, true] {
++                let (mut transcript, mut source) = two(&proof, checked);
++                let result = verify_bus_balance(&layout, &mut transcript);
++                let result_source = verify_bus_balance_source(&layout, &mut source);
++                same_results(&result, &result_source);
++                assert_eq!(result.is_ok(), !checked);
++                if let Ok(result) = &result {
++                    assert_eq!(result.totals.len(), N_TREES);
++                    assert_eq!(result.claims.len(), 5);
++                    // Every tree owes something of some table: no side's blocks were skipped.
++                    for tree in 0..N_TREES {
++                        assert!(result.forms.iter().any(|forms| forms[tree].terms().count() > 0));
++                    }
++                }
++                same_transcripts(transcript, source);
++            }
++            if shape == 0 {
++                let (mut whole, _) = two(&proof, false);
++                assert!(verify_bus_balance(&layout, &mut whole).is_ok());
++                let read = whole.scalars_read();
++                for scalars in 0..read {
++                    let (mut transcript, mut source) = two(&proof[..24 * scalars + 3], false);
++                    let result = verify_bus_balance(&layout, &mut transcript);
++                    assert!(result.is_err());
++                    same_results(&result, &verify_bus_balance_source(&layout, &mut source));
++                    assert_eq!(transcript.scalars_read(), source.scalars_read());
++                    assert_eq!(transcript.sample(), source.sample());
++                }
++            }
++        }
++    }
++
++    /// The xi-powers' base and offsets by index against the source's adapters, over the tables twice, so two of them
++    /// have constraints: no table, every run from the first, and every run to the last.
++    #[test]
++    fn xi_ranges_by_index_match_the_source() {
++        let mut tables = tables();
++        tables.extend(crate::layout::tables());
++        assert!(xi_form_base(&tables) > xi_form_base(&tables[..N_TABLES]));
++        for cut in 0..=tables.len() {
++            for run in [&tables[..cut], &tables[cut..]] {
++                assert_eq!(xi_form_base(run), xi_form_base_source(run));
++                assert_eq!(xi_offsets(run), xi_offsets_source(run));
++            }
++        }
++    }
++
++    /// The source's terminal, the loop `table_sumcheck` runs on a checked walk.
++    fn table_terminal_source(
++        tables: &[Table],
++        rows: &[TableEvaluations],
++        bus_forms: &[Vec<Form>],
++        weights: &[E],
++        constraint_powers: &[E],
++        form_powers: &[E],
++    ) -> E {
+         let mut terminal = E::ZERO;
+         let mut cursor = 0;
+-        for (((table, (_, evaluations)), forms), &weight) in tables.iter().zip(&rows).zip(bus_forms).zip(&weights) {
++        for (((table, (_, evaluations)), forms), &weight) in tables.iter().zip(rows).zip(bus_forms).zip(weights) {
+             let n_constraints = table.n_constraints();
+             let summand = dot(
+                 &constraint_powers[cursor..cursor + n_constraints],
+@@ -309,7 +978,158 @@ pub fn table_sumcheck(
+             terminal += weight * (summand + dot(form_powers, &form_values));
+             cursor += n_constraints;
+         }
+-        require(terminal == claim, VerifierError::TableSumcheckTerminal)?;
++        terminal
++    }
++
++    /// The source's weights, the loop `table_sumcheck` runs over its point.
++    fn table_weights_source(point: &[E], equality_point: &[E], table_log_heights: &[usize], tables: usize) -> Vec<E> {
++        let mut weights = vec![E::ONE; tables];
++        for (variable, &challenge) in point.iter().enumerate() {
++            let equality = E::ONE + equality_point[variable] + challenge;
++            for (index, &height) in table_log_heights.iter().enumerate() {
++                weights[index] *= if height > variable { equality } else { challenge };
++            }
++        }
++        weights
++    }
++
++    /// The table sumcheck by its helpers against the source, on layouts of every shape, with the forms the bus
++    /// leaves: a walk that checks nothing, which reads every table's row; a checked walk, which the terminal stops;
++    /// every prefix of the proof; then each helper against the source's loop, the terminal and the weights among
++    /// them, which only a proof that verifies would show through `table_sumcheck`.
++    #[test]
++    fn table_sumcheck_by_helper_matches_the_source() {
++        let proof = random_bytes(0x94D0_49BB_1331_11EB, 24 * 4000);
++        let mut next = random_e(0xBF58_476D_1CE4_E5B9);
++        for (shape, (log_bytecode, log_memory, table_rows)) in SHAPES.into_iter().enumerate() {
++            let bytecode = program(log_bytecode, 11 + shape as u64);
++            let layout = build_layout(&bytecode, log_memory, &table_rows).expect("a layout");
++            let (mut bus_transcript, _) = two(&proof, false);
++            let bus = verify_bus_balance(&layout, &mut bus_transcript).expect("a walk that checks nothing");
++            let heights = &layout.table_log_heights;
++            let n_rounds = heights.iter().copied().max().unwrap_or(0);
++            assert_eq!(largest(heights), n_rounds);
++            let equality_point: Vec<E> = (0..n_rounds).map(|_| next()).collect();
++            let constraint_powers: Vec<E> = (0..xi_form_base(&layout.tables)).map(|_| next()).collect();
++            let form_powers: Vec<E> = (0..N_TREES).map(|_| next()).collect();
++            let target = next();
++            let run = |transcript: &mut Transcript, source: &mut Transcript| {
++                let rows = table_sumcheck(
++                    &layout.tables,
++                    heights,
++                    &bus.forms,
++                    &constraint_powers,
++                    &form_powers,
++                    &equality_point,
++                    target,
++                    transcript,
++                );
++                let rows_source = table_sumcheck_source(
++                    &layout.tables,
++                    heights,
++                    &bus.forms,
++                    &constraint_powers,
++                    &form_powers,
++                    &equality_point,
++                    target,
++                    source,
++                );
++                assert_eq!(rows, rows_source);
++                rows
++            };
++            let (mut transcript, mut source) = two(&proof, true);
++            assert_eq!(
++                run(&mut transcript, &mut source),
++                Err(VerifierError::TableSumcheckTerminal)
++            );
++            same_transcripts(transcript, source);
++            let (mut transcript, mut source) = two(&proof, false);
++            let rows = run(&mut transcript, &mut source).expect("a walk that checks nothing");
++            assert_eq!(rows.len(), layout.tables.len());
++            let read = transcript.scalars_read();
++            same_transcripts(transcript, source);
++            if shape == 0 {
++                for scalars in 0..read {
++                    let (mut transcript, mut source) = two(&proof[..24 * scalars + 3], false);
++                    assert!(run(&mut transcript, &mut source).is_err());
++                    assert_eq!(transcript.scalars_read(), source.scalars_read());
++                    assert_eq!(transcript.sample(), source.sample());
++                }
++            }
++
++            // The helpers. The point is the longest table's, so the weights take both branches.
++            let point = &rows.iter().max_by_key(|row| row.0.len()).expect("a table").0;
++            let last_first: Vec<E> = point.iter().copied().rev().collect();
++            assert_eq!(reversed(point), last_first);
++            let weights = table_weights(point, &equality_point, heights, layout.tables.len());
++            assert_eq!(
++                weights,
++                table_weights_source(point, &equality_point, heights, layout.tables.len())
++            );
++            let terminal = table_terminal(
++                &layout.tables,
++                &rows,
++                &bus.forms,
++                &weights,
++                &constraint_powers,
++                &form_powers,
++            );
++            assert_eq!(
++                terminal,
++                table_terminal_source(
++                    &layout.tables,
++                    &rows,
++                    &bus.forms,
++                    &weights,
++                    &constraint_powers,
++                    &form_powers
++                )
++            );
++            assert_ne!(terminal, E::ZERO);
++            // The tables twice, so two of them have constraints and the second's range of powers starts past the
++            // first's.
++            let mut twice = tables();
++            twice.extend(tables());
++            let rows_twice = [&rows[..], &rows[..]].concat();
++            let forms_twice = [&bus.forms[..], &bus.forms[..]].concat();
++            let weights_twice: Vec<E> = (0..twice.len()).map(|_| next()).collect();
++            let powers_twice: Vec<E> = (0..xi_form_base(&twice)).map(|_| next()).collect();
++            assert_eq!(
++                table_terminal(
++                    &twice,
++                    &rows_twice,
++                    &forms_twice,
++                    &weights_twice,
++                    &powers_twice,
++                    &form_powers
++                ),
++                table_terminal_source(
++                    &twice,
++                    &rows_twice,
++                    &forms_twice,
++                    &weights_twice,
++                    &powers_twice,
++                    &form_powers
++                )
++            );
++            for (forms, row) in bus.forms.iter().zip(&rows) {
++                let values: Vec<E> = forms.iter().map(|form| form.evaluate(&row.1)).collect();
++                assert_eq!(forms_at(forms, &row.1), values);
++            }
++        }
++
++        // No table: no round, and the terminal is zero, so a checked walk accepts a zero target and no other.
++        assert_eq!(largest(&[]), 0);
++        assert_eq!(reversed(&[]), vec![]);
++        for (target, accepted) in [(E::ZERO, true), (E::GEN, false)] {
++            let (mut transcript, mut source) = two(&proof, true);
++            let rows = table_sumcheck(&[], &[], &[], &[], &[], &[], target, &mut transcript);
++            assert_eq!(
++                rows,
++                table_sumcheck_source(&[], &[], &[], &[], &[], &[], target, &mut source)
++            );
++            assert_eq!(rows.is_ok(), accepted);
++            same_transcripts(transcript, source);
++        }
+     }
+-    Ok(rows)
+ }
+diff --git a/crates/verifier/src/multilinear.rs b/crates/verifier/src/multilinear.rs
+index 37eb2f2943..e7380ac282 100644
+--- a/crates/verifier/src/multilinear.rs
++++ b/crates/verifier/src/multilinear.rs
+@@ -106,6 +106,15 @@ pub fn index_mle(point: &[E]) -> E {
+     result
+ }
+ 
++/// Each coordinate of `point` as a sumcheck round's equality factor.
++pub fn some_each(point: &[E]) -> Vec<Option<E>> {
++    let mut equalities = Vec::with_capacity(point.len());
++    for i in 0..point.len() {
++        equalities.push(Some(point[i]));
++    }
++    equalities
++}
++
+ /// A polynomial at `point`, by Horner over its coefficients, constant first.
+ pub fn poly_eval(coefficients: &[E], point: E) -> E {
+     coefficients.iter().rev().fold(E::ZERO, |acc, &c| acc * point + c)
