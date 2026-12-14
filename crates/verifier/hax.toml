@@ -86,6 +86,25 @@ opaque = [
   "crate::layout::_::evaluate",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
   "crate::field::powers",  # Lean: unknown identifier `core.iter.sources.successors.successors`
+  "crate::bus::xi_form_base",  # Aeneas: unimplemented
+  "crate::keccak::_::push_all",  # Aeneas: not allowed to expand enumerations with several variants
+  "crate::keccak::input_slice_weights",  # Aeneas: could not find: trait_impl_id: 48
+  "crate::keccak::input_weights",  # Aeneas: invalid input for unop: fn_def_to_fn_ptr on verifier::keccak::input_wo
+  "crate::keccak::output_weights",  # Aeneas: invalid input for unop: fn_def_to_fn_ptr on verifier::keccak::output_w
+  "crate::layout::KECCAK_FILL0_COL",  # Aeneas: unimplemented
+  "crate::layout::KECCAK_FILL1_COL",  # Aeneas: unimplemented
+  "crate::layout::KECCAK_FILL_COL",  # Aeneas: unimplemented
+  "crate::layout::KECCAK_FLAG_COL",  # Aeneas: unimplemented
+  "crate::layout::_::n_constraints",  # Aeneas: unimplemented: found an occurrence of a lifetime constraint relating
+  "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
+  "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value
+  "crate::bus::xi_offsets",  # Lean: type mismatch
+  "crate::field::_::to_bytes",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
+  "crate::keccak::slot_row",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
+  "crate::layout::_::memory_if_any",  # Lean: application type mismatch: the argument
+  "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
+  "crate::layout::column_kappa_sources",  # Lean: application type mismatch: the argument
+  "crate::layout::stacked_placements",  # Lean: unknown constant `alloc.collections.btree.map.btreemap.get`
 ]
 exclude = [
   # `dyn Fn` claims and weights: Aeneas has no dynamic trait types, and an opaque item still
@@ -108,4 +127,6 @@ exclude = [
   "core::iter::traits::iterator::Iterator::unzip",  # its signature crashes Aeneas on the `Iterator` trait
   "{impl core::iter::traits::accum::Product<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
   "{impl core::iter::traits::accum::Sum<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
+  "crate::keccak::weights_of",  # Aeneas: arrow types are not supported yet (in its signature)
+  "crate::layout::keccak_place_limb",  # Lean: function expected at
 ]

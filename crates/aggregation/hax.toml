@@ -129,8 +129,23 @@ opaque = [
   # Rejected since the sync with upstream of 2026-11-24: each to be patched, modelled, or reduced to a
   # reportable case.
   "crate::placeholders::_::positions_before",  # Aeneas: could not find: trait_impl_id: 98
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::cells::padded_lanes",  # Aeneas: internal error, please report an issue
+  "crate::placeholders::keccak_window_placeholders",  # Aeneas: continue to outer loops are not supported yet
+  "crate::hints::lean_sphincs_hints_at",  # Aeneas: internal error: please file an issue
+  "crate::cells::word_bytes",  # Lean: invalid field `flat_map`: the environment does not contain `core.iter.
+  "crate::hints::index_word",  # Lean: unknown identifier `core.num.u32.swap_bytes`
+  "crate::hints::key_grid",  # Lean: unknown identifier `alloc.slice.slice.concat`
+  "crate::hints::lean_xmss_q",  # Lean: unknown constant `core.ops.range.rangeinclusive.insts.coreitertraitsit
+  "crate::placeholders::range_starts",  # Lean: type mismatch
+  "crate::statement::claim_hint",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
 ]
 exclude = [
+  "crate::hints::value_cells",  # opaque, its signature stops Aeneas on the whole crate (`ty_regions shouldn't be called on erased or body regions`)
+  "crate::hints::sibling_cells",  # opaque, its signature stops Aeneas on the whole crate (`ty_regions shouldn't be called on erased or body regions`)
+  "crate::hints::chain_starts",  # opaque, its signature stops Aeneas on the whole crate (`ty_regions shouldn't be called on erased or body regions`)
   # The derived `PartialEq` and `Eq` of the error type: Aeneas reaches an "unreachable" in `core::cmp`.
   "{impl core::cmp::PartialEq<_> for crate::error::AggregateError}",
   "{impl core::cmp::Eq for crate::error::AggregateError}",  # it rests on the `PartialEq`

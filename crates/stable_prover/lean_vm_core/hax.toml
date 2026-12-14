@@ -12,7 +12,6 @@ backend = "lean"
 # specific pattern makes them transparent.
 include = [
   "crate",
-  "crate::keccak::STATE_CELLS",
 ]
 charon-args = [
   "--include", "crate::keccak::STATE_CELLS",
@@ -142,6 +141,10 @@ opaque = [
   "crate::cpu::hints::_::log_below",  # Lean: type mismatch
   "crate::filled",  # Lean: unknown identifier `stable_parallel.filled`
   "crate::prover::{impl isa::prover::Prover for crate::prover::StableProver}::set_num_threads",  # Lean: unknown identifier `stable_parallel.set_num_threads`
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::cpu::prove_execution",  # Aeneas: unexpected error
 ]
 exclude = [
   # `&dyn Table`: Aeneas has no dynamic trait types, and an opaque item still needs its

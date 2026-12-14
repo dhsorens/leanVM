@@ -23,6 +23,8 @@ opaque = [
   # patched, modelled, or reduced to a reportable case.
   "crate::transcript::_::into_proof",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
   "crate::transcript::_::send",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
+  "crate::_::grind",  # Lean: application type mismatch: the argument
+  "crate::transcript::_::add_root",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextendshare
 ]
 exclude = [
   # Wire encoding, derived by serde: its traits are mutually recursive, which Aeneas does not

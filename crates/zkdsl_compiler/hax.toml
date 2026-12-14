@@ -299,6 +299,19 @@ opaque = [
   # patched, modelled, or reduced to a reportable case.
   "crate::parser::expr::non_ascii_code",  # Aeneas: internal error: please file an issue
   "crate::parser::expr::python_string_mismatch",  # Aeneas: unimplemented
+  "crate::lower::builtins::_::block_operands",  # Aeneas: end_abs_aux: detected a loop in the chain of ids: abs@3(level:0) -> ab
+  "crate::lower::builtins::_::block_operands_into",  # Aeneas: internal error, please file an issue
+  "crate::lower::builtins::_::emit_keccak",  # Aeneas: evaluate_function_symbolic failed on: zkdsl_compiler::lower::builtins:
+  "crate::lower::builtins::_::keccak_int",  # Aeneas: evaluate_function_symbolic failed on: zkdsl_compiler::lower::builtins:
+  "crate::lower::builtins::_::keccak_zero_run",  # Aeneas: internal error, please file an issue
+  "crate::lower::builtins::_::lower_keccak_row",  # Aeneas: end_abs_aux: detected a loop in the chain of ids: abs@3(level:0) -> ab
+  "crate::lower::builtins::_::state_run",  # Aeneas: unexpected error
+  "crate::lower::builtins::_::value_slot",  # Aeneas: end_abs_aux: detected a loop in the chain of ids: abs@3(level:0) -> ab
+  "crate::lower::builtins::lower_keccak_row",  # Aeneas: unimplemented
+  "crate::lower::mem::_::exact_run",  # Aeneas: evaluate_function_symbolic failed on: zkdsl_compiler::lower::mem::{zkd
+  "crate::field::decimal",  # Lean: unknown identifier `core.shared0t.insts.corefmtdisplay`
+  "crate::field::hex",  # Lean: unknown constant `core.fmt.rt.argument.new_lower_hex`
+  "crate::field::parse_word",  # Lean: unknown identifier `core.str.iter.bytes`
 ]
 exclude = [
   # Signatures Aeneas does not translate, so not even opaque: an `impl Iterator` result, and

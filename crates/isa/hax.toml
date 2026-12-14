@@ -2,6 +2,16 @@
 # `formal/extraction/hax.sh extract` into proofs/isa/lean.
 [scenario.isa]
 backend = "lean"
+exclude = [
+  "core::iter::traits::iterator::Iterator::cloned",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::copied",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::filter",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::find",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::iter::traits::iterator::Iterator::unzip",  # its signature crashes Aeneas on the `Iterator` trait
+  "core::slice::iter::_::find",  # its signature crashes Aeneas on the `Iterator` trait
+  "{impl core::iter::traits::accum::Product<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
+  "{impl core::iter::traits::accum::Sum<_> for _}",  # its signature crashes Aeneas on the `Iterator` trait
+]
 opaque = [
   # Formatting and the hints' text form: string patterns (`core::str::pattern::Pattern`), which
   # Aeneas does not translate, and reports with no position in the crate.
@@ -17,4 +27,10 @@ opaque = [
   "crate::program::g_pow",  # Lean: unknown identifier `core.iter.sources.successors.successors`
   "crate::program::g_pow::TABLES",  # Lean: unknown identifier `std.sync.once_lock.oncelock`
   "crate::{impl core::clone::Clone for crate::CompiledProgram}::clone",  # Lean: application type mismatch: the argument
+
+  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
+  # patched, modelled, or reduced to a reportable case.
+  "crate::keccak::bytes_of",  # Aeneas: unimplemented: found an occurrence of a lifetime constraint relating
+  "crate::keccak::keccak_input",  # Aeneas: unimplemented: found an occurrence of a lifetime constraint relating
+  "crate::keccak::place_value",  # Aeneas: internal error: please file an issue
 ]

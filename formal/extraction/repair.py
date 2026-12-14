@@ -147,6 +147,20 @@ def without_generics(text):
     return "".join(out)
 
 
+def wildcard_generics(trait):
+    """A trait's path with each generic argument a `_`: a pattern without them matches no impl."""
+    args, depth = 0, 0
+    for i, c in enumerate(trait):
+        if c == "<":
+            depth += 1
+            args += depth == 1
+        elif c == ">" and trait[i - 1] != "-":
+            depth -= 1
+        elif c == "," and depth == 1:
+            args += 1
+    return without_generics(trait) + ("<" + ", ".join("_" * args) + ">" if args else "")
+
+
 def pattern(name, crate):
     """The Charon name pattern of the Rust item a doc comment names; closures go to their function."""
     for segment in split_path(name):
@@ -169,7 +183,7 @@ def pattern(name, crate):
     for segment in split_path(name):
         if segment.startswith("{impl "):
             trait, _, ty = segment[6:-1].partition(" for ")
-            segment = "{impl " + own.sub("crate::", without_generics(trait)) + " for " + own.sub("crate::", without_generics(ty)) + "}"
+            segment = "{impl " + own.sub("crate::", wildcard_generics(trait)) + " for " + own.sub("crate::", without_generics(ty)) + "}"
         elif segment.startswith("{"):
             segment = "_"
         else:
