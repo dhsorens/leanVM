@@ -8,9 +8,6 @@
 [scenario.verifier]
 backend = "lean"
 opaque = [
-  # Aeneas cannot join loop states that hold shared borrows of borrowed data.
-  "crate::bytecode::_::new",  # bytecode.rs:58, a BTreeMap entry pushed per word
-
   # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..): Aeneas reports
   # "unimplemented" on each use of a constant slice of `&str`, a borrow of borrows, and does not
   # translate `format!`. Patch 20 leaves the names to these two, which `table` calls for the
@@ -27,7 +24,6 @@ opaque = [
   "crate::da::encode",
 
   # Rejected by Aeneas: each still to be patched or reduced to a reportable case.
-  "crate::bytecode::is_valid_encoding_of_a_leanisa_program",  # `find` in a closure: internal error
   "crate::da::membership_challenge",  # a closure returning an `Option`: internal error
   "crate::wire::read_phase",  # a return inside nested loops
   "crate::wire::write_phase",  # "no bottoms in the value"
