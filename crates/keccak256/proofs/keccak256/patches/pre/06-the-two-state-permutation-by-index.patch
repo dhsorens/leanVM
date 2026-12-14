@@ -19,7 +19,7 @@ mutation (run on aarch64): both rounds of a pair on its second constant -> it fa
 `pair` and `pair + 1` -> it fails.
 
 diff --git a/crates/keccak256/src/lanes.rs b/crates/keccak256/src/lanes.rs
-index e87d7ff768..4d4dbe0490 100644
+index 9bdff30395..5326bbd170 100644
 --- a/crates/keccak256/src/lanes.rs
 +++ b/crates/keccak256/src/lanes.rs
 @@ -211,14 +211,13 @@ pub const _ASSERT_8D708A96: () = assert!(RC.len().is_multiple_of(2));
@@ -48,7 +48,7 @@ index e87d7ff768..4d4dbe0490 100644
  #[inline(always)]
  fn round<S: Lane, const ROWS: usize>(a: &[S; STATE_LANES], out: &mut [S; STATE_LANES], c: &mut [S; 5], rc: u64) {
      let d = theta(c);
-@@ -999,6 +997,64 @@ mod tests {
+@@ -957,6 +955,64 @@ mod tests {
          }
      }
  
@@ -114,10 +114,10 @@ index e87d7ff768..4d4dbe0490 100644
      #[test]
      fn the_permutation_matches_the_source_on_every_backend() {
 diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
-index e722ce6fc1..1bb8e3a843 100644
+index 19d05975c1..141084aa27 100644
 --- a/crates/keccak256/src/lib.rs
 +++ b/crates/keccak256/src/lib.rs
-@@ -109,6 +109,11 @@ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {
+@@ -115,6 +115,11 @@ pub fn keccak_f(a: &mut [u64; STATE_LANES]) {
      }
  }
  

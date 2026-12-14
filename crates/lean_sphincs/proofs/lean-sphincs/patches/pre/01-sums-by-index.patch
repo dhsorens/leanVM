@@ -1,0 +1,160 @@
+Gap: `Iterator::sum` in `path_range`, `OtsKey::of_index` and `codeword` - Lean rejects the translation: the hax Lean library has no `Iterator::sum`
+Each becomes a loop by index.
+`path_range` and `OtsKey::of_index`: `LAYER_HEIGHTS[..layer].iter().sum()` is the sum of
+`LAYER_HEIGHTS[l]` for `l < layer`.
+`codeword`: the sum of the digits `usize::from(x[i])` for `i < V`. Additions in the same order, none
+of which can overflow (at most `15 * V`).
+Tests: each against the expression copied from the source.
+path_range_by_index_matches_the_sum and of_index_by_index_matches_the_sum (no branches), on every
+layer, so with none, one and two layers below, the second at nine indices;
+codeword_by_index_matches_the_iterator: three encodings whose digits sum to `T`, with every digit
+value among them (`Some`), each with its first or last digit changed (`None`), and four other
+encodings (`None`).
+mutation: `path_range`'s sum from layer 1 (`1..layer`) -> it fails; `of_index`'s sum from layer 1
+-> it fails; `codeword`'s sum from digit 1 (`1..V`) -> it fails. Each fails its own test.
+
+diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
+index a6c42f7bd1..0c21eb85c2 100644
+--- a/crates/lean_sphincs/src/scheme.rs
++++ b/crates/lean_sphincs/src/scheme.rs
+@@ -87,7 +87,10 @@ pub struct LeanSphincsSignature {
+ 
+ /// Where layer `layer`'s path sits among a signature's path nodes: after every layer below it.
+ fn path_range(layer: usize) -> core::ops::Range<usize> {
+-    let start = LAYER_HEIGHTS[..layer].iter().sum();
++    let mut start = 0;
++    for below in 0..layer {
++        start += LAYER_HEIGHTS[below];
++    }
+     start..start + LAYER_HEIGHTS[layer]
+ }
+ 
+@@ -580,4 +583,13 @@ mod tests {
+         }
+         std::fs::write(format!("{dir}known_answer_rejects.hex"), lines).unwrap();
+     }
++
++    /// `path_range`'s start by index against the sum it replaces, on every layer: none below, one and two.
++    #[test]
++    fn path_range_by_index_matches_the_sum() {
++        for layer in 0..LAYERS {
++            let start: usize = LAYER_HEIGHTS[..layer].iter().sum();
++            assert_eq!(path_range(layer), start..start + LAYER_HEIGHTS[layer]);
++        }
++    }
+ }
+diff --git a/crates/lean_sphincs/src/wots.rs b/crates/lean_sphincs/src/wots.rs
+index e080a9ad1a..233deb7ff2 100644
+--- a/crates/lean_sphincs/src/wots.rs
++++ b/crates/lean_sphincs/src/wots.rs
+@@ -25,7 +25,11 @@ impl OtsKey {
+     /// the layer dropped, the rest split into a tree and a leaf.
+     pub fn of_index(layer: usize, idx: u64) -> Self {
+         let height = LAYER_HEIGHTS[layer];
+-        let e = idx >> LAYER_HEIGHTS[..layer].iter().sum::<usize>();
++        let mut below = 0;
++        for l in 0..layer {
++            below += LAYER_HEIGHTS[l];
++        }
++        let e = idx >> below;
+         Self {
+             layer,
+             tree: e >> height,
+@@ -92,7 +96,11 @@ pub fn digits(encoding: &keccak256::Hash) -> [u8; V] {
+ /// The digits, if they sum to `T`.
+ pub fn codeword(encoding: &keccak256::Hash) -> Option<[u8; V]> {
+     let x = digits(encoding);
+-    (x.iter().map(|&d| usize::from(d)).sum::<usize>() == TARGET_SUM).then_some(x)
++    let mut sum = 0;
++    for i in 0..V {
++        sum += usize::from(x[i]);
++    }
++    (sum == TARGET_SUM).then_some(x)
+ }
+ 
+ /// `Wots.sign`: the LEAST admissible counter, and the chain value each chunk
+@@ -161,3 +169,84 @@ pub fn wots_open(sk: &ExpandedKey, key: &OtsKey, x: &[u8; V]) -> [Digest; V] {
+     let secrets = wots_secrets(sk, key);
+     core::array::from_fn(|i| chain(&sk.pk_seed, key, i, 0, x[i] as usize, secrets[i]))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// `OtsKey::of_index`'s shift by index against the sum it replaces, on every layer: none below, one and two.
++    #[test]
++    fn of_index_by_index_matches_the_sum() {
++        for layer in 0..LAYERS {
++            for idx in [
++                0,
++                1,
++                0xff,
++                0x100,
++                0x1_2345,
++                0x2aa_aaaa,
++                0x555_5555,
++                (1 << H) - 1,
++                u64::MAX,
++            ] {
++                let height = LAYER_HEIGHTS[layer];
++                let e = idx >> LAYER_HEIGHTS[..layer].iter().sum::<usize>();
++                let want = OtsKey {
++                    layer,
++                    tree: e >> height,
++                    leaf: (e & ((1 << height) - 1)) as u32,
++                };
++                assert_eq!(OtsKey::of_index(layer, idx), want, "layer {layer}, index {idx:#x}");
++            }
++        }
++    }
++
++    /// `codeword` as the source has it: the sum by iterator.
++    fn codeword_by_iterator(encoding: &keccak256::Hash) -> Option<[u8; V]> {
++        let x = digits(encoding);
++        (x.iter().map(|&d| usize::from(d)).sum::<usize>() == TARGET_SUM).then_some(x)
++    }
++
++    /// An encoding whose first `n` bytes are `bytes`, the rest, which no digit reads, all ones.
++    fn encoding_of(bytes: [u8; N]) -> keccak256::Hash {
++        let mut out = [0xff; keccak256::OUT_LEN];
++        out[..N].copy_from_slice(&bytes);
++        out
++    }
++
++    /// `codeword`'s sum by index against the iterator it replaces: encodings whose digits sum to `T`, every digit
++    /// value among them, the same encodings with the first digit or the last changed, and encodings far from `T`.
++    #[test]
++    fn codeword_by_index_matches_the_iterator() {
++        // A byte is two digits. 9, 10 sixteen times, then 9, 9 twice; every digit value once, then 11s; 15, 4
++        // seventeen times, then 8, 9.
++        let hits: [[u8; N]; 3] = [
++            core::array::from_fn(|i| if i < 16 { 0x9a } else { 0x99 }),
++            core::array::from_fn(|i| if i < 8 { (0x22 * i + 0x01) as u8 } else { 0xbb }),
++            core::array::from_fn(|i| if i < 17 { 0xf4 } else { 0x89 }),
++        ];
++        let mut seen = [false; CHAIN_LEN];
++        for bytes in hits {
++            let encoding = encoding_of(bytes);
++            let x = codeword(&encoding).expect("digits that sum to T");
++            x.iter().for_each(|&d| seen[usize::from(d)] = true);
++            assert_eq!(Some(x), codeword_by_iterator(&encoding));
++            for (at, flip) in [(0, 0x10), (0, 0x80), (N - 1, 0x01), (N - 1, 0x02)] {
++                let mut miss = bytes;
++                miss[at] ^= flip;
++                assert_eq!(codeword(&encoding_of(miss)), None, "byte {at} ^ {flip:#x}");
++                assert_eq!(codeword_by_iterator(&encoding_of(miss)), None);
++            }
++        }
++        assert!(seen.iter().all(|&seen| seen), "every digit value");
++        for bytes in [
++            [0; N],
++            [0xff; N],
++            [0x1b; N],
++            core::array::from_fn(|i| (i * 37 + 5) as u8),
++        ] {
++            assert_eq!(codeword(&encoding_of(bytes)), None);
++            assert_eq!(codeword_by_iterator(&encoding_of(bytes)), None);
++        }
++    }
++}

@@ -18,11 +18,11 @@ layer. `LeanSphincsPublicKey::from_bytes` is not changed: it extracts as written
 filed for the Aeneas failures.
 Tests: from_bytes_by_offsets_matches_the_cursor (`from_bytes` has no branch, and no failure on an
 array of `SIG_SIZE` bytes), against `from_bytes` copied from the source, on four byte strings from a
-xorshift generator, each checked to tell every field from every other: no two 16-byte windows are
+xorshift generator, each checked to tell every field from every other: no two `n`-byte windows are
 equal, and each layer's 4-byte counter, read forwards, is found nowhere else in the bytes, forwards
 or backwards (so it is not its own reversal, nor another layer's counter in either byte order). The
 same signature; `to_bytes` of it gives the bytes back; `at` against the slice the source's `take`
-gives, at every offset, for 16 bytes and for 4; `layer_offset` at 0 to `LAYERS` against where a
+gives, at every offset, for `n` bytes and for 4; `layer_offset` at 0 to `LAYERS` against where a
 cursor moved as the source's stands, and `SIG_SIZE` at `LAYERS`; `path_layer` at every node against
 the one layer whose `path_range` holds it. The tests run with `--release`, which compiles
 `debug_assert_eq!` out: what it asserts is what the test's `layer_offset(LAYERS)` line checks.
@@ -37,10 +37,10 @@ layer 1 (`1..layer`) -> it fails; `layer_offset` without the randomizer -> it fa
 late (`offset + 1`) -> it fails, by a panic at the signature's last value.
 
 diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
-index e5059c9752..a26fa919c4 100644
+index 0c21eb85c2..7179b7597e 100644
 --- a/crates/lean_sphincs/src/scheme.rs
 +++ b/crates/lean_sphincs/src/scheme.rs
-@@ -127,28 +127,21 @@ impl LeanSphincsSignature {
+@@ -125,28 +125,21 @@ impl LeanSphincsSignature {
      }
  
      pub fn from_bytes(bytes: &[u8; SIG_SIZE]) -> Self {
@@ -82,7 +82,7 @@ index e5059c9752..a26fa919c4 100644
          Self {
              randomizer,
              fors,
-@@ -158,6 +151,30 @@ impl LeanSphincsSignature {
+@@ -156,6 +149,30 @@ impl LeanSphincsSignature {
      }
  }
  
@@ -110,22 +110,11 @@ index e5059c9752..a26fa919c4 100644
 +    layer
 +}
 +
- /// The index and the FORS leaves a digest spells (FIPS 205 Algorithm 19): the
- /// first [`MD_BYTES`] give each tree's leaf, `a` bits a tree most significant
- /// first (`base_2b`), the next [`TREE_INDEX_BYTES`] the tree, and the last
-@@ -291,7 +308,9 @@ pub fn tree_fold(
- 
- /// [`tree_fold`] with nothing watching.
- fn tree_root(pk_seed: &PkSeed, key: &OtsKey, leaf: Digest, path: &[Digest]) -> Digest {
--    keccak256::path_root(leaf, key.leaf as usize, path, |z, j, pair| node(pk_seed, key, z, j, pair))
-+    keccak256::path_root(leaf, key.leaf as usize, path, |z, j, pair| {
-+        node(pk_seed, key, z, j, pair)
-+    })
- }
- 
- /// verifies a signature for a given message and public key
-@@ -414,4 +433,124 @@ mod tests {
-             assert!(!verify_with_visitors(pk, message, signature), "case {case}");
+ /// The index and the FORS leaves a digest spells (FIPS 205 Algorithm 19): its first [`MD_BYTES`] give each tree's leaf,
+ /// `a` bits a tree most significant first (`base_2b`); its next three bytes, a big-endian integer cut to its low
+ /// `h - h_0` bits, the bottom layer's tree, and the low `h_0` bits of the byte after them its leaf, `h_0` the bottom
+@@ -592,4 +609,124 @@ mod tests {
+             assert_eq!(path_range(layer), start..start + LAYER_HEIGHTS[layer]);
          }
      }
 +

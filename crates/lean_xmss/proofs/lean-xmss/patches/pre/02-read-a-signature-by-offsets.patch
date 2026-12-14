@@ -11,7 +11,7 @@ on the same cursor. `take` and the public key's `from_bytes` are not changed: `t
 the model of `split_first_chunk` in `formal/extraction/CoreModelsExt/Slices.lean`. No tool issue
 is filed for the Aeneas failure.
 Tests: from_bytes_by_offsets_matches_the_cursor (`from_bytes` has no branch), against `from_bytes`
-and `take` copied from the source, on three signatures' worth of bytes no two 16-byte windows of
+and `take` copied from the source, on three signatures' worth of bytes no two `N`-byte windows of
 which are equal, so a field read at any other offset is another value: the same signature; its
 fields, in order, are the bytes; `to_bytes` of it gives the bytes back; `at` against the source's
 `take` at every offset of the fields; and the known answer's bytes read back to it.
@@ -20,7 +20,7 @@ apart -> it fails; the path one value early (`(V - 1) * N`) -> it fails; the ran
 `N` -> it fails; `at` one byte late (`offset + 1`) -> it fails.
 
 diff --git a/crates/lean_xmss/src/scheme.rs b/crates/lean_xmss/src/scheme.rs
-index 52560f7d56..cc2372289c 100644
+index 0cfaa2a217..bb885962c2 100644
 --- a/crates/lean_xmss/src/scheme.rs
 +++ b/crates/lean_xmss/src/scheme.rs
 @@ -69,17 +69,25 @@ impl LeanXmssSignature {
@@ -53,9 +53,9 @@ index 52560f7d56..cc2372289c 100644
  /// A [`SecretKey`] with some cached values to make signing faster.
  #[cfg(feature = "std")]
  pub struct LeanXmssExpandedSecretKey {
-@@ -421,4 +429,66 @@ mod tests {
-             );
+@@ -456,4 +464,66 @@ mod tests {
          }
+         std::fs::write(format!("{dir}known_answer_rejects.hex"), lines).unwrap();
      }
 +
 +    /// `take` as the source has it.
@@ -78,7 +78,7 @@ index 52560f7d56..cc2372289c 100644
 +        signature
 +    }
 +
-+    /// Bytes no two 16-byte windows of which are equal, so that a field read at any other offset is another value.
++    /// Bytes no two `N`-byte windows of which are equal, so that a field read at any other offset is another value.
 +    fn distinct_bytes(len: usize, salt: u32) -> Vec<u8> {
 +        let bytes: Vec<u8> = (0..len as u32)
 +            .map(|k| ((k ^ salt).wrapping_mul(0x9E37_79B1) >> 24) as u8)
@@ -89,7 +89,7 @@ index 52560f7d56..cc2372289c 100644
 +        bytes
 +    }
 +
-+    /// `LeanXmssSignature::from_bytes`, by offsets, against the source's, by a cursor, on bytes whose 16-byte
++    /// `LeanXmssSignature::from_bytes`, by offsets, against the source's, by a cursor, on bytes whose `N`-byte
 +    /// windows all differ: the same signature; its fields, in order, are the bytes; and `to_bytes` puts every field
 +    /// back where it was read. `at` against the source's `take` at every offset of the fields.
 +    #[test]

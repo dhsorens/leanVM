@@ -32,7 +32,7 @@ short (`0..4`) -> it fails, at the `theta` comparison; `Batch for u64`'s `absorb
 the_scalar_batch_matches_one_shot and every_backend_matches_the_scalar_one fail.
 
 diff --git a/crates/keccak256/src/lanes.rs b/crates/keccak256/src/lanes.rs
-index e99148e23f..e87d7ff768 100644
+index 98b295a6c0..9bdff30395 100644
 --- a/crates/keccak256/src/lanes.rs
 +++ b/crates/keccak256/src/lanes.rs
 @@ -38,29 +38,38 @@ pub(crate) trait Lane: Copy {
@@ -194,7 +194,7 @@ index e99148e23f..e87d7ff768 100644
      let mut st = splat_all::<S>(state);
      let (blocks, tail) = (len / RATE, len % RATE);
      for b in 0..blocks {
-@@ -593,6 +612,18 @@ mod x86 {
+@@ -559,6 +578,18 @@ mod x86 {
          }
      }
  
@@ -213,7 +213,7 @@ index e99148e23f..e87d7ff768 100644
      /// Eight states in a ZMM register, with a native rotate and `vpternlogq` for χ and the column parity.
      #[derive(Clone, Copy)]
      pub(super) struct Avx512(__m512i);
-@@ -640,7 +671,9 @@ mod x86 {
+@@ -606,7 +637,9 @@ mod x86 {
                  let t = _mm512_ternarylogic_epi64::<0x96>(a.0, b.0, c.0);
                  Self(_mm512_ternarylogic_epi64::<0x96>(t, d.0, e.0))
              }
@@ -224,7 +224,7 @@ index e99148e23f..e87d7ff768 100644
          /// `absorb` on eight inputs: each input's words in rows of eight, transposed into one register per
          /// word.
          #[inline(always)]
-@@ -780,7 +813,9 @@ mod arm {
+@@ -746,7 +779,9 @@ mod arm {
                  return Self(unsafe { vrax1q_u64(c_prev.0, c_next.0) });
              }
              c_prev.xor(c_next.rotl::<1>())
@@ -235,7 +235,7 @@ index e99148e23f..e87d7ff768 100644
          /// `absorb` on two inputs: two words of each per load, `ZIP1` and `ZIP2` turning the two rows into
          /// two lanes.
          #[inline(always)]
-@@ -828,7 +863,7 @@ mod tests {
+@@ -794,7 +829,7 @@ mod tests {
      use super::*;
  
      /// Every batched entry point on backend `S` against one state at a time: whole groups and a remainder.
@@ -244,7 +244,7 @@ index e99148e23f..e87d7ff768 100644
          let name = core::any::type_name::<S>();
          let w = MAX_WIDTH as u64;
          let template: [u64; STATE_LANES] = core::array::from_fn(|i| (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-@@ -903,4 +938,104 @@ mod tests {
+@@ -861,4 +896,104 @@ mod tests {
              }
          }
      }

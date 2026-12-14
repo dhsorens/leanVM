@@ -1,4 +1,4 @@
-Gap: `hash.rs`'s loops over `as_chunks`, `as_chunks_mut` and `iter_mut().zip(..)` (`keccak_f`, `xor_block`, `keccak_hash`, `Digest::words`, `Digest::from_halves`) - the hax Lean library has no `as_chunks`, no `as_chunks_mut` and no `Iterator` for `IterMut`, so Lean rejects the translation
+Gap: `hash.rs`'s loops over `as_chunks`, `as_chunks_mut` and `iter_mut().zip(..)` (`keccak_f`, `xor_block`, `keccak_hash`, `Digest::words`) - the hax Lean library has no `as_chunks`, no `as_chunks_mut` and no `Iterator` for `IterMut`, so Lean rejects the translation
 The verifier's own Keccak, by index.
 `keccak_f`: the column parities `c` and θ's `d` are filled by loops over `x < 5`, where the source
 has `array::from_fn`; θ is `a[i] ^= d[i % 5]` over the 25 lanes, where it went row by row; χ is
@@ -8,20 +8,19 @@ the same lanes of row `i / 5`. ρ, π and ι are untouched.
 where the zip stopped.
 `keccak_hash`: block `k` is `data[k * RATE..(k + 1) * RATE]` for `k < data.len() / RATE` and the
 tail is the rest, which is `as_chunks::<RATE>()`; the digest is lanes 0 to 3, little endian.
-`Digest::words` and `Digest::from_halves`: word `i` is bytes `8i..8i + 8`.
-Checked against the tool for `keccak_hash`'s digest, `words` and `from_halves`; the hunks of
+`Digest::words`: word `i` is bytes `8i..8i + 8`.
+Checked against the tool for `keccak_hash`'s digest and `words`; the hunks of
 `keccak_f` and `xor_block` no longer come out alone, patch 05 having changed `xor_block` again.
 Tests: hash::tests::matches_reference_vectors, `keccak_hash` against known digests, which goes
-through `keccak_f` and `xor_block` (no direct test of either, nor of `words` or `from_halves`);
+through `keccak_f` and `xor_block` (no direct test of either, nor of `words`);
 `-p stable_lean_vm_core --test verifiers`.
 mutation: `keccak_f`'s θ column shifted (`d[(i + 1) % 5]`) -> both fail; χ's row offset dropped ->
 both fail; `xor_block` skipping lane 0 -> both fail; `keccak_hash` one block short -> both fail;
 its digest from lanes 1 to 4 -> both fail; `Digest::words` big endian -> the real-proof suite
-fails, NOT caught by `cargo test -p verifier`; `Digest::from_halves` with its words reversed ->
-the same: caught by the real-proof suite only.
+fails, NOT caught by `cargo test -p verifier`.
 
 diff --git a/crates/verifier/src/hash.rs b/crates/verifier/src/hash.rs
-index ede5158739..4733cfadce 100644
+index ea3ecdb20b..acb16978c7 100644
 --- a/crates/verifier/src/hash.rs
 +++ b/crates/verifier/src/hash.rs
 @@ -49,27 +49,32 @@ pub const KECCAK_PI: [usize; STATE_LANES] = {
@@ -102,21 +101,4 @@ index ede5158739..4733cfadce 100644
 +        std::array::from_fn(|i| u64::from_le_bytes(self.0[8 * i..8 * i + 8].try_into().unwrap()))
      }
  
-     /// Its two 128-bit halves, the one form a digest travels in.
-@@ -113,13 +119,9 @@ impl Digest {
- 
-     pub fn from_halves(low: E, high: E) -> Self {
-         let mut value = [0u8; 32];
--        for (bytes, word) in value
--            .as_chunks_mut()
--            .0
--            .iter_mut()
--            .zip([low.c0, low.c1, high.c0, high.c1])
--        {
--            *bytes = word.to_le_bytes();
-+        let words = [low.c0, low.c1, high.c0, high.c1];
-+        for i in 0..4 {
-+            value[8 * i..8 * i + 8].copy_from_slice(&words[i].to_le_bytes());
-         }
-         Self(value)
-     }
+     /// Its two 128-bit halves, each a scalar with a zero top limb: the form the transcript observes it in.

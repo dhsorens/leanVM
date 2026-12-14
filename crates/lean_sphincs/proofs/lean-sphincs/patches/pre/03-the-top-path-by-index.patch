@@ -1,0 +1,63 @@
+Gap: `TopTree::path`'s `kept.iter_mut().enumerate()` over the first half of `path.split_at_mut(KEPT_HEIGHT)` - the hax Lean library has no `Iterator` for `IterMut`, and the scenario cannot leave this `path` opaque without `LeanSphincsSignature::path`, which `verify` calls: the one pattern found to reach an inherent method, `crate::scheme::_::path`, names both
+The signer's path from a kept top leaf goes by index: node `z` of the path is
+`self.kept[z][(leaf >> z) ^ 1]` for `z < KEPT_HEIGHT`, and the surrogates are copied to
+`path[KEPT_HEIGHT..]`, the two halves `split_at_mut` gives. The assertion that the leaf is kept is
+untouched. Signing only: nothing `verify` calls changes.
+Tests: top_path_by_index_matches_the_source, under `std`, against the loop copied from the source,
+over a made-up tree whose nodes all differ, at seven kept leaves with a left and a right child on
+every kept level.
+mutation: the first level skipped (`1..KEPT_HEIGHT`) -> it fails; the node itself for its sibling
+(no `^ 1`) -> it fails; every surrogate the first -> it fails.
+
+diff --git a/crates/lean_sphincs/src/scheme.rs b/crates/lean_sphincs/src/scheme.rs
+index 7179b7597e..5eafc1c7d1 100644
+--- a/crates/lean_sphincs/src/scheme.rs
++++ b/crates/lean_sphincs/src/scheme.rs
+@@ -296,11 +296,10 @@ impl TopTree {
+     pub fn path(&self, leaf: u32) -> [Digest; LAYER_HEIGHTS[LAYERS - 1]] {
+         assert!(leaf >> KEPT_HEIGHT == 0, "a kept top leaf");
+         let mut path = [[0; N]; LAYER_HEIGHTS[LAYERS - 1]];
+-        let (kept, surrogates) = path.split_at_mut(KEPT_HEIGHT);
+-        for (z, node) in kept.iter_mut().enumerate() {
+-            *node = self.kept[z][(leaf as usize >> z) ^ 1];
++        for z in 0..KEPT_HEIGHT {
++            path[z] = self.kept[z][(leaf as usize >> z) ^ 1];
+         }
+-        surrogates.copy_from_slice(&self.surrogates);
++        path[KEPT_HEIGHT..].copy_from_slice(&self.surrogates);
+         path
+     }
+ }
+@@ -729,4 +728,32 @@ mod tests {
+             assert_eq!(layers, [path_layer(node)], "node {node}");
+         }
+     }
++
++    /// `TopTree::path` by index against the source's, over a made-up tree whose nodes all differ: at kept leaves with
++    /// a left and a right child on every kept level.
++    #[cfg(feature = "std")]
++    #[test]
++    fn top_path_by_index_matches_the_source() {
++        let digest = |x: usize| -> Digest {
++            let word = (x as u128 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060).to_le_bytes();
++            core::array::from_fn(|k| word[k % 16] ^ k as u8)
++        };
++        let top = TopTree {
++            kept: (0..=KEPT_HEIGHT)
++                .map(|z| (0..1 << (KEPT_HEIGHT - z)).map(|j| digest(z << 16 | j)).collect())
++                .collect(),
++            surrogates: core::array::from_fn(|j| digest(1 << 24 | j)),
++            root: digest(1 << 25),
++        };
++        let last = (1u32 << KEPT_HEIGHT) - 1;
++        for leaf in [0, 1, 2, 0x155, 0x2aa, last - 1, last] {
++            let mut want = [[0; N]; LAYER_HEIGHTS[LAYERS - 1]];
++            let (kept, surrogates) = want.split_at_mut(KEPT_HEIGHT);
++            for (z, node) in kept.iter_mut().enumerate() {
++                *node = top.kept[z][(leaf as usize >> z) ^ 1];
++            }
++            surrogates.copy_from_slice(&top.surrogates);
++            assert_eq!(top.path(leaf), want, "leaf {leaf}");
++        }
++    }
+ }

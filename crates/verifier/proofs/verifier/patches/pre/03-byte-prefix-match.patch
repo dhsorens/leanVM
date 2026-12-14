@@ -7,10 +7,10 @@ builds the layout through it; `-p stable_lean_vm_core --test verifiers`.
 mutation: the prefix `b"cnx"`, so that no column counts -> both fail.
 
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index efb01b52c5..0f4ce0bf95 100644
+index 14294af324..6540944050 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -222,7 +222,7 @@ impl Table {
+@@ -253,7 +253,7 @@ impl Table {
      fn count_columns(&self) -> Vec<usize> {
          let mut columns = Vec::new();
          for i in 0..self.width() {

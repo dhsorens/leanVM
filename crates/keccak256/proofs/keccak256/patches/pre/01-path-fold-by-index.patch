@@ -1,20 +1,20 @@
-Gap: `path_fold`'s `path.iter().enumerate().fold(leaf, |current, (z, &sibling)| ..)` - Aeneas translates the closure, which captures the `FnMut` visitor, into `call_once` and `call_mut` instances Lean rejects (type mismatch: they return the closure's state where the trait has none)
+Gap: `path_fold`'s `path.iter().enumerate().fold(leaf, |current, (z, &sibling)| ..)` - the hax Lean library has no `fold` on `Enumerate`, and Aeneas translates the closure, which captures the caller's `node`, into `call_once` and `call_mut` instances
 The fold over the path is a loop over its indices, `current` the accumulator. Level `z` takes
-`path[z]`, puts the running node left or right of it by bit `z` of `e`, shows the pair to `visit`
-and hashes it with `node(z + 1, (e >> z) >> 1, ..)`: the fold's calls, in the fold's order, so the
-root is the same and `visit` sees the same pairs.
+`path[z]`, puts the running node left or right of it by bit `z` of `e`, and hashes the pair with
+`node(z + 1, (e >> z) >> 1, ..)`: the fold's calls, in the fold's order, so the root is the same.
 Tests: path_fold_by_index_matches_the_fold, against the fold copied from the source: the root and
-every pair shown, at heights 0 to 11, at indices with both values of every bit the path reads, under
-a `node` that tells apart the height, the index and the order of the children.
-mutation: children swapped (`== 0` -> `!= 0`) -> it fails; node index `e >> z` -> it fails; the
-`visit` call dropped -> it fails.
+every call of `node` (height, index and pair), at heights 0 to 11, at indices with both values of
+every bit the path reads, under a `node` that tells apart the height, the index and the order of the
+children.
+mutation: children swapped (`== 0` -> `!= 0`) -> it fails; node index `e >> z` -> it fails; node
+height `z` for `z + 1` -> it fails.
 
 diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
-index 0c5a79f10c..4c7570580d 100644
+index ebcd1985b1..26ec2fe739 100644
 --- a/crates/keccak256/src/lib.rs
 +++ b/crates/keccak256/src/lib.rs
-@@ -213,7 +213,9 @@ pub fn path_fold<const N: usize>(
-     mut visit: impl FnMut(&[[u8; N]; 2]),
+@@ -311,7 +311,9 @@ pub fn path_fold<const N: usize>(
+     path: &[[u8; N]],
      node: impl Fn(usize, usize, &[[u8; N]; 2]) -> [u8; N],
  ) -> [u8; N] {
 -    path.iter().enumerate().fold(leaf, |current, (z, &sibling)| {
@@ -24,9 +24,9 @@ index 0c5a79f10c..4c7570580d 100644
          // Bit `z` of `e` says whether the node is the right child.
          let children = if (e >> z) & 1 == 0 {
              [current, sibling]
-@@ -222,8 +224,9 @@ pub fn path_fold<const N: usize>(
+@@ -319,8 +321,9 @@ pub fn path_fold<const N: usize>(
+             [sibling, current]
          };
-         visit(&children);
          // Two shifts: `z + 1` can be the width of `e`.
 -        node(z + 1, (e >> z) >> 1, &children)
 -    })
@@ -36,8 +36,8 @@ index 0c5a79f10c..4c7570580d 100644
  }
  
  /// Keccak-256 of `data`, Ethereum's `keccak256`: FIPS 202's sponge over Keccak-f\[1600\] with
-@@ -422,4 +425,62 @@ mod tests {
-         );
+@@ -529,4 +532,65 @@ mod tests {
+         let top = path_fold(usize::MAX.to_le_bytes(), usize::MAX, &path, |_, j, _| j.to_le_bytes());
          assert_eq!(usize::from_le_bytes(top), 0);
      }
 +
@@ -67,7 +67,6 @@ index 0c5a79f10c..4c7570580d 100644
 +        leaf: [u8; N],
 +        e: usize,
 +        path: &[[u8; N]],
-+        mut visit: impl FnMut(&[[u8; N]; 2]),
 +        node: impl Fn(usize, usize, &[[u8; N]; 2]) -> [u8; N],
 +    ) -> [u8; N] {
 +        path.iter().enumerate().fold(leaf, |current, (z, &sibling)| {
@@ -76,25 +75,29 @@ index 0c5a79f10c..4c7570580d 100644
 +            } else {
 +                [sibling, current]
 +            };
-+            visit(&children);
 +            // Two shifts: `z + 1` can be the width of `e`.
 +            node(z + 1, (e >> z) >> 1, &children)
 +        })
 +    }
 +
-+    /// `path_fold` by index against the fold it replaces: the same root, and the same children shown in the same
++    /// `path_fold` by index against the fold it replaces: the same root, and the same calls of `node` in the same
 +    /// order, at every height from none up and with a left and a right child at every level.
 +    #[test]
 +    fn path_fold_by_index_matches_the_fold() {
++        use core::cell::RefCell;
 +        for height in [0, 1, 2, 3, 8, 11] {
 +            let (leaf, path) = leaf_and_path(height);
 +            for e in indices(height) {
-+                let (mut got_seen, mut want_seen) = (vec![], vec![]);
-+                let got = path_fold(leaf, e, &path, |pair| got_seen.push(*pair), mix);
-+                let want = path_fold_as_a_fold(leaf, e, &path, |pair| want_seen.push(*pair), mix);
++                let (got_seen, want_seen) = (RefCell::new(vec![]), RefCell::new(vec![]));
++                let watched = |seen: &RefCell<Vec<_>>, z, j, pair: &[[u8; 8]; 2]| {
++                    seen.borrow_mut().push((z, j, *pair));
++                    mix(z, j, pair)
++                };
++                let got = path_fold(leaf, e, &path, |z, j, pair| watched(&got_seen, z, j, pair));
++                let want = path_fold_as_a_fold(leaf, e, &path, |z, j, pair| watched(&want_seen, z, j, pair));
 +                assert_eq!(got, want, "height {height}, index {e}");
 +                assert_eq!(got_seen, want_seen, "height {height}, index {e}");
-+                assert_eq!(got_seen.len(), height);
++                assert_eq!(got_seen.borrow().len(), height);
 +            }
 +        }
 +    }

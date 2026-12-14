@@ -11,10 +11,10 @@ mutation: the opcode test flipped (`!=`) -> the real-proof suite fails. NOT caug
 `cargo test -p verifier`.
 
 diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
-index f02a490538..c10acbc674 100644
+index e0421de691..2480ecce43 100644
 --- a/crates/verifier/src/bus.rs
 +++ b/crates/verifier/src/bus.rs
-@@ -294,7 +294,7 @@ pub fn table_sumcheck(
+@@ -303,7 +303,7 @@ pub fn table_sumcheck(
              let n_constraints = table.n_constraints();
              let summand = dot(
                  &constraint_powers[cursor..cursor + n_constraints],
@@ -24,10 +24,10 @@ index f02a490538..c10acbc674 100644
              let form_values: Vec<E> = forms.iter().map(|form| form.evaluate(evaluations)).collect();
              terminal += weight * (summand + dot(form_powers, &form_values));
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index a07f9c8163..efb01b52c5 100644
+index 5203543559..14294af324 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -200,12 +200,19 @@ pub struct Table {
+@@ -231,12 +231,19 @@ pub struct Table {
      pub columns: Vec<String>,
      pub padding: Vec<E>, // the row a padding row holds
      pub flushes: Flushes,
@@ -49,7 +49,7 @@ index a07f9c8163..efb01b52c5 100644
      }
  
      pub fn width(&self) -> usize {
-@@ -476,15 +483,14 @@ fn keccak_columns() -> Vec<String> {
+@@ -682,15 +689,14 @@ fn keccak_columns() -> Vec<String> {
  }
  
  pub fn tables() -> Vec<Table> {
@@ -64,11 +64,11 @@ index a07f9c8163..efb01b52c5 100644
      let named = |columns: &[&str]| columns.iter().map(|name| name.to_string()).collect();
 -    let mut keccak = table(OP_KECCAK, keccak_columns(), flushes_keccak(), |_| vec![]);
 +    let mut keccak = table(OP_KECCAK, keccak_columns(), flushes_keccak());
-     // A padding row is zero, but for KECCAK's output lanes: a padding row permutes zeros.
+     // A padding row is zero, but for KECCAK's output words: a padding row permutes zeros.
      let mut output = [0; STATE_LANES];
      keccak_f(&mut output);
-@@ -492,11 +498,11 @@ pub fn tables() -> Vec<Table> {
-         *padding = E::new(lane, 0);
+@@ -701,11 +707,11 @@ pub fn tables() -> Vec<Table> {
+         *padding = E::new(word, 0, 0);
      }
      vec![
 -        table(OP_XOR, named(ARITH_COLUMNS), flushes_arith(OP_XOR, false), |_| vec![]),

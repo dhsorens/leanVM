@@ -1,0 +1,56 @@
+Gap: `hash_from_state`'s `data.as_chunks::<RATE>()` and its loop over the blocks - the hax Lean library has no `as_chunks`
+`hash`, which leanXMSS's and leanSPHINCS's message digests call, is `hash_from_state` from the zero
+state. Block `k` is `data[k * RATE..(k + 1) * RATE]` for `k < data.len() / RATE`, and the tail is
+the rest, `data[(data.len() / RATE) * RATE..]`: what `as_chunks::<RATE>()` gives. Each block is
+absorbed as before, then the padded tail.
+Tests: hash_from_state_by_index_matches_the_chunks, against the loop over `as_chunks` copied from
+the source: from the zero state, the all-ones state and states whose lanes all differ, at every
+length up to three blocks and one, and around five blocks. matches_ethereum_keccak256 covers it
+through `hash`, against the `sha3` crate.
+mutation: the first block skipped (`1..blocks`) -> it fails; the tail from another offset -> it
+fails; every block the first (`data[..RATE]`) -> it fails.
+
+diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
+index 141084aa27..c66898a01d 100644
+--- a/crates/keccak256/src/lib.rs
++++ b/crates/keccak256/src/lib.rs
+@@ -369,11 +369,12 @@ pub fn zero_prefix_state(n_blocks: usize) -> [u64; STATE_LANES] {
+ /// rest of the message.
+ fn hash_from_state(data: &[u8], state: &[u64; STATE_LANES]) -> [u8; OUT_LEN] {
+     let mut state = *state;
+-    let (blocks, tail) = data.as_chunks::<RATE>();
+-    for block in blocks {
+-        absorb(&mut state, &block_of(block));
++    let blocks = data.len() / RATE;
++    for k in 0..blocks {
++        let block: [u8; RATE] = data[k * RATE..(k + 1) * RATE].try_into().unwrap();
++        absorb(&mut state, &block_of(&block));
+     }
+-    absorb(&mut state, &final_block(tail, PAD_FIRST));
++    absorb(&mut state, &final_block(&data[blocks * RATE..], PAD_FIRST));
+     digest_of(&state)
+ }
+ 
+@@ -635,4 +636,22 @@ mod tests {
+             assert_eq!(digest_of(&state), want);
+         }
+     }
++
++    /// `hash_from_state` by index against the chunks it replaces: from the zero state and from states whose lanes all
++    /// differ, at lengths on both sides of every block boundary up to three blocks.
++    #[test]
++    fn hash_from_state_by_index_matches_the_chunks() {
++        for start in states() {
++            for n in (0..3 * RATE + 2).chain([5 * RATE - 1, 5 * RATE]) {
++                let data = pattern(n);
++                let mut state = start;
++                let (blocks, tail) = data.as_chunks::<RATE>();
++                for block in blocks {
++                    absorb(&mut state, &block_of(block));
++                }
++                absorb(&mut state, &final_block(tail, PAD_FIRST));
++                assert_eq!(hash_from_state(&data, &start), digest_of(&state), "{n} bytes");
++            }
++        }
++    }
+ }

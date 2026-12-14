@@ -6,8 +6,9 @@ their bodies are ignored; `instance_weights` is translated, but to a shift by a 
 `copied().chain(..).collect()` gave.
 `instance_weights`: `filter(bit set).map(powers[b])` summed is `map(bit set ? powers[b] : ZERO)`
 summed: the terms left out are zeros.
-`Table::count_columns`: returns the `Vec` of the indices the `filter` kept, in order, and
-`table_bus_blocks`, its one caller, iterates that.
+`Table::count_columns`: returns the `Vec` of the indices the `filter` kept, in order;
+`table_bus_blocks` iterates that, and `block_kappa_sources` takes its length where it took the
+iterator's count.
 `qkeccak_slot`: on `0..QKECCAK_SPARE`, which starts at 0, `position` is `find`: the index is the
 element.
 Tests: no test calls these directly, and `cargo test -p verifier` does not tell a wrong one
@@ -20,10 +21,10 @@ mutation: `bus_block_sizes` pushing `log_rows + 1` -> the real-proof suite fails
 the four.
 
 diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
-index bff59061cc..f02a490538 100644
+index 8c21a1e4da..e0421de691 100644
 --- a/crates/verifier/src/bus.rs
 +++ b/crates/verifier/src/bus.rs
-@@ -84,11 +84,11 @@ pub(crate) fn framework_log_rows(log_memory: usize, log_bytecode: usize) -> [usi
+@@ -70,11 +70,11 @@ pub(crate) fn framework_log_rows(log_memory: usize, log_bytecode: usize) -> [usi
  }
  
  pub(crate) fn bus_block_sizes(framework_log_rows: &[usize], blocks: &[BusBlock]) -> Vec<usize> {
@@ -41,10 +42,10 @@ index bff59061cc..f02a490538 100644
  
  fn bus_layout(framework_log_rows: &[usize], blocks: &[BusBlock]) -> BusLayout {
 diff --git a/crates/verifier/src/keccak.rs b/crates/verifier/src/keccak.rs
-index 7962f2876b..67ec9509f6 100644
+index 851a303ca5..7375349673 100644
 --- a/crates/verifier/src/keccak.rs
 +++ b/crates/verifier/src/keccak.rs
-@@ -115,7 +115,7 @@ fn instance_weights(s: E) -> Vec<E> {
+@@ -317,7 +317,7 @@ fn instance_weights(s: E) -> Vec<E> {
      }
      RMFE_EMBED
          .iter()
@@ -54,10 +55,10 @@ index 7962f2876b..67ec9509f6 100644
  }
  
 diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
-index 77a5fb5fa1..a07f9c8163 100644
+index 27d5cd6e6b..5203543559 100644
 --- a/crates/verifier/src/layout.rs
 +++ b/crates/verifier/src/layout.rs
-@@ -212,8 +212,14 @@ impl Table {
+@@ -243,8 +243,14 @@ impl Table {
          self.columns.len()
      }
  
@@ -74,8 +75,8 @@ index 77a5fb5fa1..a07f9c8163 100644
      }
  }
  
-@@ -452,7 +458,7 @@ pub const _ASSERT_36144350: () = {
- /// there rather than a block of zeros and a block of its own.
+@@ -628,7 +634,7 @@ pub const _ASSERT_36144350: () = {
+ /// So the stack carries those columns there rather than a block of zeros and a block of its own.
  pub fn qkeccak_slot(column: usize) -> Option<usize> {
      let local = column.checked_sub(GLOBAL_COLUMN_BASES[OP_KECCAK])?;
 -    if let Some(k) = (0..QKECCAK_SPARE).find(|&k| spare_local(k) == local) {
@@ -83,7 +84,7 @@ index 77a5fb5fa1..a07f9c8163 100644
          return Some(QKECCAK_SLOTS + k);
      }
      (KECCAK_IN..KECCAK_OUT).contains(&local).then(|| local - KECCAK_IN)
-@@ -545,7 +551,12 @@ fn table_bus_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &
+@@ -757,7 +763,12 @@ fn table_bus_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &
          };
          push.extend(table.flushes.push.iter().map(block));
          pull.extend(table.flushes.pull.iter().map(block));
@@ -96,4 +97,13 @@ index 77a5fb5fa1..a07f9c8163 100644
 +        );
      }
      [push, pull, count]
+ }
+@@ -863,7 +874,7 @@ pub fn block_kappa_sources(log_bytecode: usize) -> Vec<(usize, usize)> {
+         let source = (2 + table.opcode, 0);
+         push.extend(std::iter::repeat_n(source, table.flushes.push.len()));
+         pull.extend(std::iter::repeat_n(source, table.flushes.pull.len()));
+-        count.extend(std::iter::repeat_n(source, table.count_columns().count()));
++        count.extend(std::iter::repeat_n(source, table.count_columns().len()));
+     }
+     [push, pull, count].concat()
  }
