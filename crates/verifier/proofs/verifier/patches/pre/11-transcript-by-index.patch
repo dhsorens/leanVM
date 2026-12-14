@@ -1,0 +1,578 @@
+Gap: the transcript's closures and adapters: `Sponge::sample`'s `unwrap_or_else(|| ..)`, `samples`' and `next_scalars`' `(0..count).map(|_| self..).collect()`, `sumcheck_round_poly`'s `iter().sum()` and `concat`, and `merkle`'s `sort_unstable`, `dedup`, `as_chunks`, `peekable`, `next_if`, `chunks`, `all` and `binary_search_by_key` - Lean rejects the first (the closure's `FnOnce` gives back its state, which `unwrap_or_else` does not take), and Aeneas fails on the others: it cannot end the borrow of `self` the closures hold, the scenario excludes the `Sum` impls, and `merkle` hits an internal error at `next_if`
+`Sponge::sample`: a `match` on `self.ground.take()`, whose `None` arm is the closure's body.
+`samples`: a loop that pushes `count` samples, in order.
+`next_scalars`: a loop that pushes `count` scalars and returns at the first that fails, as
+`collect` into a `Result` does: no scalar is read after the failing one.
+`sumcheck_round_poly`: `sum`, added here, adds the tail to zero in order, which is `Sum for E`'s
+fold; the polynomial is its head, then the tail appended, which is the `concat`.
+`merkle` is the same steps, each over indices, in functions added here, because Aeneas takes no
+`return` (a `?`) in a function that has a loop inside a loop, nor after one:
+`distinct_ascending` inserts each query before the first position above it unless it is there,
+which leaves what `sort_unstable` then `dedup` leave, the distinct queries in ascending order.
+`merkle_leaf` reads one row from the back and appends its words, word `i` bytes `8i..8i + 8`
+little endian, to the zeros; the row has `8 * row_words` bytes, so those are `as_chunks`' chunks.
+`merkle_leaves` does that for each position, in order.
+`merkle_level` walks the nodes by index: a node's sibling is the next node where that one's index
+is the node's with its low bit flipped, which is `next_if`, and is read from the back otherwise;
+the pair is pushed left child first.
+`parents` hashes pairs `2j`, `2j + 1` of a level, whose length is even, which are `chunks(2)`.
+`merkle_levels` is the loop over the height. The root check is a flag every node clears that is
+not the root, which is `all`.
+`position` finds a node by a scan where the source has a binary search: the nodes hold each index
+once, and both panic if it is absent. `merkle_path` builds one query's path with it.
+Not a mechanical rewrite: `merkle`, which is restructured into those functions.
+Tests, all added here, each against the source's code copied into the test module
+(`sample_source`, `samples_source`, `next_scalars_source`, `sumcheck_round_poly_source`,
+`merkle_source`), comparing the result and the whole state of the transcript after it:
+transcript::tests::samples_by_loop_match_the_source (a challenge a grind left and one drawn; runs
+of none, one and several); transcript::tests::next_scalars_by_loop_match_the_source (none,
+several, and a proof ending within a scalar); transcript::tests::round_poly_by_push_matches_the_source
+(both forms, counts 2 to 6, and a proof too short);
+transcript::tests::merkle_by_index_matches_the_source (heights 0 to 4, queries in any order,
+repeated and none, three row shapes; honest, short and long openings, checked against the right
+root and a wrong one, and replayed). `position` and the other added functions are reached
+through `merkle` only.
+mutation, each caught by the test named for its item, and by the real-proof suite
+(`-p stable_lean_vm_core --test verifiers`) unless said: `Sponge::sample` without its `duplex` ->
+it fails; `samples` one short -> it fails; `next_scalars` one short -> it fails; `sum` from one ->
+it fails; the polynomial's first two coefficients swapped -> it fails; the second form without
+its `eq_factor` -> it fails; `distinct_ascending` keeping repeats (`<=`) -> it fails; `merkle_leaf`
+big endian -> it fails; `merkle_level` never taking the next node as the sibling -> it fails; its
+pair right child first -> it fails; `parents` at the children's index -> it fails; the root check
+dropped -> it fails, and of the real-proof suite a_flipped_bit_anywhere_fails alone;
+`merkle_path` taking the node where its sibling goes -> it fails, NOT caught by the real-proof
+suite, which reads no path.
+
+diff --git a/crates/verifier/src/transcript.rs b/crates/verifier/src/transcript.rs
+index 1704b47fc9..ad97a03472 100644
+--- a/crates/verifier/src/transcript.rs
++++ b/crates/verifier/src/transcript.rs
+@@ -70,10 +70,13 @@ impl Sponge {
+     }
+ 
+     pub fn sample(&mut self) -> E {
+-        self.ground.take().unwrap_or_else(|| {
+-            self.duplex();
+-            self.challenge()
+-        })
++        match self.ground.take() {
++            Some(challenge) => challenge,
++            None => {
++                self.duplex();
++                self.challenge()
++            }
++        }
+     }
+ 
+     /// The challenge a permutation's output gives: its first two cells as words, `cell_0 + y^2 cell_1`, that is
+@@ -140,7 +143,11 @@ impl<'a> Transcript<'a> {
+     }
+ 
+     pub fn samples(&mut self, count: usize) -> Vec<E> {
+-        (0..count).map(|_| self.sample()).collect()
++        let mut samples = Vec::with_capacity(count);
++        for _ in 0..count {
++            samples.push(self.sample());
++        }
++        samples
+     }
+ 
+     fn bytes<const N: usize>(&mut self) -> Result<[u8; N], VerifierError> {
+@@ -185,7 +192,11 @@ impl<'a> Transcript<'a> {
+     }
+ 
+     pub fn next_scalars(&mut self, count: usize) -> Result<Vec<E>, VerifierError> {
+-        (0..count).map(|_| self.next_scalar()).collect()
++        let mut scalars = Vec::new();
++        for _ in 0..count {
++            scalars.push(self.next_scalar()?);
++        }
++        Ok(scalars)
+     }
+ 
+     /// The nonce is absorbed with its own tag, and the permutation that draws the next challenge must leave its fourth
+@@ -203,6 +214,71 @@ impl<'a> Transcript<'a> {
+         Ok(())
+     }
+ 
++    /// A leaf of an opening: `leaf_words - row_words` zeros, then the row the proof carries, its words little-endian.
++    fn merkle_leaf(&mut self, row_words: usize, leaf_words: usize) -> Result<Vec<K>, VerifierError> {
++        let mut leaf = vec![K::ZERO; leaf_words - row_words];
++        let row = self.back(8 * row_words)?;
++        for word in 0..row_words {
++            leaf.push(K(u64::from_le_bytes(row[8 * word..8 * word + 8].try_into().unwrap())));
++        }
++        Ok(leaf)
++    }
++
++    /// The leaves of an opening at `positions`, in their order.
++    fn merkle_leaves(
++        &mut self,
++        positions: &[u64],
++        row_words: usize,
++        leaf_words: usize,
++    ) -> Result<Vec<(u64, Vec<K>)>, VerifierError> {
++        let mut leaves = Vec::with_capacity(positions.len());
++        for &position in positions {
++            leaves.push((position, self.merkle_leaf(row_words, leaf_words)?));
++        }
++        Ok(leaves)
++    }
++
++    /// The `height` levels above `nodes`, bottom first, and the nodes above the last.
++    #[expect(clippy::type_complexity, reason = "the nodes and the levels, once")]
++    fn merkle_levels(
++        &mut self,
++        mut nodes: Vec<(u64, Digest)>,
++        height: usize,
++    ) -> Result<(Vec<(u64, Digest)>, Vec<Vec<(u64, Digest)>>), VerifierError> {
++        let mut levels = Vec::with_capacity(height);
++        for _ in 0..height {
++            let level = self.merkle_level(&nodes)?;
++            nodes = parents(&level);
++            levels.push(level);
++        }
++        Ok((nodes, levels))
++    }
++
++    /// One level of an opening: each node beside its sibling, the left one first. The sibling is the next node where
++    /// that is it, and is read from the proof otherwise.
++    fn merkle_level(&mut self, nodes: &[(u64, Digest)]) -> Result<Vec<(u64, Digest)>, VerifierError> {
++        let mut level = Vec::with_capacity(2 * nodes.len());
++        let mut at = 0;
++        while at < nodes.len() {
++            let (index, node) = nodes[at];
++            at += 1;
++            let sibling = if at < nodes.len() && nodes[at].0 == index ^ 1 {
++                at += 1;
++                nodes[at - 1].1
++            } else {
++                Digest(self.back(32)?.try_into().unwrap())
++            };
++            if index % 2 == 0 {
++                level.push((index, node));
++                level.push((index ^ 1, sibling));
++            } else {
++                level.push((index ^ 1, sibling));
++                level.push((index, node));
++            }
++        }
++        Ok(level)
++    }
++
+     /// The leaves at `queries` in a tree of `2^height` leaves, authenticated against `root`: each leaf is
+     /// `leaf_words - row_words` zeros, then the row the proof carries. A replay hashes too, to record the paths. Every
+     /// query is below `2^height`, as sampling makes it: a larger one would open the leaf at its residue.
+@@ -214,54 +290,28 @@ impl<'a> Transcript<'a> {
+         row_words: usize,
+         leaf_words: usize,
+     ) -> Result<Vec<Vec<K>>, VerifierError> {
+-        let mut positions = queries.to_vec();
+-        positions.sort_unstable();
+-        positions.dedup();
+-        let mut leaves = Vec::with_capacity(positions.len());
+-        for position in positions {
+-            let mut leaf = vec![K::ZERO; leaf_words - row_words];
+-            let (row, _) = self.back(8 * row_words)?.as_chunks();
+-            leaf.extend(row.iter().map(|&word| K(u64::from_le_bytes(word))));
+-            leaves.push((position, leaf));
+-        }
++        let positions = distinct_ascending(queries);
++        let leaves = self.merkle_leaves(&positions, row_words, leaf_words)?;
+         // Level by level, ascending, every node the paths climb through beside its sibling, read where no path gives it.
+-        let mut nodes: Vec<(u64, Digest)> = leaves.iter().map(|(q, leaf)| (*q, hash_leaf(leaf))).collect();
+-        let mut levels = Vec::with_capacity(height);
+-        for _ in 0..height {
+-            let mut level = Vec::with_capacity(2 * nodes.len());
+-            let mut rest = nodes.iter().copied().peekable();
+-            while let Some((index, node)) = rest.next() {
+-                let sibling = match rest.next_if(|&(next, _)| next == index ^ 1) {
+-                    Some((_, sibling)) => sibling,
+-                    None => Digest(self.back(32)?.try_into().unwrap()),
+-                };
+-                let pair = [(index, node), (index ^ 1, sibling)];
+-                level.extend(if index % 2 == 0 { pair } else { [pair[1], pair[0]] });
++        let mut nodes = Vec::with_capacity(leaves.len());
++        for at in 0..leaves.len() {
++            nodes.push((leaves[at].0, hash_leaf(&leaves[at].1)));
++        }
++        let (nodes, levels) = self.merkle_levels(nodes, height)?;
++        let mut all_root = true;
++        for at in 0..nodes.len() {
++            if nodes[at].1 != root {
++                all_root = false;
+             }
+-            nodes = level
+-                .chunks(2)
+-                .map(|pair| (pair[0].0 >> 1, hash_pair(&pair[0].1.0, &pair[1].1.0)))
+-                .collect();
+-            levels.push(level);
+         }
+-        require(
+-            !self.checked || nodes.iter().all(|&(_, node)| node == root),
+-            VerifierError::MerkleRootMismatch,
+-        )?;
+-        fn find<T>(nodes: &[(u64, T)], index: u64) -> &T {
+-            &nodes[nodes.binary_search_by_key(&index, |node| node.0).unwrap()].1
++        require(!self.checked || all_root, VerifierError::MerkleRootMismatch)?;
++        let mut paths: Vec<MerklePath> = Vec::with_capacity(queries.len());
++        let mut rows = Vec::with_capacity(queries.len());
++        for &query in queries {
++            let path = merkle_path(&leaves, &levels, query);
++            rows.push(path.leaf.clone());
++            paths.push(path);
+         }
+-        let path = |&query: &u64| MerklePath {
+-            leaf_index: query,
+-            leaf: find(&leaves, query).clone(),
+-            siblings: levels
+-                .iter()
+-                .enumerate()
+-                .map(|(level, nodes)| find(nodes, query >> level ^ 1).0)
+-                .collect(),
+-        };
+-        let paths: Vec<MerklePath> = queries.iter().map(path).collect();
+-        let rows = paths.iter().map(|path| path.leaf.clone()).collect();
+         self.read.openings.push(paths);
+         Ok(rows)
+     }
+@@ -278,12 +328,16 @@ impl<'a> Transcript<'a> {
+             None => {
+                 let constant = self.next_scalar()?;
+                 let tail = self.next_scalars(count - 2)?;
+-                [vec![constant, claim + tail.iter().sum()], tail].concat()
++                let mut poly = vec![constant, claim + sum(&tail)];
++                poly.extend_from_slice(&tail);
++                poly
+             }
+             // `(1 + r) q(0) + r q(1) == claim`. The transcript contains c1, c2, c3 ... (r := eq_factor)
+             Some(eq_factor) => {
+                 let tail = self.next_scalars(count - 1)?;
+-                [vec![claim + eq_factor * tail.iter().sum::<E>()], tail].concat()
++                let mut poly = vec![claim + eq_factor * sum(&tail)];
++                poly.extend_from_slice(&tail);
++                poly
+             }
+         })
+     }
+@@ -295,6 +349,63 @@ impl<'a> Transcript<'a> {
+     }
+ }
+ 
++/// The distinct queries, ascending: each goes before the first position above it, unless it is there.
++fn distinct_ascending(queries: &[u64]) -> Vec<u64> {
++    let mut positions: Vec<u64> = Vec::new();
++    for &query in queries {
++        let mut at = 0;
++        while at < positions.len() && positions[at] < query {
++            at += 1;
++        }
++        if at == positions.len() || positions[at] != query {
++            positions.insert(at, query);
++        }
++    }
++    positions
++}
++
++/// The whole path of `query`: its leaf, and at each level the sibling of the node above it.
++fn merkle_path(leaves: &[(u64, Vec<K>)], levels: &[Vec<(u64, Digest)>], query: u64) -> MerklePath {
++    let mut siblings = Vec::with_capacity(levels.len());
++    for level in 0..levels.len() {
++        siblings.push(levels[level][position(&levels[level], query >> level ^ 1)].1.0);
++    }
++    MerklePath {
++        leaf_index: query,
++        leaf: leaves[position(leaves, query)].1.clone(),
++        siblings,
++    }
++}
++
++/// The parents of a level's pairs, each at half its children's index.
++fn parents(level: &[(u64, Digest)]) -> Vec<(u64, Digest)> {
++    let mut parents = Vec::with_capacity(level.len() / 2);
++    for pair in 0..level.len() / 2 {
++        let (left, right) = (level[2 * pair], level[2 * pair + 1]);
++        parents.push((left.0 >> 1, hash_pair(&left.1.0, &right.1.0)));
++    }
++    parents
++}
++
++/// Where `index` is among the nodes, which hold it.
++fn position<T>(nodes: &[(u64, T)], index: u64) -> usize {
++    let mut at = 0;
++    while at < nodes.len() && nodes[at].0 != index {
++        at += 1;
++    }
++    assert!(at < nodes.len());
++    at
++}
++
++/// The sum of `values`, in order from zero.
++fn sum(values: &[E]) -> E {
++    let mut sum = E::ZERO;
++    for &value in values {
++        sum += value;
++    }
++    sum
++}
++
+ pub fn sumcheck(
+     transcript: &mut Transcript,
+     mut claim: E,
+@@ -388,4 +499,256 @@ mod tests {
+         assert_eq!(open(0), Ok(()));
+         assert_eq!(open(1), Err(VerifierError::MerkleRootMismatch));
+     }
++
++    /// The items the extraction reads by index, as the source has them.
++    impl Sponge {
++        fn sample_source(&mut self) -> E {
++            self.ground.take().unwrap_or_else(|| {
++                self.duplex();
++                self.challenge()
++            })
++        }
++    }
++
++    impl<'a> Transcript<'a> {
++        fn samples_source(&mut self, count: usize) -> Vec<E> {
++            (0..count).map(|_| self.sponge.sample_source()).collect()
++        }
++
++        fn next_scalars_source(&mut self, count: usize) -> Result<Vec<E>, VerifierError> {
++            (0..count).map(|_| self.next_scalar()).collect()
++        }
++
++        fn sumcheck_round_poly_source(
++            &mut self,
++            count: usize,
++            claim: E,
++            eq_factor: Option<E>,
++        ) -> Result<Vec<E>, VerifierError> {
++            Ok(match eq_factor {
++                None => {
++                    let constant = self.next_scalar()?;
++                    let tail = self.next_scalars_source(count - 2)?;
++                    [vec![constant, claim + tail.iter().sum()], tail].concat()
++                }
++                Some(eq_factor) => {
++                    let tail = self.next_scalars_source(count - 1)?;
++                    [vec![claim + eq_factor * tail.iter().sum::<E>()], tail].concat()
++                }
++            })
++        }
++
++        fn merkle_source(
++            &mut self,
++            root: Digest,
++            height: usize,
++            queries: &[u64],
++            row_words: usize,
++            leaf_words: usize,
++        ) -> Result<Vec<Vec<K>>, VerifierError> {
++            let mut positions = queries.to_vec();
++            positions.sort_unstable();
++            positions.dedup();
++            let mut leaves = Vec::with_capacity(positions.len());
++            for position in positions {
++                let mut leaf = vec![K::ZERO; leaf_words - row_words];
++                let (row, _) = self.back(8 * row_words)?.as_chunks();
++                leaf.extend(row.iter().map(|&word| K(u64::from_le_bytes(word))));
++                leaves.push((position, leaf));
++            }
++            let mut nodes: Vec<(u64, Digest)> = leaves.iter().map(|(q, leaf)| (*q, hash_leaf(leaf))).collect();
++            let mut levels = Vec::with_capacity(height);
++            for _ in 0..height {
++                let mut level = Vec::with_capacity(2 * nodes.len());
++                let mut rest = nodes.iter().copied().peekable();
++                while let Some((index, node)) = rest.next() {
++                    let sibling = match rest.next_if(|&(next, _)| next == index ^ 1) {
++                        Some((_, sibling)) => sibling,
++                        None => Digest(self.back(32)?.try_into().unwrap()),
++                    };
++                    let pair = [(index, node), (index ^ 1, sibling)];
++                    level.extend(if index % 2 == 0 { pair } else { [pair[1], pair[0]] });
++                }
++                nodes = level
++                    .chunks(2)
++                    .map(|pair| (pair[0].0 >> 1, hash_pair(&pair[0].1.0, &pair[1].1.0)))
++                    .collect();
++                levels.push(level);
++            }
++            require(
++                !self.checked || nodes.iter().all(|&(_, node)| node == root),
++                VerifierError::MerkleRootMismatch,
++            )?;
++            fn find<T>(nodes: &[(u64, T)], index: u64) -> &T {
++                &nodes[nodes.binary_search_by_key(&index, |node| node.0).unwrap()].1
++            }
++            let path = |&query: &u64| MerklePath {
++                leaf_index: query,
++                leaf: find(&leaves, query).clone(),
++                siblings: levels
++                    .iter()
++                    .enumerate()
++                    .map(|(level, nodes)| find(nodes, query >> level ^ 1).0)
++                    .collect(),
++            };
++            let paths: Vec<MerklePath> = queries.iter().map(path).collect();
++            let rows = paths.iter().map(|path| path.leaf.clone()).collect();
++            self.read.openings.push(paths);
++            Ok(rows)
++        }
++    }
++
++    /// Everything a transcript holds.
++    type State<'t> = (&'t [u8], &'t Read, [u64; STATE_LANES], [(E, u64); RATE_SCALARS], usize, Option<E>);
++
++    fn state<'t>(transcript: &'t Transcript) -> State<'t> {
++        let sponge = &transcript.sponge;
++        (
++            transcript.proof,
++            &transcript.read,
++            sponge.state,
++            sponge.pending,
++            sponge.n_pending,
++            sponge.ground,
++        )
++    }
++
++    fn random_bytes(seed: u64, length: usize) -> Vec<u8> {
++        let mut next = crate::field::xorshift(seed);
++        (0..length).map(|_| next() as u8).collect()
++    }
++
++    /// Two transcripts of one proof, the first for the extraction's form and the second for the source's.
++    fn two<'p>(proof: &'p [u8], checked: bool) -> (Transcript<'p>, Transcript<'p>) {
++        let new = || Transcript::new(proof, Digest([1; 32]), Digest([2; 32]), checked);
++        (new(), new())
++    }
++
++    /// `Sponge::sample` by a match and `samples` by a loop against the source's closures: a challenge a grind
++    /// left, one drawn by a permutation, and runs of none and of several.
++    #[test]
++    fn samples_by_loop_match_the_source() {
++        let proof = random_bytes(3, 24);
++        let (mut by_loop, mut source) = two(&proof, false);
++        by_loop.grind_check(5).unwrap();
++        source.grind_check(5).unwrap();
++        assert!(by_loop.sponge.ground.is_some());
++        for _ in 0..3 {
++            assert_eq!(by_loop.sample(), source.sponge.sample_source());
++            assert_eq!(state(&by_loop), state(&source));
++        }
++        for count in [0, 1, 6] {
++            assert_eq!(by_loop.samples(count), source.samples_source(count));
++            assert_eq!(state(&by_loop), state(&source));
++        }
++        by_loop.sponge.ground = Some(E::new(7, 8, 9));
++        source.sponge.ground = Some(E::new(7, 8, 9));
++        assert_eq!(by_loop.samples(3), source.samples_source(3));
++        assert_eq!(state(&by_loop), state(&source));
++    }
++
++    /// `next_scalars` by a loop against the source's `collect`: none, several, and a proof that ends within a
++    /// scalar, where both stop at the scalar that fails.
++    #[test]
++    fn next_scalars_by_loop_match_the_source() {
++        let proof = random_bytes(5, 24 * 5 + 16 + 7);
++        let (mut by_loop, mut source) = two(&proof, true);
++        for count in [0, 3, 4, 1] {
++            let scalars = by_loop.next_scalars(count);
++            assert_eq!(scalars, source.next_scalars_source(count));
++            assert_eq!(scalars.is_err(), count == 4 || count == 1);
++            assert_eq!(state(&by_loop), state(&source));
++        }
++    }
++
++    /// `sumcheck_round_poly` against the source's `sum` and `concat`: both forms of the round, at every count up
++    /// to 6, and on a proof too short.
++    #[test]
++    fn round_poly_by_push_matches_the_source() {
++        let proof = random_bytes(7, 24 * 100);
++        let (mut by_push, mut source) = two(&proof, true);
++        let mut next = crate::field::random_e(11);
++        for eq_factor in [None, Some(next()), None, Some(next())] {
++            for count in 2..=6 {
++                let claim = next();
++                let poly = by_push.sumcheck_round_poly(count, claim, eq_factor);
++                assert_eq!(poly, source.sumcheck_round_poly_source(count, claim, eq_factor));
++                assert_eq!(state(&by_push), state(&source));
++            }
++        }
++        // 40 scalars are left: every round after the first runs out.
++        let mut failed = 0;
++        for eq_factor in [None, Some(next())] {
++            for count in [20, 30, 30] {
++                let claim = next();
++                let poly = by_push.sumcheck_round_poly(count, claim, eq_factor);
++                assert_eq!(poly, source.sumcheck_round_poly_source(count, claim, eq_factor));
++                assert_eq!(state(&by_push), state(&source));
++                failed += usize::from(poly.is_err());
++            }
++        }
++        assert_eq!(failed, 5);
++    }
++
++    /// `merkle` by index against the source's, on openings of random bytes: trees of height 0 to 4, queries in any
++    /// order and repeated, rows of one to three words. A replay of any bytes rebuilds one root, the fold of each
++    /// path, so the bytes it read are an honest opening of that root. Both then run checked against that root
++    /// and against another, on the opening, on one a byte short and on one a byte long, and replay each.
++    #[test]
++    fn merkle_by_index_matches_the_source() {
++        let cases: [(usize, &[u64]); 12] = [
++            (0, &[0]),
++            (0, &[0, 0]),
++            (1, &[1]),
++            (1, &[1, 0, 1]),
++            (2, &[3, 1]),
++            (2, &[2, 3, 0, 1, 2]),
++            (3, &[5]),
++            (3, &[7, 0, 4, 4, 5]),
++            (3, &[6, 1, 2]),
++            (4, &[9, 8, 15, 0, 3, 9]),
++            (4, &[4, 11]),
++            (2, &[]),
++        ];
++        let mut opened = 0;
++        for (case, (height, queries)) in cases.into_iter().enumerate() {
++            for (row_words, leaf_words) in [(1, 1), (2, 3), (3, 3)] {
++                let bytes = random_bytes(17 + case as u64, 2048);
++                // What a replay reads, from the back: the opening.
++                let (mut replay, _) = two(&bytes, false);
++                let rows = replay
++                    .merkle_source(Digest([0; 32]), height, queries, row_words, leaf_words)
++                    .unwrap();
++                assert_eq!(rows.len(), queries.len());
++                let opening = &bytes[replay.proof.len()..];
++                let root = match replay.read.openings[0].first() {
++                    None => Digest([3; 32]),
++                    Some(path) => {
++                        let mut node = hash_leaf(&path.leaf);
++                        for (level, sibling) in path.siblings.iter().enumerate() {
++                            node = if path.leaf_index >> level & 1 == 0 {
++                                hash_pair(&node.0, sibling)
++                            } else {
++                                hash_pair(sibling, &node.0)
++                            };
++                        }
++                        node
++                    }
++                };
++                let long = [&[0], opening].concat();
++                let short = &opening[usize::from(!opening.is_empty())..];
++                for proof in [opening, short, &long] {
++                    for (root, checked) in [(root, true), (Digest([9; 32]), true), (root, false)] {
++                        let (mut by_index, mut source) = two(proof, checked);
++                        let rows = by_index.merkle(root, height, queries, row_words, leaf_words);
++                        assert_eq!(rows, source.merkle_source(root, height, queries, row_words, leaf_words));
++                        assert_eq!(state(&by_index), state(&source));
++                        opened += usize::from(checked && rows.is_ok());
++                    }
++                }
++            }
++        }
++        // The opening and the long one open under the root; no query opens under any root.
++        assert_eq!(opened, 11 * 3 * 2 + 3 * 6);
++    }
+ }

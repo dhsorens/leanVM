@@ -1,0 +1,58 @@
+Gap: `ring_coefficients`' `coefficients.extend(powers.iter().map(..))` and `powers.iter_mut().for_each(..)` - Aeneas hits an internal error on the function and ignores its body
+One loop over the indices of `powers` does both: at `b` it pushes `f_p * powers[b]`, then replaces
+`powers[b]` by its `frobenius_8`. The source pushed the whole row before it moved any power, and
+entry `b` of either depends on no other entry, so the coefficients come out the same, in the same
+order.
+Tests: ring_switch::tests::ring_coefficients_by_index_match_the_source, added here, against the
+source's loop copied into it, on `f` and `g` of every length from none to the map's width.
+mutation: two Frobenius steps a row (`frobenius_8(powers[b], 2)`) -> that test fails, with
+ring_switch::tests::target_and_coefficients_expand_the_map and the real-proof suite; the loop from
+index 1 -> the same three fail.
+
+diff --git a/crates/verifier/src/ring_switch.rs b/crates/verifier/src/ring_switch.rs
+index ac8580b024..48d00da73b 100644
+--- a/crates/verifier/src/ring_switch.rs
++++ b/crates/verifier/src/ring_switch.rs
+@@ -42,8 +42,10 @@ fn ring_coefficients(f: &[E], g: &[E]) -> Vec<E> {
+     let mut coefficients = Vec::with_capacity(K_BITS);
+     let mut powers = g.to_vec();
+     for &f_p in f {
+-        coefficients.extend(powers.iter().map(|&g_b| f_p * g_b));
+-        powers.iter_mut().for_each(|g_b| *g_b = frobenius_8(*g_b, 1));
++        for b in 0..powers.len() {
++            coefficients.push(f_p * powers[b]);
++            powers[b] = frobenius_8(powers[b], 1);
++        }
+     }
+     coefficients
+ }
+@@ -82,6 +84,29 @@ mod tests {
+     use super::*;
+     use crate::field::random_e;
+ 
++    /// `ring_coefficients` by index against the source's `extend` and `for_each`, on rows of every width up to the
++    /// map's, and on no row.
++    #[test]
++    fn ring_coefficients_by_index_match_the_source() {
++        fn source(f: &[E], g: &[E]) -> Vec<E> {
++            let mut coefficients = Vec::with_capacity(K_BITS);
++            let mut powers = g.to_vec();
++            for &f_p in f {
++                coefficients.extend(powers.iter().map(|&g_b| f_p * g_b));
++                powers.iter_mut().for_each(|g_b| *g_b = frobenius_8(*g_b, 1));
++            }
++            coefficients
++        }
++        let mut next = random_e(0x9E37_79B9_7F4A_7C15);
++        for rows in 0..=RING_MAP_WIDTH {
++            for columns in 0..=RING_MAP_WIDTH {
++                let f: Vec<E> = (0..rows).map(|_| next()).collect();
++                let g: Vec<E> = (0..columns).map(|_| next()).collect();
++                assert_eq!(ring_coefficients(&f, &g), source(&f, &g));
++            }
++        }
++    }
++
+     /// The target and the coefficients against `sum_i x^i sum_k c_k s_i^(2^k)`, with `c_k` from the two stages
+     /// written out.
+     #[test]

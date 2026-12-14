@@ -1,0 +1,145 @@
+Gap: `E::to_bytes`'s `bytes.as_chunks_mut::<8>().0.iter_mut().zip(..)`, `hash_leaf`'s `flat_map(|word| word.to_bytes())` and `powers`' `iter::successors(..).take(count).collect()` - the hax Lean library has no `as_chunks_mut`, no `Iterator` for `IterMut` and no `successors`, and its `flat_map` takes an `Iterator` where Aeneas passes the array's `IntoIterator`, so Lean rejects the three translations
+`E::to_bytes`: limb `i` of `c0`, `c1`, `c2` is copied, little endian, to bytes `8i..8i + 8`, the
+chunk the zip paired it with.
+`hash_leaf`: the hashed bytes are each word's `to_bytes`, appended in order, which is what the
+`flat_map` collected.
+`powers`: a loop pushes the running power, from one, and multiplies it by the base, `count`
+times: the items `successors` yields, `take` stopping it there. A model of `successors` in
+`CoreModelsExt` would do without the patch, but its Rust path, `successors::successors`, is a
+name Lean's `dupNamespace` linter warns of, as a declaration or as an alias.
+Tests, added here, each against the source's expression copied into it:
+field::tests::to_bytes_by_limb_matches_the_chunks (no branches);
+merkle::tests::hash_leaf_by_loop_matches_the_flat_map, on images of no word, one and several;
+field::tests::powers_by_loop_match_the_successors, on counts from none to several.
+mutation: `to_bytes` with `c2` where `c1` goes -> its test fails, and the real-proof suite
+(`-p stable_lean_vm_core --test verifiers`); `hash_leaf` skipping its first word -> its test
+fails, and the real-proof suite; `powers` multiplying before it pushes -> its test fails, and the
+real-proof suite.
+
+diff --git a/crates/verifier/src/field.rs b/crates/verifier/src/field.rs
+index e48939a93a..09b870b9f7 100644
+--- a/crates/verifier/src/field.rs
++++ b/crates/verifier/src/field.rs
+@@ -1,6 +1,6 @@
+ //! Field arithmetic: `K = GF(2)[x]/(x^64 + x^4 + x^3 + x + 1)` and `E = K[y]/(y^3 + y + 1)`, on plain integers.
+ 
+-use std::iter::{self, Product, Sum};
++use std::iter::{Product, Sum};
+ use std::ops::{Add, AddAssign, Mul, MulAssign};
+ 
+ /// The low 64 bits of a 64x64 carry-less product, by integer multiplication: with both operands split into the four
+@@ -135,9 +135,9 @@ impl E {
+     /// Its transport image: its three words, `c0` first.
+     pub fn to_bytes(self) -> [u8; 24] {
+         let mut bytes = [0; 24];
+-        for (chunk, limb) in bytes.as_chunks_mut::<8>().0.iter_mut().zip([self.c0, self.c1, self.c2]) {
+-            *chunk = limb.to_le_bytes();
+-        }
++        bytes[..8].copy_from_slice(&self.c0.to_le_bytes());
++        bytes[8..16].copy_from_slice(&self.c1.to_le_bytes());
++        bytes[16..].copy_from_slice(&self.c2.to_le_bytes());
+         bytes
+     }
+ 
+@@ -297,9 +297,13 @@ impl Scaled {
+ 
+ /// `[1, base, base^2, ...]`, `count` terms.
+ pub fn powers(base: E, count: usize) -> Vec<E> {
+-    iter::successors(Some(E::ONE), |&power| Some(power * base))
+-        .take(count)
+-        .collect()
++    let mut powers = Vec::new();
++    let mut power = E::ONE;
++    for _ in 0..count {
++        powers.push(power);
++        power *= base;
++    }
++    powers
+ }
+ 
+ /// A xorshift generator of test inputs.
+@@ -323,6 +327,7 @@ pub(crate) fn random_e(seed: u64) -> impl FnMut() -> E {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::iter;
+ 
+     /// Independent reference vectors: (a, b, a * b).
+     const K_VECTORS: [(u64, u64, u64); 3] = [
+@@ -376,6 +381,38 @@ mod tests {
+         p as u64
+     }
+ 
++    /// `E::to_bytes` limb by limb against the source's loop over the chunks, on limbs that differ in every byte.
++    #[test]
++    fn to_bytes_by_limb_matches_the_chunks() {
++        let mut next = random_e(0x9E37_79B9_7F4A_7C15);
++        for _ in 0..20 {
++            let value = next();
++            let mut bytes = [0; 24];
++            for (chunk, limb) in bytes
++                .as_chunks_mut::<8>()
++                .0
++                .iter_mut()
++                .zip([value.c0, value.c1, value.c2])
++            {
++                *chunk = limb.to_le_bytes();
++            }
++            assert_eq!(value.to_bytes(), bytes);
++        }
++    }
++
++    /// `powers` by a loop against the source's `successors`: no power, one, and several, of bases with every limb set.
++    #[test]
++    fn powers_by_loop_match_the_successors() {
++        let mut next = random_e(0x2545_F491_4F6C_DD1D);
++        for count in 0..20 {
++            let base = next();
++            let source: Vec<E> = iter::successors(Some(E::ONE), |&power| Some(power * base))
++                .take(count)
++                .collect();
++            assert_eq!(powers(base, count), source);
++        }
++    }
++
+     #[test]
+     fn base_field_matches_reference() {
+         for (a, b, c) in K_VECTORS {
+diff --git a/crates/verifier/src/merkle.rs b/crates/verifier/src/merkle.rs
+index 04ca465658..9c4bfa5ffe 100644
+--- a/crates/verifier/src/merkle.rs
++++ b/crates/verifier/src/merkle.rs
+@@ -11,7 +11,11 @@ pub fn hash_pair(left: &[u8], right: &[u8]) -> Digest {
+ }
+ 
+ pub(crate) fn hash_leaf(image: &[K]) -> Digest {
+-    keccak_hash(&image.iter().flat_map(|word| word.to_bytes()).collect::<Vec<u8>>())
++    let mut bytes = Vec::with_capacity(8 * image.len());
++    for word in image {
++        bytes.extend_from_slice(&word.to_bytes());
++    }
++    keccak_hash(&bytes)
+ }
+ 
+ /// One query's whole path, as a walk of an opening rebuilds it ([`crate::Read`]).
+@@ -23,3 +27,20 @@ pub struct MerklePath {
+     /// Bottom level first.
+     pub siblings: Vec<[u8; 32]>,
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::field::xorshift;
++
++    /// `hash_leaf` by a loop against the source's `flat_map`: no word, one, and several.
++    #[test]
++    fn hash_leaf_by_loop_matches_the_flat_map() {
++        let mut next = xorshift(0x9E37_79B9_7F4A_7C15);
++        for length in 0..40 {
++            let image: Vec<K> = (0..length).map(|_| K(next())).collect();
++            let source = keccak_hash(&image.iter().flat_map(|word| word.to_bytes()).collect::<Vec<u8>>());
++            assert_eq!(hash_leaf(&image), source);
++        }
++    }
++}

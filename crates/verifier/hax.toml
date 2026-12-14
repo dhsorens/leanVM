@@ -13,14 +13,11 @@ opaque = [
   "crate::bus::table_sumcheck",
   "crate::bus::verify_gkr_grand_products",  # a break to an outer loop
   "crate::keccak::verify_keccak",
-  "crate::transcript::_::merkle",
 
   # Aeneas cannot join loop states that hold shared borrows of borrowed data.
   "crate::bus::verify_bus_balance",  # bus.rs:192
   "crate::bytecode::_::new",  # bytecode.rs:58, a BTreeMap entry pushed per word
   "crate::bytecode::_::evaluate",  # bytecode.rs:121
-  "crate::transcript::_::samples",  # transcript.rs:130, a closure over `&mut self`
-  "crate::transcript::_::next_scalars",  # transcript.rs:150, the same
 
   # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..) and found by name
   # (`cols`): Aeneas does not translate the string constants, nor `cols`'s array `map`.
@@ -52,7 +49,6 @@ opaque = [
   # Rejected by Aeneas: each still to be patched or reduced to a reportable case.
   "crate::bytecode::is_valid_encoding_of_a_leanisa_program",  # `find` in a closure: internal error
   "crate::da::membership_challenge",  # a closure returning an `Option`: internal error
-  "crate::ring_switch::ring_coefficients",  # `iter_mut().for_each`: internal error
   "crate::whir::novel_basis",  # a `break` out of a loop that extends its own vector: internal error
   "crate::whir::induced_weight",  # nested zips over a vector built in the loop: internal error
   "crate::whir::whir_queries",  # an index into a constant table of tables, as `derive_config`
@@ -66,11 +62,7 @@ opaque = [
   "crate::layout::column_kappas",  # `Vec::extend`
   "crate::layout::keccak_cell_lanes",  # an array's `into_iter` as an iterator
   "crate::layout::stack",  # collecting into a `BTreeMap`
-  "crate::merkle::hash_leaf",  # `flat_map`
-  "crate::merkle::hash_pair",  # a closure over an array
-  "crate::transcript::_::sample",  # `Sponge::sample`: a closure whose `FnOnce` does not typecheck (the pattern takes `Transcript::sample` too)
   "crate::da::digest",  # an array `map` with a fn item as its closure
-  "crate::transcript::_::sumcheck_round_poly",  # `concat`
   "crate::whir::ext_row",  # `as_chunks`
   "crate::whir::novel_eval",  # a `Vec`'s `into_iter` with its allocator
   "crate::wire::_::to_bytes",  # `Vec::extend`
@@ -85,7 +77,6 @@ opaque = [
   "crate::keccak::instance_weights",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::_::evaluate",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
-  "crate::field::powers",  # Lean: unknown identifier `core.iter.sources.successors.successors`
   "crate::bus::xi_form_base",  # Aeneas: unimplemented
   "crate::keccak::_::push_all",  # Aeneas: not allowed to expand enumerations with several variants
   "crate::keccak::input_slice_weights",  # Aeneas: could not find: trait_impl_id: 48
@@ -99,7 +90,6 @@ opaque = [
   "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
   "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "crate::bus::xi_offsets",  # Lean: type mismatch
-  "crate::field::_::to_bytes",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
   "crate::keccak::slot_row",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
   "crate::layout::_::memory_if_any",  # Lean: application type mismatch: the argument
   "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
