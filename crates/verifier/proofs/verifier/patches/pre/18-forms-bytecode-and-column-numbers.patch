@@ -1,0 +1,312 @@
+Gap: `Form::evaluate`'s and `Bytecode::evaluate`'s `iter().map(..).sum()`, the second over a zip and a closure that captures the eq table; and every use of a table's column names: `KECCAK_IN`, `KECCAK_FLAG_COL`, `KECCAK_FILL1_COL`, `KECCAK_FILL_COL`, `KECCAK_FILL0_COL` and `TABLE_WIDTHS`, which read `KECCAK_HEAD` and the other `&[&str]` constants, and `jump_constraints`, which finds its columns by name through `cols` - Aeneas reports "could not find: trait_impl_id" on the sums, "unimplemented" on each use of a constant slice of `&str`, a borrow of borrows, and "joining region abstractions containing shared loans whose shared value contains borrows is not supported yet" on `col_index`, which walks one
+`Form::evaluate`: a loop over the terms, in the map's order, each coefficient multiplied by its
+monomial's columns in order, which is the `fold`, and the terms summed from zero.
+`Bytecode::evaluate`: the blocks the zip with the high weights reaches, over the shorter of the two,
+each weight times `block_value`, summed from zero; `block_value` is the closure, with the eq table
+it captured passed: for each distinct value of the block, the sum of the weights of its positions,
+times the value.
+The columns are written as the numbers the names give, which is not a rewrite of the code: it
+rests on column_numbers_match_the_names, which compares each number with the source's expression
+for it. `KECCAK_FLAG_COL`, `KECCAK_FILL1_COL`, `KECCAK_FILL_COL` and `KECCAK_FILL0_COL` are
+`col_index(KECCAK_HEAD, ..)` of `F`, `fill1`, `fill` and `fill0`; `KECCAK_IN` is
+`KECCAK_HEAD.len()`; `TABLE_WIDTHS` holds the lengths of `ARITH_COLUMNS` (twice), `SET_COLUMNS`,
+`DEREF_COLUMNS` and `JUMP_COLUMNS`; and `jump_constraints` reads its row at `JUMP_CONDITION_COL`,
+`JUMP_INVERSE_COL` and `JUMP_FLAG_COL`, added here, which are `cols(JUMP_COLUMNS, ["v_cond", "w",
+"b"])`, in the order the source's array `map` read them. `col_index` and `cols` stay as they are,
+for the flushes, and stay opaque.
+Tests, added here:
+layout::tests::column_numbers_match_the_names (every number above against the source's lookup or
+length);
+layout::tests::forms_and_constraints_by_index_match_the_source (`Form::evaluate` against the
+source's, copied: the zero form, a constant, a column, a product, a square, every form the tables
+flush and a random combination of them all, at a random row; `jump_constraints` against the
+source's, copied, at rows that satisfy one constraint, the other, both and neither);
+bytecode::tests::evaluate_by_index_matches_the_source (against the source's, copied: programs
+within a block and over several, a word repeated within its block, points of the program's size
+and one coordinate shorter and longer, which both reject).
+mutation, each caught by the test named for its item:
+`Form::evaluate` keeping the last term -> forms_and_constraints fails; multiplying by a monomial's
+first column each time -> it fails; `JUMP_INVERSE_COL` one lower -> column_numbers and
+forms_and_constraints fail, and the real-proof suite; `jump_constraints` reading the flag for the
+inverse -> forms_and_constraints fails; each of `KECCAK_FLAG_COL`, `KECCAK_FILL1_COL`,
+`KECCAK_FILL_COL` and `KECCAK_FILL0_COL` at another column -> column_numbers fails; `KECCAK_IN`
+one higher -> it fails; the SET table's width one higher -> it fails.
+`Bytecode::evaluate` with the first high weight for each block -> evaluate_by_index fails;
+without the first block -> it fails, and the real-proof suite; `block_value` with a value's first
+position each time -> it fails; keeping the last position's weight -> it fails; with the block's
+first value for each -> it fails.
+diff --git a/crates/verifier/src/bytecode.rs b/crates/verifier/src/bytecode.rs
+index ba647f3113..c0ef1e0cd3 100644
+--- a/crates/verifier/src/bytecode.rs
++++ b/crates/verifier/src/bytecode.rs
+@@ -85,21 +85,28 @@ impl Bytecode {
+         )?;
+         let (low, high) = point.split_at(point.len().min(BLOCK_LOG));
+         let (low_weights, high_weights) = (eq_kernel(low), eq_kernel(high));
+-        let block_value = |block: &Vec<(K, Vec<u16>)>| {
+-            block
+-                .iter()
+-                .map(|(word, at)| at.iter().map(|&i| low_weights[i as usize]).sum::<E>() * *word)
+-                .sum::<E>()
+-        };
+-        Ok(self
+-            .blocks
+-            .iter()
+-            .zip(&high_weights)
+-            .map(|(block, &weight)| weight * block_value(block))
+-            .sum())
++        let mut value = E::ZERO;
++        for b in 0..self.blocks.len().min(high_weights.len()) {
++            value += high_weights[b] * block_value(&self.blocks[b], &low_weights);
++        }
++        Ok(value)
+     }
+ }
+ 
++/// A block's values weighed by the low coordinates' eq table: each distinct value times the sum of the weights of
++/// its positions.
++fn block_value(block: &[(K, Vec<u16>)], low_weights: &[E]) -> E {
++    let mut value = E::ZERO;
++    for member in 0..block.len() {
++        let mut weight = E::ZERO;
++        for k in 0..block[member].1.len() {
++            weight += low_weights[block[member].1[k] as usize];
++        }
++        value += weight * block[member].0;
++    }
++    value
++}
++
+ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
+     let n = stacked_bytecode.len() >> BUS_BITS;
+     let instruction = |pc: usize| {
+@@ -145,6 +152,56 @@ mod tests {
+     use crate::layout::OP_XOR;
+     use crate::multilinear::multilinear_eval;
+ 
++    /// The source's `evaluate`.
++    fn evaluate_source(bytecode: &Bytecode, point: &[E]) -> Result<E, VerifierError> {
++        require(
++            point.len() < 64 && bytecode.len == 1 << point.len(),
++            VerifierError::MultilinearSize,
++        )?;
++        let (low, high) = point.split_at(point.len().min(BLOCK_LOG));
++        let (low_weights, high_weights) = (eq_kernel(low), eq_kernel(high));
++        let block_value = |block: &Vec<(K, Vec<u16>)>| {
++            block
++                .iter()
++                .map(|(word, at)| at.iter().map(|&i| low_weights[i as usize]).sum::<E>() * *word)
++                .sum::<E>()
++        };
++        Ok(bytecode
++            .blocks
++            .iter()
++            .zip(&high_weights)
++            .map(|(block, &weight)| weight * block_value(block))
++            .sum())
++    }
++
++    /// `evaluate` by index against the source's adapters: programs within a block and over several, some blocks
++    /// all zero, words repeated within a block; points of the program's size, and one shorter and one longer, which
++    /// both reject.
++    #[test]
++    fn evaluate_by_index_matches_the_source() {
++        let mut next = xorshift(0x2545_F491_4F6C_DD1D);
++        for variables in [BUS_BITS, BUS_BITS + 3, BLOCK_LOG, BLOCK_LOG + 1, BLOCK_LOG + 2] {
++            let n = 1 << (variables - BUS_BITS);
++            let mut stacked_bytecode = vec![0u64; 1 << variables];
++            stacked_bytecode[3 * n..4 * n].fill(1 << OP_XOR);
++            stacked_bytecode[4 * n..7 * n].fill_with(&mut next);
++            // A word repeated at places of its block.
++            for k in 0..n / 2 {
++                stacked_bytecode[4 * n + 2 * k] = 0x1234_5678_9ABC_DEF0;
++            }
++            let bytecode = Bytecode::new(&stacked_bytecode).expect("a program");
++            assert_eq!(bytecode.blocks.len(), 1 << variables.saturating_sub(BLOCK_LOG));
++            for length in [variables - 1, variables, variables + 1] {
++                for _ in 0..3 {
++                    let point: Vec<E> = (0..length).map(|_| E::new(next(), next(), next())).collect();
++                    let value = bytecode.evaluate(&point);
++                    assert_eq!(value, evaluate_source(&bytecode, &point));
++                    assert_eq!(value.is_ok(), length == variables);
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn evaluate_matches_the_fold() {
+         // Programs of XORs with random operands: distinct words, a repeated one (the opcode), zero slots, at the
+diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
+index 34ffd91cef..d2ae285e06 100644
+--- a/crates/verifier/src/layout.rs
++++ b/crates/verifier/src/layout.rs
+@@ -44,10 +44,15 @@ impl Form {
+     }
+ 
+     pub fn evaluate(&self, column: &[E]) -> E {
+-        self.terms
+-            .iter()
+-            .map(|(monomial, &c)| monomial.iter().fold(c, |acc, &index| acc * column[index]))
+-            .sum()
++        let mut value = E::ZERO;
++        for (monomial, &c) in &self.terms {
++            let mut term = c;
++            for k in 0..monomial.len() {
++                term *= column[monomial[k]];
++            }
++            value += term;
++        }
++        value
+     }
+ }
+ 
+@@ -365,8 +370,15 @@ fn flushes_jump() -> Flushes {
+     flushes
+ }
+ 
++/// The JUMP table's columns `v_cond`, `w` and `b`.
++const JUMP_CONDITION_COL: usize = 5;
++const JUMP_INVERSE_COL: usize = 12;
++const JUMP_FLAG_COL: usize = 13;
++
+ fn jump_constraints(columns: &[E]) -> Vec<E> {
+-    let [condition, inverse, flag] = cols(JUMP_COLUMNS, ["v_cond", "w", "b"]).map(|index| columns[index]);
++    let condition = columns[JUMP_CONDITION_COL];
++    let inverse = columns[JUMP_INVERSE_COL];
++    let flag = columns[JUMP_FLAG_COL];
+     vec![flag + condition * inverse, condition * (flag + E::ONE)]
+ }
+ 
+@@ -606,12 +618,12 @@ pub const KECCAK_FLAG_VAL: usize = 4;
+ pub const KECCAK_FLAG_PLACE: usize = 5;
+ pub const KECCAK_FLAGS: usize = 13;
+ /// The columns of the flag word and of `fill1`.
+-pub const KECCAK_FLAG_COL: usize = col_index(KECCAK_HEAD, "F");
+-pub const KECCAK_FILL1_COL: usize = col_index(KECCAK_HEAD, "fill1");
++pub const KECCAK_FLAG_COL: usize = 2;
++pub const KECCAK_FILL1_COL: usize = 3;
+ /// The columns of the read limb with no lane and of a placed write's untouched limb.
+-pub const KECCAK_FILL_COL: usize = col_index(KECCAK_HEAD, "fill");
+-pub const KECCAK_FILL0_COL: usize = col_index(KECCAK_HEAD, "fill0");
+-pub const KECCAK_IN: usize = KECCAK_HEAD.len();
++pub const KECCAK_FILL_COL: usize = 14;
++pub const KECCAK_FILL0_COL: usize = 15;
++pub const KECCAK_IN: usize = 16;
+ pub const KECCAK_OUT: usize = KECCAK_IN + STATE_LANES;
+ pub const KECCAK_INW: usize = KECCAK_OUT + OUTPUT_WORDS;
+ pub const KECCAK_CNT: usize = KECCAK_INW + INPUT_WORDS;
+@@ -722,14 +734,7 @@ pub fn tables() -> Vec<Table> {
+     ]
+ }
+ 
+-pub const TABLE_WIDTHS: [usize; N_TABLES] = [
+-    ARITH_COLUMNS.len(),
+-    ARITH_COLUMNS.len(),
+-    SET_COLUMNS.len(),
+-    DEREF_COLUMNS.len(),
+-    JUMP_COLUMNS.len(),
+-    KECCAK_CNT_BC + 1,
+-];
++pub const TABLE_WIDTHS: [usize; N_TABLES] = [15, 15, 8, 15, 14, KECCAK_CNT_BC + 1];
+ pub const GLOBAL_COLUMN_BASES: [usize; N_TABLES] = {
+     let mut bases = [NUM_GLOBAL_COLUMNS; N_TABLES];
+     let mut table = 1;
+@@ -962,6 +967,97 @@ mod tests {
+     use crate::bus::{bus_block_sizes, framework_log_rows};
+     use crate::field::K;
+ 
++    /// The columns and widths written as numbers against the source's lookups by name.
++    #[test]
++    fn column_numbers_match_the_names() {
++        assert_eq!(KECCAK_FLAG_COL, col_index(KECCAK_HEAD, "F"));
++        assert_eq!(KECCAK_FILL1_COL, col_index(KECCAK_HEAD, "fill1"));
++        assert_eq!(KECCAK_FILL_COL, col_index(KECCAK_HEAD, "fill"));
++        assert_eq!(KECCAK_FILL0_COL, col_index(KECCAK_HEAD, "fill0"));
++        assert_eq!(KECCAK_IN, KECCAK_HEAD.len());
++        assert_eq!(
++            TABLE_WIDTHS,
++            [
++                ARITH_COLUMNS.len(),
++                ARITH_COLUMNS.len(),
++                SET_COLUMNS.len(),
++                DEREF_COLUMNS.len(),
++                JUMP_COLUMNS.len(),
++                KECCAK_CNT_BC + 1,
++            ]
++        );
++        assert_eq!(
++            [JUMP_CONDITION_COL, JUMP_INVERSE_COL, JUMP_FLAG_COL],
++            cols(JUMP_COLUMNS, ["v_cond", "w", "b"])
++        );
++    }
++
++    /// The source's `jump_constraints`.
++    fn jump_constraints_source(columns: &[E]) -> Vec<E> {
++        let [condition, inverse, flag] = cols(JUMP_COLUMNS, ["v_cond", "w", "b"]).map(|index| columns[index]);
++        vec![flag + condition * inverse, condition * (flag + E::ONE)]
++    }
++
++    /// The source's `Form::evaluate`.
++    fn evaluate_source(form: &Form, column: &[E]) -> E {
++        form.terms
++            .iter()
++            .map(|(monomial, &c)| monomial.iter().fold(c, |acc, &index| acc * column[index]))
++            .sum()
++    }
++
++    /// A form by a loop over its terms, and the JUMP table's constraints by column number, against the source's
++    /// adapters: the zero form, a constant, a column, a product, a square, and every form the tables flush, at rows
++    /// of random columns; the constraints at rows that satisfy one, the other, both and neither.
++    #[test]
++    fn forms_and_constraints_by_index_match_the_source() {
++        let mut next = crate::field::random_e(0x9E37_79B9_7F4A_7C15);
++        let row: Vec<E> = (0..TABLE_WIDTHS[OP_KECCAK]).map(|_| next()).collect();
++        let small = [
++            Form::default(),
++            constant(next()),
++            col(3, 5),
++            prod(2, 7, 1),
++            prod(4, 4, 0),
++        ];
++        for form in &small {
++            assert_eq!(form.evaluate(&row), evaluate_source(form, &row));
++        }
++        assert_eq!(small[0].evaluate(&row), E::ZERO);
++        assert_eq!(small[4].evaluate(&row), row[4] * row[4]);
++        let mut sum = Form::default();
++        let mut forms = 0;
++        for table in tables() {
++            for flush in table.flushes.push.iter().chain(&table.flushes.pull) {
++                for form in flush {
++                    assert_eq!(form.evaluate(&row), evaluate_source(form, &row));
++                    sum.add_scaled(form, next());
++                    forms += 1;
++                }
++            }
++        }
++        assert!(forms > 100 && sum.terms.len() > 100);
++        assert_eq!(sum.evaluate(&row), evaluate_source(&sum, &row));
++        assert_ne!(sum.evaluate(&row), E::ZERO);
++
++        for case in 0..4 {
++            let mut row: Vec<E> = (0..TABLE_WIDTHS[OP_JUMP]).map(|_| next()).collect();
++            if case & 1 == 1 {
++                row[JUMP_FLAG_COL] = row[JUMP_CONDITION_COL] * row[JUMP_INVERSE_COL];
++            }
++            if case & 2 == 2 {
++                row[JUMP_CONDITION_COL] = E::ZERO;
++                if case & 1 == 1 {
++                    row[JUMP_FLAG_COL] = E::ZERO;
++                }
++            }
++            let constraints = jump_constraints(&row);
++            assert_eq!(constraints, jump_constraints_source(&row));
++            assert_eq!(constraints[0] == E::ZERO, case & 1 == 1);
++            assert_eq!(constraints[1] == E::ZERO, case & 2 == 2);
++        }
++    }
++
+     #[test]
+     fn column_kappa_sources_are_the_stack() {
+         // The guest's sources evaluate to the stack's log sizes on the stacked columns, and to `None` on the others.

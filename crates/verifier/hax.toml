@@ -10,19 +10,16 @@ backend = "lean"
 opaque = [
   # Aeneas cannot join loop states that hold shared borrows of borrowed data.
   "crate::bytecode::_::new",  # bytecode.rs:58, a BTreeMap entry pushed per word
-  "crate::bytecode::_::evaluate",  # bytecode.rs:121
 
   # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..) and found by name
   # (`cols`): Aeneas does not translate the string constants, nor `cols`'s array `map`.
   "crate::layout::cols",
+  "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value contains borrows
   "crate::layout::flushes_arith",
   "crate::layout::flushes_deref",
   "crate::layout::flushes_jump",
   "crate::layout::flushes_keccak",
   "crate::layout::flushes_set",
-  "crate::layout::jump_constraints",
-  "crate::layout::KECCAK_IN",
-  "crate::layout::TABLE_WIDTHS",
   "crate::layout::tables",
 
   # Aeneas internal errors, each still to be reduced to a reportable case.
@@ -52,15 +49,8 @@ opaque = [
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
   "crate::layout::table_bus_blocks",  # Aeneas: internal error, please file an issue
-  "crate::layout::_::evaluate",  # Aeneas: could not find: trait_impl_id: 48
   "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
-  "crate::layout::KECCAK_FILL0_COL",  # Aeneas: unimplemented
-  "crate::layout::KECCAK_FILL1_COL",  # Aeneas: unimplemented
-  "crate::layout::KECCAK_FILL_COL",  # Aeneas: unimplemented
-  "crate::layout::KECCAK_FLAG_COL",  # Aeneas: unimplemented
-  "crate::layout::_::n_constraints",  # Aeneas: unimplemented: found an occurrence of a lifetime constraint relating
   "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
-  "crate::layout::col_index",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "crate::layout::_::memory_if_any",  # Lean: application type mismatch: the argument
   "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
   "crate::layout::column_kappa_sources",  # Lean: application type mismatch: the argument
