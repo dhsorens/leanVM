@@ -1,0 +1,454 @@
+Gap: `Bytecode::new`'s `chunks(..).map(|block| ..)` over a `BTreeMap` entry pushed per word, with `filter`, `into_iter` and `sort_by_key`, and its IV preimage by `copied().chain(..flat_map(..))`; and `is_valid_encoding_of_a_leanisa_program`'s closures over `all` and `find` - Aeneas cannot join the loop's states under the map's entry ("joining region abstractions containing shared loans whose shared value contains borrows"), and hits an internal error on the `find` in a closure, so both lost their bodies
+`Bytecode::new` is the same three steps, each in a function added here, because Aeneas reports
+the same failure to join on any loop in a function that reads the constant `TAG`:
+`iv_preimage` appends each word's eight bytes, little endian, to the tag, which is the `chain`
+of the `flat_map`.
+`blocks_of` cuts the values at every `2^BLOCK_LOG`, the last block shorter if they end within it,
+and none if there is no value, which are `chunks`' blocks.
+`block_members` is the closure, with no map: `block_words` inserts each nonzero word before the
+first word above it unless it is there, which leaves the map's keys, ascending; each position then
+goes to its word's list, in order, as the `entry` pushed it; and an insertion sort puts a word
+after every word with no more positions, so fewer positions come first and words with as many stay
+in ascending order, which is `sort_by_key`, a stable sort, over the map's ascending entries.
+`is_valid_encoding_of_a_leanisa_program` rejects a wrong shape before it looks at an instruction,
+as `&&` did, then clears a flag at every instruction that `instruction_is_valid` rejects, which is
+`all`: the instructions are read within the length just checked, so reading the ones after a
+failure changes nothing. `instruction_is_valid` is the closure `instruction`: `slots_are_zero` is
+`zero_from` and the `all` over the first three slots, with its end passed, and `opcode_of` is the
+`find`, the first opcode whose tag the word is.
+Not a mechanical rewrite: `block_members`, which sorts and groups with no `BTreeMap`.
+Tests, added here, with the source's `new`, its closure over a block and its encoding check
+copied into the test module:
+bytecode::tests::encoding_check_by_index_matches_the_source (from an instruction of each table at
+each place of bytecodes of one, two and four instructions, each slot at each of a set of values,
+alone and with either `DEREF` flag set; then no value, lengths that are no multiple of the slots,
+and three instructions; both outcomes occur);
+bytecode::tests::block_members_by_insertion_match_the_source (no value, zeros alone, words
+repeated more and less often than their neighbours in either order, random blocks of few distinct
+words and of many, a whole block; then `blocks_of` on values ending within a block, at its end and
+past it);
+bytecode::tests::new_by_index_matches_the_source (every field, on programs within a block and
+over several, and on a bytecode that is no program).
+mutation, each caught by the test named for its item; the real-proof suite
+(`-p stable_lean_vm_core --test verifiers`) verifies proofs of programs that are valid, with the
+bytecode the prover prepared by the same code, and catches only the three said:
+`iv_preimage` big endian -> new_by_index fails. `block_words` keeping repeats, and keeping zero;
+the sort taking ties in reverse (`>=`), and descending -> block_members and new_by_index fail.
+Members given the positions of the word at their place before the sort -> they fail, and the
+real-proof suite. `blocks_of` with blocks of half the size -> they fail, with the `evaluate` tests.
+`slots_are_zero` skipping its first slot -> encoding_check and new_by_index fail. `opcode_of` a
+bit off -> encoding_check fails, and the real-proof suite. `DEREF` with both flags for the second
+alone -> encoding_check fails, and the real-proof suite. `DEREF`'s zeros from slot 10, `KECCAK`'s
+from two past its flag word, `KECCAK`'s flag word unchecked, `SET`'s zeros from slot 9, the
+others' from slot 8, the head's first two slots alone, no check that the instructions are a power
+of two, no check of the length, the last instruction alone deciding -> encoding_check fails.
+NOT caught by the real-proof suite: every one but the three said.
+Not mutated: `n <= 1 << MAX_LOG_BYTECODE`, which no test reaches (a bytecode past it does not
+fit a test).
+
+diff --git a/crates/verifier/src/bytecode.rs b/crates/verifier/src/bytecode.rs
+index c0ef1e0cd3..366c15b3fb 100644
+--- a/crates/verifier/src/bytecode.rs
++++ b/crates/verifier/src/bytecode.rs
+@@ -5,7 +5,6 @@ use crate::hash::{Digest, keccak_hash};
+ use crate::layout::*;
+ use crate::multilinear::eq_kernel;
+ use crate::{VerifierError, require};
+-use std::collections::BTreeMap;
+ 
+ /// The stacked bytecode multilinear, prepared to be evaluated, and the Fiat-Shamir IV it gives every transcript.
+ ///
+@@ -37,32 +36,11 @@ impl Bytecode {
+             is_valid_encoding_of_a_leanisa_program(stacked_bytecode),
+             VerifierError::BytecodeShape,
+         )?;
+-        let fiat_shamir_iv = {
+-            let iv_preimage: Vec<u8> = TAG
+-                .iter()
+-                .copied()
+-                .chain(stacked_bytecode.iter().flat_map(|word| word.to_le_bytes()))
+-                .collect();
+-            keccak_hash(&iv_preimage)
+-        };
+-        let blocks = stacked_bytecode
+-            .chunks(1 << BLOCK_LOG)
+-            .map(|block| {
+-                let mut members = BTreeMap::<u64, Vec<u16>>::new();
+-                for (position, &word) in block.iter().enumerate().filter(|&(_, &word)| word != 0) {
+-                    members.entry(word).or_default().push(position as u16);
+-                }
+-                // Fewest positions first: the sum over a value's positions then runs one length many times over, so
+-                // its loop exit is predicted.
+-                let mut members: Vec<(K, Vec<u16>)> = members.into_iter().map(|(word, at)| (K(word), at)).collect();
+-                members.sort_by_key(|(_, at)| at.len());
+-                members
+-            })
+-            .collect();
++        let fiat_shamir_iv = keccak_hash(&iv_preimage(TAG.to_vec(), stacked_bytecode));
+         Ok(Self {
+             len: stacked_bytecode.len(),
+             fiat_shamir_iv,
+-            blocks,
++            blocks: blocks_of(stacked_bytecode),
+         })
+     }
+ 
+@@ -107,26 +85,129 @@ fn block_value(block: &[(K, Vec<u16>)], low_weights: &[E]) -> E {
+     value
+ }
+ 
++/// The Fiat-Shamir IV's preimage: the tag, then the bytecode's words, little endian.
++fn iv_preimage(tag: Vec<u8>, stacked_bytecode: &[u64]) -> Vec<u8> {
++    let mut preimage = tag;
++    for &word in stacked_bytecode {
++        preimage.extend_from_slice(&word.to_le_bytes());
++    }
++    preimage
++}
++
++/// A block's distinct nonzero words, ascending: each goes before the first word above it, unless it is there.
++fn block_words(block: &[u64]) -> Vec<u64> {
++    let mut words: Vec<u64> = Vec::new();
++    for &word in block {
++        if word != 0 {
++            let mut at = 0;
++            while at < words.len() && words[at] < word {
++                at += 1;
++            }
++            if at == words.len() || words[at] != word {
++                words.insert(at, word);
++            }
++        }
++    }
++    words
++}
++
++/// A block's distinct nonzero words, each with the positions where it occurs, ascending: the word with the fewest
++/// positions first, and of two with as many the lesser word first.
++fn block_members(block: &[u64]) -> Vec<(K, Vec<u16>)> {
++    let words = block_words(block);
++    let mut positions: Vec<Vec<u16>> = vec![Vec::new(); words.len()];
++    for position in 0..block.len() {
++        if block[position] != 0 {
++            let mut at = 0;
++            while words[at] != block[position] {
++                at += 1;
++            }
++            positions[at].push(position as u16);
++        }
++    }
++    // An insertion sort, stable on the words it inserts in order.
++    let mut order: Vec<usize> = Vec::new();
++    for index in 0..words.len() {
++        let mut place = order.len();
++        while place > 0 && positions[order[place - 1]].len() > positions[index].len() {
++            place -= 1;
++        }
++        order.insert(place, index);
++    }
++    let mut members = Vec::with_capacity(words.len());
++    for i in 0..order.len() {
++        members.push((K(words[order[i]]), positions[order[i]].clone()));
++    }
++    members
++}
++
++/// The members of each block of `2^BLOCK_LOG` consecutive values, the last one shorter if the values end within it.
++fn blocks_of(stacked_bytecode: &[u64]) -> Vec<Vec<(K, Vec<u16>)>> {
++    let mut blocks = Vec::new();
++    let mut start = 0;
++    while start < stacked_bytecode.len() {
++        let end = (start + (1 << BLOCK_LOG)).min(stacked_bytecode.len());
++        blocks.push(block_members(&stacked_bytecode[start..end]));
++        start = end;
++    }
++    blocks
++}
++
++/// Whether slots `first..end` of instruction `pc` are zero, in a bytecode of `n` instructions.
++fn slots_are_zero(stacked_bytecode: &[u64], n: usize, pc: usize, first: usize, end: usize) -> bool {
++    let mut zero = true;
++    for s in first..end {
++        if stacked_bytecode[s * n + pc] != 0 {
++            zero = false;
++        }
++    }
++    zero
++}
++
++/// The table whose tag `word` is, `1 << opcode`.
++fn opcode_of(word: u64) -> Option<usize> {
++    let mut opcode = None;
++    for op in 0..N_TABLES {
++        if opcode.is_none() && word == 1 << op {
++            opcode = Some(op);
++        }
++    }
++    opcode
++}
++
++/// Whether instruction `pc` is the encoding of one, in a bytecode of `n` instructions.
++fn instruction_is_valid(stacked_bytecode: &[u64], n: usize, pc: usize) -> bool {
++    let slots = 1 << BUS_BITS;
++    if !slots_are_zero(stacked_bytecode, n, pc, 0, 3) {
++        return false;
++    }
++    match opcode_of(stacked_bytecode[3 * n + pc]) {
++        Some(OP_DEREF) => {
++            let flags = (stacked_bytecode[7 * n + pc], stacked_bytecode[8 * n + pc]);
++            matches!(flags, (0, 0) | (1, 0) | (0, 1)) && slots_are_zero(stacked_bytecode, n, pc, 9, slots)
++        }
++        Some(OP_KECCAK) => {
++            keccak_flags_are_valid(stacked_bytecode[KECCAK_BYTECODE_FLAG_SLOT * n + pc])
++                && slots_are_zero(stacked_bytecode, n, pc, KECCAK_BYTECODE_FLAG_SLOT + 1, slots)
++        }
++        Some(OP_SET) => slots_are_zero(stacked_bytecode, n, pc, 8, slots),
++        Some(_) => slots_are_zero(stacked_bytecode, n, pc, 7, slots),
++        None => false,
++    }
++}
++
+ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
+     let n = stacked_bytecode.len() >> BUS_BITS;
+-    let instruction = |pc: usize| {
+-        let slot = |s: usize| stacked_bytecode[s * n + pc];
+-        let zero_from = |first: usize| (first..1 << BUS_BITS).all(|s| slot(s) == 0);
+-        (0..3).all(|s| slot(s) == 0)
+-            && match (0..N_TABLES).find(|&op| slot(3) == 1 << op) {
+-                Some(OP_DEREF) => matches!((slot(7), slot(8)), (0, 0) | (1, 0) | (0, 1)) && zero_from(9),
+-                Some(OP_KECCAK) => {
+-                    keccak_flags_are_valid(slot(KECCAK_BYTECODE_FLAG_SLOT)) && zero_from(KECCAK_BYTECODE_FLAG_SLOT + 1)
+-                }
+-                Some(OP_SET) => zero_from(8),
+-                Some(_) => zero_from(7),
+-                None => false,
+-            }
+-    };
+-    n.is_power_of_two()
+-        && stacked_bytecode.len() == n << BUS_BITS
+-        && n <= 1 << MAX_LOG_BYTECODE
+-        && (0..n).all(instruction)
++    if !(n.is_power_of_two() && stacked_bytecode.len() == n << BUS_BITS && n <= 1 << MAX_LOG_BYTECODE) {
++        return false;
++    }
++    let mut valid = true;
++    for pc in 0..n {
++        if !instruction_is_valid(stacked_bytecode, n, pc) {
++            valid = false;
++        }
++    }
++    valid
+ }
+ 
+ /// The bytecode slot of a `KECCAK`'s flag word: after the opcode and the ten offsets.
+@@ -151,6 +232,210 @@ mod tests {
+     use crate::field::xorshift;
+     use crate::layout::OP_XOR;
+     use crate::multilinear::multilinear_eval;
++    use std::collections::BTreeMap;
++
++    /// The source's `is_valid_encoding_of_a_leanisa_program`.
++    fn is_valid_encoding_source(stacked_bytecode: &[u64]) -> bool {
++        let n = stacked_bytecode.len() >> BUS_BITS;
++        let instruction = |pc: usize| {
++            let slot = |s: usize| stacked_bytecode[s * n + pc];
++            let zero_from = |first: usize| (first..1 << BUS_BITS).all(|s| slot(s) == 0);
++            (0..3).all(|s| slot(s) == 0)
++                && match (0..N_TABLES).find(|&op| slot(3) == 1 << op) {
++                    Some(OP_DEREF) => matches!((slot(7), slot(8)), (0, 0) | (1, 0) | (0, 1)) && zero_from(9),
++                    Some(OP_KECCAK) => {
++                        keccak_flags_are_valid(slot(KECCAK_BYTECODE_FLAG_SLOT))
++                            && zero_from(KECCAK_BYTECODE_FLAG_SLOT + 1)
++                    }
++                    Some(OP_SET) => zero_from(8),
++                    Some(_) => zero_from(7),
++                    None => false,
++                }
++        };
++        n.is_power_of_two()
++            && stacked_bytecode.len() == n << BUS_BITS
++            && n <= 1 << MAX_LOG_BYTECODE
++            && (0..n).all(instruction)
++    }
++
++    /// The source's grouping of one block, the closure of its `new`.
++    fn block_members_source(block: &[u64]) -> Vec<(K, Vec<u16>)> {
++        let mut members = BTreeMap::<u64, Vec<u16>>::new();
++        for (position, &word) in block.iter().enumerate().filter(|&(_, &word)| word != 0) {
++            members.entry(word).or_default().push(position as u16);
++        }
++        let mut members: Vec<(K, Vec<u16>)> = members.into_iter().map(|(word, at)| (K(word), at)).collect();
++        members.sort_by_key(|(_, at)| at.len());
++        members
++    }
++
++    /// The source's `new`.
++    fn new_source(stacked_bytecode: &[u64]) -> Result<Bytecode, VerifierError> {
++        require(is_valid_encoding_source(stacked_bytecode), VerifierError::BytecodeShape)?;
++        let fiat_shamir_iv = {
++            let iv_preimage: Vec<u8> = TAG
++                .iter()
++                .copied()
++                .chain(stacked_bytecode.iter().flat_map(|word| word.to_le_bytes()))
++                .collect();
++            keccak_hash(&iv_preimage)
++        };
++        let blocks = stacked_bytecode
++            .chunks(1 << BLOCK_LOG)
++            .map(block_members_source)
++            .collect();
++        Ok(Bytecode {
++            len: stacked_bytecode.len(),
++            fiat_shamir_iv,
++            blocks,
++        })
++    }
++
++    /// Everything a prepared bytecode holds.
++    type Fields = (usize, Digest, Vec<Vec<(K, Vec<u16>)>>);
++
++    fn fields(bytecode: Result<Bytecode, VerifierError>) -> Result<Fields, VerifierError> {
++        bytecode.map(|bytecode| (bytecode.len, bytecode.fiat_shamir_iv, bytecode.blocks))
++    }
++
++    /// The encoding check by index against the source's closures. From an instruction of each table, at each place
++    /// of bytecodes of one, two and four instructions, one slot at a time takes each of a set of values: zero, one,
++    /// two, three, every table's tag and the one past them, a valid `KECCAK` flag word and two invalid ones. So every
++    /// slot is seen zero and nonzero under every opcode, the two `DEREF` flags in every pair, and no opcode. Then
++    /// the lengths: none, one short of a multiple of the slots, three instructions, and a program with words after it.
++    #[test]
++    fn encoding_check_by_index_matches_the_source() {
++        let slots = 1 << BUS_BITS;
++        let mut values: Vec<u64> = vec![0, 1, 2, 3];
++        values.extend((0..=N_TABLES).map(|op| 1u64 << op));
++        values.extend([
++            1 << KECCAK_FLAG_VAL,
++            1 << KECCAK_FLAG_VAL | 1 << KECCAK_FLAG_IN_ODD,
++            1 << KECCAK_FLAGS,
++        ]);
++        let (mut valid, mut invalid) = (0, 0);
++        let mut check = |stacked_bytecode: &[u64]| {
++            let is_valid = is_valid_encoding_of_a_leanisa_program(stacked_bytecode);
++            assert_eq!(is_valid, is_valid_encoding_source(stacked_bytecode));
++            if is_valid {
++                valid += 1;
++            } else {
++                invalid += 1;
++            }
++        };
++        for n in [1, 2, 4] {
++            for op in 0..N_TABLES {
++                let mut program = vec![0u64; n * slots];
++                program[3 * n..4 * n].fill(1 << OP_XOR);
++                for pc in 0..n {
++                    program[3 * n + pc] = 1 << op;
++                    check(&program);
++                    for slot in 0..slots {
++                        for second in [None, Some(7), Some(8)] {
++                            for &value in &values {
++                                let mut changed = program.clone();
++                                changed[slot * n + pc] = value;
++                                if let Some(second) = second {
++                                    changed[second * n + pc] = 1;
++                                }
++                                check(&changed);
++                            }
++                        }
++                    }
++                    program[3 * n + pc] = 1 << OP_XOR;
++                }
++            }
++        }
++        check(&[]);
++        check(&vec![0; slots - 1]);
++        let mut three = vec![0u64; 3 * slots];
++        three[9..12].fill(1 << OP_XOR);
++        check(&three);
++        check(&three[..2 * slots + 1]);
++        // A program of two instructions, then with words after it.
++        let mut two = vec![0u64; 2 * slots + 5];
++        two[6..8].fill(1 << OP_XOR);
++        for length in [2 * slots, 2 * slots + 1, 2 * slots + 5] {
++            check(&two[..length]);
++            assert_eq!(
++                is_valid_encoding_of_a_leanisa_program(&two[..length]),
++                length == 2 * slots
++            );
++        }
++        assert!(valid > 100 && invalid > 100, "{valid} valid, {invalid} invalid");
++    }
++
++    /// A block's members by insertion against the source's map and sort: no value, zeros alone, one word, words
++    /// repeated more and less often than their neighbours in either order, so that the sort moves members both
++    /// ways and keeps ties, and random blocks of few distinct words and of many. Then the blocks of values that end
++    /// within a block, at its end and past it.
++    #[test]
++    fn block_members_by_insertion_match_the_source() {
++        let mut next = xorshift(0x2545_F491_4F6C_DD1D);
++        let mut blocks: Vec<Vec<u64>> = vec![
++            vec![],
++            vec![0; 9],
++            vec![5],
++            vec![0, 5, 0, 5],
++            vec![9, 9, 9, 4, 4, 7],
++            vec![4, 9, 9, 7, 7, 7, 4, 2, 0, 2],
++            vec![3, 1, 2, 3, 1, 2, 8, 0, 0, 6, 6, 6, 6],
++            vec![u64::MAX, 1, u64::MAX, 2, 1 << 63, 2],
++        ];
++        for distinct in [1, 2, 3, 7, 50, 1000] {
++            blocks.push((0..600).map(|_| next() % distinct).collect());
++            blocks.push((0..600).map(|_| (next() % distinct) << 40).collect());
++        }
++        blocks.push((0..1 << BLOCK_LOG).map(|_| next()).collect());
++        for block in &blocks {
++            assert_eq!(block_members(block), block_members_source(block));
++        }
++        let values: Vec<u64> = (0..(2 << BLOCK_LOG) + 5).map(|_| next() % 40).collect();
++        for length in [
++            0,
++            1,
++            (1 << BLOCK_LOG) - 1,
++            1 << BLOCK_LOG,
++            (1 << BLOCK_LOG) + 1,
++            values.len(),
++        ] {
++            let source: Vec<_> = values[..length]
++                .chunks(1 << BLOCK_LOG)
++                .map(block_members_source)
++                .collect();
++            assert_eq!(blocks_of(&values[..length]), source);
++        }
++    }
++
++    /// `new` by index against the source's: programs within a block and over several, words repeated within a
++    /// block and blocks all zero, and a bytecode that is no program, which both reject.
++    #[test]
++    fn new_by_index_matches_the_source() {
++        let mut next = xorshift(0x9E37_79B9_7F4A_7C15);
++        for variables in [
++            BUS_BITS,
++            BUS_BITS + 1,
++            BUS_BITS + 5,
++            BLOCK_LOG,
++            BLOCK_LOG + 1,
++            BLOCK_LOG + 2,
++        ] {
++            let n = 1 << (variables - BUS_BITS);
++            let mut stacked_bytecode = vec![0u64; 1 << variables];
++            stacked_bytecode[3 * n..4 * n].fill(1 << OP_XOR);
++            stacked_bytecode[4 * n..7 * n].fill_with(&mut next);
++            for k in 0..n / 2 {
++                stacked_bytecode[4 * n + 2 * k] = 0x1234_5678_9ABC_DEF0 + (k % 3) as u64;
++            }
++            let bytecode = fields(Bytecode::new(&stacked_bytecode));
++            assert!(bytecode.is_ok());
++            assert_eq!(bytecode, fields(new_source(&stacked_bytecode)));
++            stacked_bytecode[n - 1] = 1;
++            let rejected = fields(Bytecode::new(&stacked_bytecode));
++            assert_eq!(rejected, Err(VerifierError::BytecodeShape));
++            assert_eq!(rejected, fields(new_source(&stacked_bytecode)));
++        }
++    }
+ 
+     /// The source's `evaluate`.
+     fn evaluate_source(bytecode: &Bytecode, point: &[E]) -> Result<E, VerifierError> {
