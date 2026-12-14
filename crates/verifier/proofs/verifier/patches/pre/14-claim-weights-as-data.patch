@@ -1,0 +1,1021 @@
+Gap: the claims' weights as closures: `StackClaim`'s `Box<dyn Fn(&[E]) -> E>`, `verify_whir`'s `evaluate_basis: &dyn Fn(&[E]) -> E`, `GluedClaim`'s boxed `weight_at`, and the `impl Fn` weight `ring_switch` returns - Aeneas has no dynamic trait types, so `verify_stacked_opening`, `read_ood`, `verify_whir` and `GluedClaim` are left out of the extraction and `ColumnClaim::on_stack` is opaque; and `verify_whir`'s loop over the levels, with its `?`s and `return`s - Aeneas takes no early return inside it
+Each weight becomes data with a method that evaluates it, one variant per closure the verifier
+builds, the variant's fields what the closure captured and its arm the closure's body.
+`StackWeight`: `Eq(point)` is `|x| eq_eval(&point, x)` (`read_ood`, `ColumnClaim::on_stack`);
+`Ring(weight)` is the ring switch's weight alone (`verify_keccak_batch`); `Placed(placement,
+weight)` is `|x| placement.eq_above(x) * weight(&x[..placement.variables])` (`walk`).
+`RingWeight` holds the point and the coefficients `ring_switch`'s closure captured, and `at` is
+its body, `ring_weight(&point, r_prime, &coefficients)`.
+`GluedWeight`: `Ood(ood_point)` is `|x| eq_eval(&ood_point, x)`; `Queries(mu, queries,
+query_weights)` is `|x| induced_weight(mu, &queries, &query_weights, x)`.
+`verify_stacked_opening` passes `verify_whir` the scales and the claims where it passed the closure
+over them, and `stacked_basis` is that closure's body: each claim's weight at the point, then
+`dot` with the scales. It is called where the closure was, in the terminal check, and nowhere else.
+Its values are pushed by index.
+`verify_whir` is restructured, because Aeneas takes no early return in the levels' loop and cannot
+join the loop's states over a borrow of the `WhirConfig`, which holds a `&'static` slice. The body
+of the loop is `verify_level`, the same statements in the same order over an `Opening` that holds
+what the loop carried (the claim, the folds, the glued claims, the root) and a flag the final
+level sets where the source returned. The final level is the one before `folds.len()`, so it is
+the loop's last and nothing runs after it; the loop ends, and the function returns `Ok` if the
+flag is set and `WhirNoTerminalLevel` otherwise, the source's last line. The loop runs to the
+shorter of the folds and the rates, as the zip did. `level_shapes` gives the configuration's
+parts, owned. The source's closure `lanes_of` is a function of the level; the final level's
+`require` per query is one `require` of `final_queries_hold`, which reads nothing of the
+transcript, so the first failure gives the same error at the same state; the sum over the opened
+rows is `batched_rows`; the terminal weight is `terminal_weight`, the point rotated by `to_vec`
+and `extend_from_slice` where the source has `concat`.
+Not a mechanical rewrite: `verify_whir`, and the weights as data.
+Tests, added here, against the source's code copied into the test modules (`verify_whir_source`
+with `GluedClaimSource`, `verify_stacked_opening_source`, `ring_switch_source`, and the closures
+as the source boxes them):
+whir::tests::stack_weights_as_data_match_the_closures (the three weights at points of the stack,
+and `stacked_basis` against the source's `evaluate_basis`);
+ring_switch::tests::ring_weight_as_data_matches_the_closure (the target, the weight and the
+transcript after it, on points of no variable, one and several);
+whir::tests::glued_weights_and_the_terminal_weight_match_the_source;
+whir::tests::rows_by_index_match_the_source (`lanes_of`, `batched_rows` and
+`final_queries_hold`, at level 0 and deeper, rows that hold and one that does not at each
+position); whir::tests::opening_by_levels_matches_the_source (`verify_stacked_opening` against
+the source's, the result and the transcript after it, on proofs of random bytes: replayed to the
+end of the opening and running out at each depth, rejected when checked, at sizes of three levels
+and four and shapes outside the table). A proof of random bytes passes no check, so what only a
+check reads (the target, the running claim, the roots after the first, where a glued claim starts)
+is reached by the real-proof suite alone (`-p stable_lean_vm_core --test verifiers`).
+mutation, caught by the test named for the item and by the real-proof suite: `Placed` without its
+selector -> both fail; `Eq` plus one -> both fail; `RingWeight::at` with its points swapped ->
+both fail; `stacked_basis` taking the first claim's weight for each -> both fail; `Ood` plus one
+-> both fail; `Queries` plus one -> both fail; `lanes_of` not reversed at level 0 -> both fail;
+`batched_rows` without its first row -> both fail; `terminal_weight` at the point not rotated ->
+both fail; `terminal_weight` without its first glued claim -> both fail; the levels' loop from
+level 1 -> both fail; one level short -> both fail; the flag never set -> both fail.
+Caught by its test, NOT by the real-proof suite: `Ring` plus one (the suite verifies no Keccak
+batch); `final_queries_hold` skipping its first query (the suite's proofs are honest there).
+Caught by the real-proof suite, NOT by `cargo test -p verifier`: `verify_stacked_opening` taking
+the first claim's value for each; the query batch glued with `lambda` for `lambda^2`; the root not
+moved to the next level's; an OOD claim's `fold_start` one early; `walk`'s claim built as `Ring`
+where it is `Placed`.
+
+diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
+index 6e37742b51..2268f369c3 100644
+--- a/crates/verifier/src/bus.rs
++++ b/crates/verifier/src/bus.rs
+@@ -6,10 +6,10 @@ use crate::layout::{
+     MEMORY_FINAL_COUNTERS, SEP_BYTECODE, SEP_MEM, SEP_STATE, Table, constant, gpow,
+ };
+ use crate::multilinear::{
+-    Placement, dot, eq_eval, eq_kernel, index_mle, multilinear_eval, padding_weight, poly_eval, stack_offsets,
++    Placement, dot, eq_kernel, index_mle, multilinear_eval, padding_weight, poly_eval, stack_offsets,
+ };
+ use crate::transcript::{Transcript, sumcheck};
+-use crate::{StackClaim, VerifierError, require};
++use crate::{StackClaim, StackWeight, VerifierError, require};
+ 
+ /// The trees the bus GKR batches, in its order: push, pull, then the count tree, weighing the count alone at `beta = 0`.
+ pub const N_TREES: usize = 3;
+@@ -101,9 +101,9 @@ pub struct ColumnClaim {
+ 
+ impl ColumnClaim {
+     /// `None` for a column nothing commits, whose claim never reaches the stack.
+-    pub fn on_stack(&self, layout: &Layout) -> Option<StackClaim<'static>> {
++    pub fn on_stack(&self, layout: &Layout) -> Option<StackClaim> {
+         let point = layout.placements[self.column]?.stack_point(&self.point, layout.stack_log);
+-        Some((Box::new(move |x| eq_eval(&point, x)), self.value))
++        Some((StackWeight::Eq(point), self.value))
+     }
+ }
+ 
+diff --git a/crates/verifier/src/lib.rs b/crates/verifier/src/lib.rs
+index 0b999cdce6..5eff568675 100644
+--- a/crates/verifier/src/lib.rs
++++ b/crates/verifier/src/lib.rs
+@@ -49,7 +49,7 @@ use layout::{
+     build_layout,
+ };
+ use multilinear::{dot, eq_eval, eq_kernel, multilinear_eval};
+-use ring_switch::ring_switch;
++use ring_switch::{RingWeight, ring_switch};
+ use std::ops::Range;
+ use transcript::Transcript;
+ use whir::verify_whir;
+@@ -128,8 +128,38 @@ fn require(condition: bool, error: VerifierError) -> Result<(), VerifierError> {
+ /// follows from the announced shape, so a replay checks it too, like the committed size.
+ pub const MAX_STACKED_CLAIMS: usize = 512;
+ 
++/// The weight a claim puts on the stack, a function of a point of the stack's variables.
++pub(crate) enum StackWeight {
++    /// `eq` with a point of the stack: a column's claim, placed, or the OOD sample.
++    Eq(Vec<E>),
++    /// The ring switch's weight over the whole stack.
++    Ring(RingWeight),
++    /// The ring switch's weight on a placement's region: the placement's selector, times the weight at the region's
++    /// coordinates.
++    Placed(Placement, RingWeight),
++}
++
++impl StackWeight {
++    fn at(&self, x: &[E]) -> E {
++        match self {
++            Self::Eq(point) => eq_eval(point, x),
++            Self::Ring(weight) => weight.at(x),
++            Self::Placed(placement, weight) => placement.eq_above(x) * weight.at(&x[..placement.variables]),
++        }
++    }
++}
++
+ /// The weight a claim puts on the stack, and the value it claims for it.
+-type StackClaim<'a> = (Box<dyn Fn(&[E]) -> E + 'a>, E);
++type StackClaim = (StackWeight, E);
++
++/// The stacked claims' weights at `point`, batched by `scales`: the basis WHIR evaluates at its terminal point.
++pub(crate) fn stacked_basis(scales: &[E], claims: &[StackClaim], point: &[E]) -> E {
++    let mut weights = Vec::with_capacity(claims.len());
++    for i in 0..claims.len() {
++        weights.push(claims[i].0.at(point));
++    }
++    dot(scales, &weights)
++}
+ 
+ /// Discharge every claim on the committed stack in one opening: the same powers of one challenge
+ /// batch the values into the target, and the weights into the basis WHIR evaluates at its terminal point.
+@@ -141,13 +171,12 @@ fn verify_stacked_opening(
+     log_inv_rate: usize,
+     claims: &[StackClaim],
+ ) -> Result<(), VerifierError> {
+-    let values: Vec<E> = claims.iter().map(|(_, value)| *value).collect();
++    let mut values = Vec::with_capacity(claims.len());
++    for i in 0..claims.len() {
++        values.push(claims[i].1);
++    }
+     require(claims.len() <= MAX_STACKED_CLAIMS, VerifierError::StackedClaims)?;
+     let scales = powers(transcript.sample(), claims.len());
+-    let evaluate_basis = |point: &[E]| {
+-        let weights: Vec<E> = claims.iter().map(|(weight, _)| weight(point)).collect();
+-        dot(&scales, &weights)
+-    };
+     let target = dot(&scales, &values);
+     verify_whir(
+         transcript,
+@@ -156,17 +185,18 @@ fn verify_stacked_opening(
+         log_inv_rate,
+         target,
+         root,
+-        &evaluate_basis,
++        &scales,
++        claims,
+     )
+ }
+ 
+ /// The OOD sample read right after the root commitment, which makes the PCS binding: a point `z` of the committed
+ /// variables, then the committed multilinear at `z`. Its claim follows every other stacked claim. Two candidates of
+ /// the list agree at a random `z` with probability at most `mu / |E|`, so it takes no grind.
+-fn read_ood(transcript: &mut Transcript, vars: usize) -> Result<StackClaim<'static>, VerifierError> {
++fn read_ood(transcript: &mut Transcript, vars: usize) -> Result<StackClaim, VerifierError> {
+     let z = transcript.samples(vars);
+     let value = transcript.next_scalar()?;
+-    Ok((Box::new(move |x| eq_eval(&z, x)), value))
++    Ok((StackWeight::Eq(z), value))
+ }
+ 
+ /// What a walk of the proof leaves behind, for a prover that proves this verification in turn.
+@@ -239,7 +269,7 @@ pub fn verify_keccak_batch(
+     let weights = output_weights(&lane_weights[..STATE_LANES]);
+     let (point, slices) = verify_keccak(&mut transcript, shape, &instance, (&weights, output), (&[], E::ZERO))?;
+     let (target, weight) = ring_switch(point, &slices, &mut transcript);
+-    let claims: Vec<StackClaim> = vec![(Box::new(weight), target), ood];
++    let claims: Vec<StackClaim> = vec![(StackWeight::Ring(weight), target), ood];
+     // The commitment encodes the lanes the states fill, as an execution proof's does.
+     let states = (STATE_LANES * shape.segments()) as u64;
+     let lanes = layout::committed_lanes(states << log_steps, stack_log);
+@@ -363,10 +393,7 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
+     // carries the placement's selector, and it leads the batch, taking the first power.
+     let qkeccak = layout.placements[QKECCAK].expect("q_keccak is committed");
+     let (target, weight) = ring_switch(opening, &slices, &mut transcript);
+-    let mut stack_claims: Vec<StackClaim> = vec![(
+-        Box::new(move |x| qkeccak.eq_above(x) * weight(&x[..qkeccak.variables])),
+-        target,
+-    )];
++    let mut stack_claims: Vec<StackClaim> = vec![(StackWeight::Placed(qkeccak, weight), target)];
+     stack_claims.extend(claims.iter().filter_map(|claim| claim.on_stack(&layout)));
+     stack_claims.push(ood);
+     verify_stacked_opening(
+diff --git a/crates/verifier/src/ring_switch.rs b/crates/verifier/src/ring_switch.rs
+index 48d00da73b..f46a0099d1 100644
+--- a/crates/verifier/src/ring_switch.rs
++++ b/crates/verifier/src/ring_switch.rs
+@@ -67,16 +67,29 @@ fn ring_weight(r: &[E], r_prime: &[E], coefficients: &[E]) -> E {
+     total
+ }
+ 
++/// The weight `W(u) = Phi(eq(point, u))` a ring switch leaves, as data: its point and Phi's coefficients.
++pub struct RingWeight {
++    point: Vec<E>,
++    coefficients: Vec<E>,
++}
++
++impl RingWeight {
++    /// `W`, extended, at `r_prime`.
++    pub fn at(&self, r_prime: &[E]) -> E {
++        ring_weight(&self.point, r_prime, &self.coefficients)
++    }
++}
++
+ /// The 64 claims s\[i\] = z(i, point) become the one dense claim `sum_u W(u) qkeccak(u) = target`.
+ ///
+ /// Draw Phi once they are fixed, then take the target `T = sum_i x^i Phi(s_i)` against the
+-/// MLE-friendly weight `W(u) = Phi(eq(point, u))`. Returns the target and W as a closure.
+-pub fn ring_switch(point: Vec<E>, s: &[E], transcript: &mut Transcript) -> (E, impl Fn(&[E]) -> E + use<>) {
++/// MLE-friendly weight `W(u) = Phi(eq(point, u))`. Returns the target and W.
++pub fn ring_switch(point: Vec<E>, s: &[E], transcript: &mut Transcript) -> (E, RingWeight) {
+     let challenges = transcript.samples(2 * RING_MAP_WIDTH);
+     let (f, g) = challenges.split_at(RING_MAP_WIDTH);
+     let coefficients = ring_coefficients(f, g);
+     let target = ring_target(s, f, g);
+-    (target, move |r_prime: &[E]| ring_weight(&point, r_prime, &coefficients))
++    (target, RingWeight { point, coefficients })
+ }
+ 
+ #[cfg(test)]
+@@ -133,4 +146,39 @@ mod tests {
+         }
+         assert_eq!(ring_target(&s, f, g), poly_eval(&expanded, E::GEN));
+     }
++
++    /// `ring_switch` as the source has it, its weight a closure.
++    fn ring_switch_source(
++        point: Vec<E>,
++        s: &[E],
++        transcript: &mut Transcript,
++    ) -> (E, impl Fn(&[E]) -> E + use<>) {
++        let challenges = transcript.samples(2 * RING_MAP_WIDTH);
++        let (f, g) = challenges.split_at(RING_MAP_WIDTH);
++        let coefficients = ring_coefficients(f, g);
++        let target = ring_target(s, f, g);
++        (target, move |r_prime: &[E]| ring_weight(&point, r_prime, &coefficients))
++    }
++
++    /// The ring switch's weight as data against the closure the source returns: the target, the weight at points
++    /// of its variables, and the transcript after it, on points of no variable, one and several.
++    #[test]
++    fn ring_weight_as_data_matches_the_closure() {
++        use crate::hash::Digest;
++        let mut next = random_e(0xD1B5_4A32_D192_ED03);
++        for variables in [0, 1, 5, 12] {
++            let point: Vec<E> = (0..variables).map(|_| next()).collect();
++            let slices: Vec<E> = (0..K_BITS).map(|_| next()).collect();
++            let mut transcript = Transcript::new(&[], Digest([5; 32]), Digest([6; 32]), true);
++            let mut transcript_source = Transcript::new(&[], Digest([5; 32]), Digest([6; 32]), true);
++            let (target, weight) = ring_switch(point.clone(), &slices, &mut transcript);
++            let (target_source, weight_source) = ring_switch_source(point, &slices, &mut transcript_source);
++            assert_eq!(target, target_source);
++            assert_eq!(transcript.sample(), transcript_source.sample());
++            for _ in 0..4 {
++                let r_prime: Vec<E> = (0..variables).map(|_| next()).collect();
++                assert_eq!(weight.at(&r_prime), weight_source(&r_prime));
++            }
++        }
++    }
+ }
+diff --git a/crates/verifier/src/whir.rs b/crates/verifier/src/whir.rs
+index 577dc21ad5..a96bbbc190 100644
+--- a/crates/verifier/src/whir.rs
++++ b/crates/verifier/src/whir.rs
+@@ -5,7 +5,7 @@ use crate::hash::Digest;
+ use crate::layout::{MAX_STACKED_LOG, MIN_STACKED_LOG};
+ use crate::multilinear::{eq_eval, multilinear_eval};
+ use crate::transcript::{Transcript, sumcheck};
+-use crate::{VerifierError, require};
++use crate::{StackClaim, VerifierError, require, stacked_basis};
+ 
+ /// The smallest `log_inv_rate` a proof can use, its code rate being `2^-log_inv_rate`.
+ pub const MIN_LOG_INV_RATE: usize = 1;
+@@ -216,7 +216,22 @@ fn induced_weight(message_log: usize, queries: &[u64], query_weights: &[E], poin
+     total
+ }
+ 
+-type WeightAt = Box<dyn Fn(&[E]) -> E>;
++/// The weight a glued claim owes back, as a function of the terminal point's coordinates from the claim's level on.
++enum GluedWeight {
++    /// A level's OOD claim: `eq` with its point.
++    Ood(Vec<E>),
++    /// A level's batched queries: the message's log size, the positions and their powers of lambda.
++    Queries(usize, Vec<u64>, Vec<E>),
++}
++
++impl GluedWeight {
++    fn at(&self, x: &[E]) -> E {
++        match self {
++            Self::Ood(ood_point) => eq_eval(ood_point, x),
++            Self::Queries(mu, queries, query_weights) => induced_weight(*mu, queries, query_weights, x),
++        }
++    }
++}
+ 
+ /// One claim glued into the running claim, and the weight it owes back.
+ ///
+@@ -225,7 +240,168 @@ type WeightAt = Box<dyn Fn(&[E]) -> E>;
+ struct GluedClaim {
+     scalar: E,         // the power of lambda it was glued with
+     fold_start: usize, // how many folds preceded the level
+-    weight_at: WeightAt,
++    weight: GluedWeight,
++}
++
++/// An opened row's lanes in eq_kernel order: level 0's leaf image reversed, a deeper level's words regrouped.
++fn lanes_of(level: usize, row: &[K]) -> Vec<E> {
++    if level == 0 {
++        let mut lanes = Vec::with_capacity(row.len());
++        for i in 0..row.len() {
++            lanes.push(E::from(row[row.len() - 1 - i]));
++        }
++        lanes
++    } else {
++        ext_row(row)
++    }
++}
++
++/// Whether every opened row of the final level, folded, is the final polynomial at its query.
++fn final_queries_hold(
++    level: usize,
++    mu: usize,
++    queries: &[u64],
++    words: &[Vec<K>],
++    level_folds: &[E],
++    residual: &[E],
++) -> bool {
++    let subspace = Subspace::new(mu);
++    let mut hold = true;
++    for q in 0..queries.len().min(words.len()) {
++        if fold_row(lanes_of(level, &words[q]), level_folds) != novel_eval(residual, &subspace.at(K(queries[q]))) {
++            hold = false;
++        }
++    }
++    hold
++}
++
++/// A level's opened rows, each folded, batched by the queries' weights.
++fn batched_rows(level: usize, words: &[Vec<K>], query_weights: &[E], level_folds: &[E]) -> E {
++    let mut batched = E::ZERO;
++    for q in 0..words.len().min(query_weights.len()) {
++        batched += query_weights[q] * fold_row(lanes_of(level, &words[q]), level_folds);
++    }
++    batched
++}
++
++/// The weight the terminal check holds the final polynomial to, at the terminal point: the stacked claims' basis,
++/// its lane coordinates rotated last, then each glued claim's weight from its level on.
++fn terminal_weight(
++    scales: &[E],
++    claims: &[StackClaim],
++    glued: &[GluedClaim],
++    point: &[E],
++    lane_folds: usize,
++) -> E {
++    let mut rotated = point[lane_folds..].to_vec();
++    rotated.extend_from_slice(&point[..lane_folds]);
++    let mut weight = stacked_basis(scales, claims, &rotated);
++    for g in 0..glued.len() {
++        weight += glued[g].scalar * glued[g].weight.at(&point[glued[g].fold_start..]);
++    }
++    weight
++}
++
++/// What the levels of an opening carry from one to the next.
++struct Opening {
++    claim: E,                // the running claim
++    folds: Vec<E>,           // every fold challenge drawn
++    glued: Vec<GluedClaim>,  // the claims glued into the running claim
++    root: Digest,            // the commitment the next level's queries open
++    finished: bool,          // whether the final level has closed the opening
++}
++
++/// One level of the opening: its fold rounds, then, below the final level, the next commitment with its OOD claim
++/// and the level's queries, glued; at the final level, the folded polynomial, the queries checked against it, the
++/// closing sumcheck and the terminal check.
++fn verify_level(
++    transcript: &mut Transcript,
++    folds: &[usize],
++    log_inv_rates: &[usize],
++    queries_at: &[usize],
++    log_n: usize,
++    lanes: usize,
++    level: usize,
++    scales: &[E],
++    claims: &[StackClaim],
++    opening: &mut Opening,
++) -> Result<(), VerifierError> {
++    let levels = folds.len();
++    let fold_count = folds[level];
++    let level_rate = log_inv_rates[level];
++    let (level_folds, folded) = sumcheck(transcript, opening.claim, 3, &vec![None; fold_count])?;
++    opening.claim = folded;
++    opening.folds.extend_from_slice(&level_folds);
++
++    let mu = log_n - opening.folds.len();
++    let final_level = level == levels - 1;
++    let depth = mu + level_rate;
++    // Level 0 committed the K witness, one leaf word per lane, its row behind the zero words of the lanes the
++    // commitment leaves out; every deeper level a folded E one, three words per lane.
++    let leaf_words = if level == 0 { 1 << fold_count } else { 3 << fold_count };
++    let row_words = if level == 0 { lanes } else { leaf_words };
++
++    if final_level {
++        let residual = transcript.next_scalars(1 << mu)?;
++        transcript.grind_check(QUERY_GRINDING_BITS)?;
++        let queries = sample_queries(transcript, depth, queries_at[level]);
++        let words = transcript.merkle(opening.root, depth, &queries, row_words, leaf_words)?;
++        if transcript.checked() {
++            require(
++                final_queries_hold(level, mu, &queries, &words, &level_folds, &residual),
++                VerifierError::WhirFinalQuery,
++            )?;
++        }
++        let (tail, claim) = sumcheck(transcript, opening.claim, 3, &vec![None; mu])?;
++        // The final level is the last: it closes the opening, checked or not.
++        opening.finished = true;
++        if !transcript.checked() {
++            return Ok(());
++        }
++        // Each glued claim is rebound at the terminal point: the folds drawn after it was made, then the tail.
++        let mut point = opening.folds.to_vec();
++        point.extend_from_slice(&tail);
++        let weight = terminal_weight(scales, claims, &opening.glued, &point, folds[0]);
++        let terminal = weight * multilinear_eval(&residual, &tail)?;
++        require(terminal == claim, VerifierError::WhirTerminal)?;
++        return Ok(());
++    }
++
++    let next_root = transcript.next_digest()?;
++    let ood_point = transcript.samples(mu);
++    let ood_value = transcript.next_scalar()?;
++    // The queries and lambda, one message.
++    transcript.grind_check(QUERY_GRINDING_BITS)?;
++    let queries = sample_queries(transcript, depth, queries_at[level]);
++    let lambda = transcript.sample();
++    let query_weights = powers(lambda, queries.len());
++    let words = transcript.merkle(opening.root, depth, &queries, row_words, leaf_words)?;
++    let batched = batched_rows(level, &words, &query_weights, &level_folds);
++    // The OOD claim takes lambda, the query batch lambda^2 times its own powers of lambda.
++    opening.claim += lambda * ood_value;
++    opening.glued.push(GluedClaim {
++        scalar: lambda,
++        fold_start: opening.folds.len(),
++        weight: GluedWeight::Ood(ood_point),
++    });
++    let lambda2 = lambda * lambda;
++    opening.claim += lambda2 * batched;
++    opening.glued.push(GluedClaim {
++        scalar: lambda2,
++        fold_start: opening.folds.len(),
++        weight: GluedWeight::Queries(mu, queries, query_weights),
++    });
++    opening.root = next_root;
++    Ok(())
++}
++
++/// An opening's shape, a level each: the fold counts, the rates and the query counts.
++type LevelShapes = (Vec<usize>, Vec<usize>, Vec<usize>);
++
++/// The shape [`derive_config`] gives, its parts owned.
++fn level_shapes(log_n: usize, log_inv_rate: usize) -> Result<LevelShapes, VerifierError> {
++    let config = derive_config(log_n, log_inv_rate)?;
++    Ok((config.folds, config.log_inv_rates, config.queries.to_vec()))
+ }
+ 
+ /// Verify the base-field multilevel opening with a one-point terminal check.
+@@ -234,7 +410,7 @@ struct GluedClaim {
+ /// weight, so the folds are the weight's point. A non-final level then commits the folded polynomial, and glues its
+ /// OOD claim and its queries, each opened row folded as the lanes were. The final level sends the folded polynomial,
+ /// checks the queries against it, and closes with a sumcheck over it. Level 0 commits the first `lanes` of its lanes,
+-/// the others zero.
++/// the others zero. The basis the terminal check evaluates is the stacked claims' weights, batched by their scales.
+ pub fn verify_whir(
+     transcript: &mut Transcript,
+     log_n: usize,
+@@ -242,104 +418,48 @@ pub fn verify_whir(
+     log_inv_rate: usize,
+     target: E,
+     root: Digest,
+-    evaluate_basis: &dyn Fn(&[E]) -> E,
++    scales: &[E],
++    claims: &[StackClaim],
+ ) -> Result<(), VerifierError> {
+-    let config = derive_config(log_n, log_inv_rate)?;
+-    let levels = config.folds.len();
+-
+-    let mut claim = target;
+-    let mut folds: Vec<E> = Vec::new();
+-    let mut glued: Vec<GluedClaim> = Vec::new();
+-    let mut current_root = root;
+-
+-    for (level, (&fold_count, &level_rate)) in config.folds.iter().zip(&config.log_inv_rates).enumerate() {
+-        let (level_folds, folded) = sumcheck(transcript, claim, 3, &vec![None; fold_count])?;
+-        claim = folded;
+-        folds.extend(&level_folds);
+-
+-        let mu = log_n - folds.len();
+-        let final_level = level == levels - 1;
+-        let depth = mu + level_rate;
+-        // Level 0 committed the K witness, one leaf word per lane, its row behind the zero words of the lanes the
+-        // commitment leaves out; every deeper level a folded E one, three words per lane.
+-        let leaf_words = if level == 0 { 1 << fold_count } else { 3 << fold_count };
+-        let row_words = if level == 0 { lanes } else { leaf_words };
+-        // The opened rows' lanes in eq_kernel order: level 0's leaf image reversed.
+-        let lanes_of = |row: &[K]| -> Vec<E> {
+-            if level == 0 {
+-                row.iter().rev().map(|&word| E::from(word)).collect()
+-            } else {
+-                ext_row(row)
+-            }
+-        };
+-
+-        if final_level {
+-            let residual = transcript.next_scalars(1 << mu)?;
+-            transcript.grind_check(QUERY_GRINDING_BITS)?;
+-            let queries = sample_queries(transcript, depth, config.queries[level]);
+-            let words = transcript.merkle(current_root, depth, &queries, row_words, leaf_words)?;
+-            if transcript.checked() {
+-                let subspace = Subspace::new(mu);
+-                for (&query, row) in queries.iter().zip(words) {
+-                    require(
+-                        fold_row(lanes_of(&row), &level_folds) == novel_eval(&residual, &subspace.at(K(query))),
+-                        VerifierError::WhirFinalQuery,
+-                    )?;
+-                }
+-            }
+-            let (tail, claim) = sumcheck(transcript, claim, 3, &vec![None; mu])?;
+-            if !transcript.checked() {
+-                return Ok(());
+-            }
+-            // Each glued claim is rebound at the terminal point: the folds drawn after it was made, then the tail.
+-            let point = [&folds[..], &tail].concat();
+-            let lane_folds = config.folds[0];
+-            let mut weight = evaluate_basis(&[&point[lane_folds..], &point[..lane_folds]].concat());
+-            for glued_claim in &glued {
+-                weight += glued_claim.scalar * (glued_claim.weight_at)(&point[glued_claim.fold_start..]);
+-            }
+-            let terminal = weight * multilinear_eval(&residual, &tail)?;
+-            return require(terminal == claim, VerifierError::WhirTerminal);
+-        }
+-
+-        let next_root = transcript.next_digest()?;
+-        let ood_point = transcript.samples(mu);
+-        let ood_value = transcript.next_scalar()?;
+-        // The queries and lambda, one message.
+-        transcript.grind_check(QUERY_GRINDING_BITS)?;
+-        let queries = sample_queries(transcript, depth, config.queries[level]);
+-        let lambda = transcript.sample();
+-        let query_weights = powers(lambda, queries.len());
+-        let words = transcript.merkle(current_root, depth, &queries, row_words, leaf_words)?;
+-        let batched: E = words
+-            .iter()
+-            .zip(&query_weights)
+-            .map(|(row, &query_weight)| query_weight * fold_row(lanes_of(row), &level_folds))
+-            .sum();
+-        // The OOD claim takes lambda, the query batch lambda^2 times its own powers of lambda.
+-        claim += lambda * ood_value;
+-        glued.push(GluedClaim {
+-            scalar: lambda,
+-            fold_start: folds.len(),
+-            weight_at: Box::new(move |x| eq_eval(&ood_point, x)),
+-        });
+-        let lambda2 = lambda * lambda;
+-        claim += lambda2 * batched;
+-        glued.push(GluedClaim {
+-            scalar: lambda2,
+-            fold_start: folds.len(),
+-            weight_at: Box::new(move |x| induced_weight(mu, &queries, &query_weights, x)),
+-        });
+-        current_root = next_root;
+-    }
+-
+-    Err(VerifierError::WhirNoTerminalLevel)
++    let (folds, log_inv_rates, queries) = level_shapes(log_n, log_inv_rate)?;
++    let mut opening = Opening {
++        claim: target,
++        folds: Vec::new(),
++        glued: Vec::new(),
++        root,
++        finished: false,
++    };
++    let levels = folds.len().min(log_inv_rates.len());
++    // The final level, the one before `folds.len()`, is the last the loop reaches.
++    for level in 0..levels {
++        verify_level(
++            transcript,
++            &folds,
++            &log_inv_rates,
++            &queries,
++            log_n,
++            lanes,
++            level,
++            scales,
++            claims,
++            &mut opening,
++        )?;
++    }
++    if opening.finished {
++        Ok(())
++    } else {
++        Err(VerifierError::WhirNoTerminalLevel)
++    }
+ }
+ 
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use crate::field::random_e;
++    use crate::multilinear::Placement;
++    use crate::ring_switch::ring_switch;
++    use crate::StackWeight;
+ 
+     /// `W_i(x) = prod_(u in span(1, x, ..., x^(i-1))) (x + u)`, straight from the definition.
+     fn vanishing(i: usize, x: K) -> K {
+@@ -513,4 +633,386 @@ mod tests {
+             }
+         }
+     }
++
++    /// `GluedClaim` and `verify_whir` as the source has them, a claim's weight a boxed closure and the basis a `dyn Fn`.
++    type WeightAtSource = Box<dyn Fn(&[E]) -> E>;
++
++    struct GluedClaimSource {
++        scalar: E,         // the power of lambda it was glued with
++        fold_start: usize, // how many folds preceded the level
++        weight_at: WeightAtSource,
++    }
++
++    fn verify_whir_source(
++        transcript: &mut Transcript,
++        log_n: usize,
++        lanes: usize,
++        log_inv_rate: usize,
++        target: E,
++        root: Digest,
++        evaluate_basis: &dyn Fn(&[E]) -> E,
++    ) -> Result<(), VerifierError> {
++        let config = derive_config(log_n, log_inv_rate)?;
++        let levels = config.folds.len();
++
++        let mut claim = target;
++        let mut folds: Vec<E> = Vec::new();
++        let mut glued: Vec<GluedClaimSource> = Vec::new();
++        let mut current_root = root;
++
++        for (level, (&fold_count, &level_rate)) in config.folds.iter().zip(&config.log_inv_rates).enumerate() {
++            let (level_folds, folded) = sumcheck(transcript, claim, 3, &vec![None; fold_count])?;
++            claim = folded;
++            folds.extend(&level_folds);
++
++            let mu = log_n - folds.len();
++            let final_level = level == levels - 1;
++            let depth = mu + level_rate;
++            // Level 0 committed the K witness, one leaf word per lane, its row behind the zero words of the lanes the
++            // commitment leaves out; every deeper level a folded E one, three words per lane.
++            let leaf_words = if level == 0 { 1 << fold_count } else { 3 << fold_count };
++            let row_words = if level == 0 { lanes } else { leaf_words };
++            // The opened rows' lanes in eq_kernel order: level 0's leaf image reversed.
++            let lanes_of = |row: &[K]| -> Vec<E> {
++                if level == 0 {
++                    row.iter().rev().map(|&word| E::from(word)).collect()
++                } else {
++                    ext_row(row)
++                }
++            };
++
++            if final_level {
++                let residual = transcript.next_scalars(1 << mu)?;
++                transcript.grind_check(QUERY_GRINDING_BITS)?;
++                let queries = sample_queries(transcript, depth, config.queries[level]);
++                let words = transcript.merkle(current_root, depth, &queries, row_words, leaf_words)?;
++                if transcript.checked() {
++                    let subspace = Subspace::new(mu);
++                    for (&query, row) in queries.iter().zip(words) {
++                        require(
++                            fold_row(lanes_of(&row), &level_folds) == novel_eval(&residual, &subspace.at(K(query))),
++                            VerifierError::WhirFinalQuery,
++                        )?;
++                    }
++                }
++                let (tail, claim) = sumcheck(transcript, claim, 3, &vec![None; mu])?;
++                if !transcript.checked() {
++                    return Ok(());
++                }
++                // Each glued claim is rebound at the terminal point: the folds drawn after it was made, then the tail.
++                let point = [&folds[..], &tail].concat();
++                let lane_folds = config.folds[0];
++                let mut weight = evaluate_basis(&[&point[lane_folds..], &point[..lane_folds]].concat());
++                for glued_claim in &glued {
++                    weight += glued_claim.scalar * (glued_claim.weight_at)(&point[glued_claim.fold_start..]);
++                }
++                let terminal = weight * multilinear_eval(&residual, &tail)?;
++                return require(terminal == claim, VerifierError::WhirTerminal);
++            }
++
++            let next_root = transcript.next_digest()?;
++            let ood_point = transcript.samples(mu);
++            let ood_value = transcript.next_scalar()?;
++            // The queries and lambda, one message.
++            transcript.grind_check(QUERY_GRINDING_BITS)?;
++            let queries = sample_queries(transcript, depth, config.queries[level]);
++            let lambda = transcript.sample();
++            let query_weights = powers(lambda, queries.len());
++            let words = transcript.merkle(current_root, depth, &queries, row_words, leaf_words)?;
++            let batched: E = words
++                .iter()
++                .zip(&query_weights)
++                .map(|(row, &query_weight)| query_weight * fold_row(lanes_of(row), &level_folds))
++                .sum();
++            // The OOD claim takes lambda, the query batch lambda^2 times its own powers of lambda.
++            claim += lambda * ood_value;
++            glued.push(GluedClaimSource {
++                scalar: lambda,
++                fold_start: folds.len(),
++                weight_at: Box::new(move |x| eq_eval(&ood_point, x)),
++            });
++            let lambda2 = lambda * lambda;
++            claim += lambda2 * batched;
++            glued.push(GluedClaimSource {
++                scalar: lambda2,
++                fold_start: folds.len(),
++                weight_at: Box::new(move |x| induced_weight(mu, &queries, &query_weights, x)),
++            });
++            current_root = next_root;
++        }
++
++        Err(VerifierError::WhirNoTerminalLevel)
++    }
++
++    /// A claim on the stack as the source has it, its weight a boxed closure.
++    type StackClaimSource<'a> = (Box<dyn Fn(&[E]) -> E + 'a>, E);
++
++    /// `verify_stacked_opening` as the source has it.
++    fn verify_stacked_opening_source(
++        transcript: &mut Transcript,
++        root: Digest,
++        stack_log: usize,
++        lanes: usize,
++        log_inv_rate: usize,
++        claims: &[StackClaimSource],
++    ) -> Result<(), VerifierError> {
++        let values: Vec<E> = claims.iter().map(|(_, value)| *value).collect();
++        require(claims.len() <= crate::MAX_STACKED_CLAIMS, VerifierError::StackedClaims)?;
++        let scales = powers(transcript.sample(), claims.len());
++        let evaluate_basis = |point: &[E]| {
++            let weights: Vec<E> = claims.iter().map(|(weight, _)| weight(point)).collect();
++            crate::multilinear::dot(&scales, &weights)
++        };
++        let target = crate::multilinear::dot(&scales, &values);
++        verify_whir_source(
++            transcript,
++            stack_log,
++            lanes,
++            log_inv_rate,
++            target,
++            root,
++            &evaluate_basis,
++        )
++    }
++
++    fn random_bytes(seed: u64, length: usize) -> Vec<u8> {
++        let mut next = random_e(seed);
++        (0..length).map(|_| next().c0 as u8).collect()
++    }
++
++    /// The three weights a claim puts on the stack, each as data and as the closure the source boxes: `eq` with a
++    /// point, the ring switch's weight, and that weight on a placement's region.
++    fn stack_claims(stack_log: usize, seed: u64) -> (Vec<StackClaim>, Vec<StackClaimSource<'static>>) {
++        let mut next = random_e(seed);
++        let placement = Placement {
++            variables: stack_log - 3,
++            index: 5 << (stack_log - 3),
++        };
++        let ring = |variables: usize| {
++            let mut next = random_e(seed ^ variables as u64);
++            let point: Vec<E> = (0..variables).map(|_| next()).collect();
++            let slices: Vec<E> = (0..64).map(|_| next()).collect();
++            let mut transcript = Transcript::new(&[], Digest([1; 32]), Digest([2; 32]), true);
++            ring_switch(point, &slices, &mut transcript)
++        };
++        let z: Vec<E> = (0..stack_log).map(|_| next()).collect();
++        let values: Vec<E> = (0..3).map(|_| next()).collect();
++        let data = vec![
++            (StackWeight::Placed(placement, ring(placement.variables).1), values[0]),
++            (StackWeight::Eq(z.clone()), values[1]),
++            (StackWeight::Ring(ring(stack_log).1), values[2]),
++        ];
++        let (placed, whole) = (ring(placement.variables).1, ring(stack_log).1);
++        let source: Vec<StackClaimSource<'static>> = vec![
++            (
++                Box::new(move |x| placement.eq_above(x) * placed.at(&x[..placement.variables])),
++                values[0],
++            ),
++            (Box::new(move |x| eq_eval(&z, x)), values[1]),
++            (Box::new(move |x| whole.at(x)), values[2]),
++        ];
++        (data, source)
++    }
++
++    /// The claims' weights as data against the closures the source boxes, each at points of the stack, and their
++    /// batch against the source's `evaluate_basis`.
++    #[test]
++    fn stack_weights_as_data_match_the_closures() {
++        let mut next = random_e(0xA076_1D64_78BD_642F);
++        for stack_log in [4, 9, 16] {
++            let (data, source) = stack_claims(stack_log, 0xE703_7ED1_A0B4_28DB);
++            let scales: Vec<E> = (0..data.len()).map(|_| next()).collect();
++            for _ in 0..4 {
++                let point: Vec<E> = (0..stack_log).map(|_| next()).collect();
++                let mut distinct = Vec::new();
++                for ((weight, value), (weight_source, value_source)) in data.iter().zip(&source) {
++                    assert_eq!(weight.at(&point), weight_source(&point));
++                    assert_eq!(value, value_source);
++                    distinct.push(weight.at(&point));
++                }
++                assert!(distinct[0] != distinct[1] && distinct[1] != distinct[2] && distinct[0] != distinct[2]);
++                let weights: Vec<E> = source.iter().map(|(weight, _)| weight(&point)).collect();
++                assert_eq!(
++                    stacked_basis(&scales, &data, &point),
++                    crate::multilinear::dot(&scales, &weights)
++                );
++            }
++        }
++    }
++
++    /// A glued claim's weight as data against the closures the source boxes, and the terminal weight against the
++    /// source's expression: the basis at the rotated point, then each glued claim from its level on.
++    #[test]
++    fn glued_weights_and_the_terminal_weight_match_the_source() {
++        let mut next = random_e(0x8EBC_6AF0_9C88_C6E3);
++        let (stack_log, lane_folds) = (9, 6);
++        let (claims, claims_source) = stack_claims(stack_log, 0x5899_65CC_7537_4CC3);
++        let scales: Vec<E> = (0..claims.len()).map(|_| next()).collect();
++        let evaluate_basis = |point: &[E]| {
++            let weights: Vec<E> = claims_source.iter().map(|(weight, _)| weight(point)).collect();
++            crate::multilinear::dot(&scales, &weights)
++        };
++        // Two levels' claims: an OOD claim and a batch of queries each, on the coordinates their level left.
++        let mut glued = Vec::new();
++        let mut glued_source = Vec::new();
++        for fold_start in [6, 8] {
++            let mu = stack_log - fold_start;
++            let ood_point: Vec<E> = (0..mu).map(|_| next()).collect();
++            let queries: Vec<u64> = (0..5).map(|_| next().c0).collect();
++            let query_weights: Vec<E> = (0..5).map(|_| next()).collect();
++            let scalars = [next(), next()];
++            glued.push(GluedClaim {
++                scalar: scalars[0],
++                fold_start,
++                weight: GluedWeight::Ood(ood_point.clone()),
++            });
++            glued.push(GluedClaim {
++                scalar: scalars[1],
++                fold_start,
++                weight: GluedWeight::Queries(mu, queries.clone(), query_weights.clone()),
++            });
++            glued_source.push(GluedClaimSource {
++                scalar: scalars[0],
++                fold_start,
++                weight_at: Box::new(move |x| eq_eval(&ood_point, x)),
++            });
++            glued_source.push(GluedClaimSource {
++                scalar: scalars[1],
++                fold_start,
++                weight_at: Box::new(move |x| induced_weight(mu, &queries, &query_weights, x)),
++            });
++        }
++        for _ in 0..4 {
++            let point: Vec<E> = (0..stack_log).map(|_| next()).collect();
++            for (claim, claim_source) in glued.iter().zip(&glued_source) {
++                assert_eq!(
++                    claim.weight.at(&point[claim.fold_start..]),
++                    (claim_source.weight_at)(&point[claim_source.fold_start..])
++                );
++            }
++            let mut weight = evaluate_basis(&[&point[lane_folds..], &point[..lane_folds]].concat());
++            for glued_claim in &glued_source {
++                weight += glued_claim.scalar * (glued_claim.weight_at)(&point[glued_claim.fold_start..]);
++            }
++            assert_eq!(terminal_weight(&scales, &claims, &glued, &point, lane_folds), weight);
++        }
++        assert_eq!(
++            terminal_weight(&scales, &claims, &[], &vec![E::ZERO; stack_log], lane_folds),
++            evaluate_basis(&vec![E::ZERO; stack_log])
++        );
++    }
++
++    /// The rows' lanes, their batch and the final level's check against the source's closure and loops: level 0 and
++    /// a deeper one, rows that hold and one that does not, at each position.
++    #[test]
++    fn rows_by_index_match_the_source() {
++        let mut next = random_e(0x1D8E_4E27_C47D_124F);
++        for level in [0, 1, 2] {
++            // The source's closure.
++            let lanes_of_source = |row: &[K]| -> Vec<E> {
++                if level == 0 {
++                    row.iter().rev().map(|&word| E::from(word)).collect()
++                } else {
++                    ext_row(row)
++                }
++            };
++            let mu = 3;
++            let subspace = Subspace::new(mu);
++            // A final polynomial over K, so that a level-0 row, of K words, can hold.
++            let residual: Vec<E> = (0..1 << mu).map(|_| E::from(K(next().c0))).collect();
++            let level_folds: Vec<E> = (0..2).map(|_| next()).collect();
++            let queries: Vec<u64> = (0..6).map(|_| next().c0 & 0xFF).collect();
++            // A row whose four lanes are one value folds to that value.
++            let honest: Vec<Vec<K>> = queries
++                .iter()
++                .map(|&query| {
++                    let value = novel_eval(&residual, &subspace.at(K(query)));
++                    let lane = if level == 0 {
++                        vec![K(value.c0)]
++                    } else {
++                        vec![K(value.c0), K(value.c1), K(value.c2)]
++                    };
++                    lane.repeat(4)
++                })
++                .collect();
++            let row_words = if level == 0 { 4 } else { 12 };
++            let random: Vec<Vec<K>> = (0..6).map(|_| (0..row_words).map(|_| K(next().c0)).collect()).collect();
++            for row in honest.iter().chain(&random) {
++                assert_eq!(lanes_of(level, row), lanes_of_source(row));
++            }
++            let weights: Vec<E> = (0..6).map(|_| next()).collect();
++            for (words, n_weights) in [(&honest, 6), (&random, 6), (&random, 4), (&honest, 0)] {
++                let batched: E = words
++                    .iter()
++                    .zip(&weights[..n_weights])
++                    .map(|(row, &query_weight)| query_weight * fold_row(lanes_of_source(row), &level_folds))
++                    .sum();
++                assert_eq!(batched_rows(level, words, &weights[..n_weights], &level_folds), batched);
++            }
++            // The source's loop: the first row that does not hold fails it.
++            let holds_source = |queries: &[u64], words: Vec<Vec<K>>| -> Result<(), VerifierError> {
++                for (&query, row) in queries.iter().zip(words) {
++                    require(
++                        fold_row(lanes_of_source(&row), &level_folds) == novel_eval(&residual, &subspace.at(K(query))),
++                        VerifierError::WhirFinalQuery,
++                    )?;
++                }
++                Ok(())
++            };
++            let mut cases = vec![honest.clone(), Vec::new(), honest[..3].to_vec()];
++            for broken in 0..honest.len() {
++                let mut words = honest.clone();
++                words[broken] = random[broken].clone();
++                cases.push(words);
++            }
++            for (case, words) in cases.into_iter().enumerate() {
++                let holds = final_queries_hold(level, mu, &queries, &words, &level_folds, &residual);
++                assert_eq!(holds, holds_source(&queries, words).is_ok(), "{level} {case}");
++                assert_eq!(holds, case < 3, "{level} {case}");
++            }
++        }
++    }
++
++    /// The opening as the levels' loop over data weights against the source's, with its boxed closures, through
++    /// `verify_stacked_opening`: the result, and the transcript after it, on proofs of random bytes. Replayed, a
++    /// long one is walked to the end of the opening, through every level, and a short one runs out at each depth;
++    /// checked, it is rejected. Sizes of three levels and of four, at two rates, and shapes outside the table.
++    #[test]
++    fn opening_by_levels_matches_the_source() {
++        let long = random_bytes(0x2545_F491_4F6C_DD1D, 3 << 20);
++        let after = |mut transcript: Transcript| (transcript.sample(), transcript.scalars_read(), transcript.finish());
++        for (stack_log, log_inv_rate) in [(16, 1), (16, 4), (21, 2), (15, 1), (16, 5)] {
++            let (claims, claims_source) = stack_claims(stack_log, 0x9E37_79B9_7F4A_7C15);
++            for checked in [false, true] {
++                for length in [0, 24, 200, 4_000, 60_000, 400_000, long.len()] {
++                    let proof = &long[..length];
++                    let root = Digest([7; 32]);
++                    let mut transcript = Transcript::new(proof, Digest([3; 32]), Digest([4; 32]), checked);
++                    let mut transcript_source = Transcript::new(proof, Digest([3; 32]), Digest([4; 32]), checked);
++                    let result =
++                        crate::verify_stacked_opening(&mut transcript, root, stack_log, 40, log_inv_rate, &claims);
++                    let result_source = verify_stacked_opening_source(
++                        &mut transcript_source,
++                        root,
++                        stack_log,
++                        40,
++                        log_inv_rate,
++                        &claims_source,
++                    );
++                    let case = format!("{stack_log} {log_inv_rate} {checked} {length}");
++                    assert_eq!(result, result_source, "{case}");
++                    assert_eq!(after(transcript), after(transcript_source), "{case}");
++                    if whir_queries(stack_log, log_inv_rate).is_none() {
++                        assert_eq!(result, Err(VerifierError::WhirShape), "{case}");
++                    } else if checked {
++                        assert!(result.is_err(), "{case}");
++                    } else if length == long.len() {
++                        assert_eq!(result, Ok(()), "{case}");
++                    } else if length <= 60_000 {
++                        assert_eq!(result, Err(VerifierError::ProofExhausted), "{case}");
++                    }
++                }
++            }
++        }
++    }
+ }
