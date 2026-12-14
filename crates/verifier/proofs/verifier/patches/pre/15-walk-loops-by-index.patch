@@ -1,0 +1,441 @@
+Gap: `walk`'s and `verify_keccak_batch`'s adapters and loops: `announced.iter().all(..)` and `.iter().map(..).collect()` over the announced scalars, the loop over `GLOBAL_COLUMN_BASES.into_iter().zip(&evaluations)` with its `extend` of a `map`, the loop over the public input's limbs with its `?`, `claims.iter().filter_map(|claim| claim.on_stack(&layout))`, the array pattern `let [output, inputs] = keccak_claims(..)`, the statement's `as_chunks_mut::<8>().0.iter_mut().zip(..)` and `transcript.finish().map(drop)` - Aeneas hits an internal error on both functions and ignores their bodies; it cannot read the borrow the array pattern moves out of, nor join a loop's states over a borrow of the `Layout`, which holds a `&Bytecode`; and Lean has no `FnOnce` for the function `drop`
+Each loop is a function added here, by index, and `walk` calls it where the loop was, so `walk`
+itself has no loop and its `?`s are as the source has them.
+`high_limbs_are_zero`: a flag every scalar with a nonzero high limb clears, which is `all`.
+`low_limbs`: the scalars' `c0`, pushed in order.
+`push_table_claims`: for each table the zip reached, in order, a claim per column, at
+`GLOBAL_COLUMN_BASES[table] + local`, the table's point cloned.
+`push_public_claims`: the three memory limbs' claims, in order, returning at the first
+`multilinear_eval` that fails, as the `?` in the source's loop did.
+`push_stack_claims`: each claim's `on_stack`, pushed when it is `Some`, in order, which is the
+`filter_map`. `on_stack` takes the layout's placements and its stack's log size, the two fields it
+read, where it took the layout.
+`keccak_claims` returns the pair of its two claims where it returned an array of the two.
+`keccak_batch_statement`: the three words copied, little endian, to bytes `0..8`, `8..16` and
+`16..24` of the statement, the chunks the zip paired them with; the last eight stay zero.
+`verify_keccak_batch` ends on `transcript.finish()?; Ok(())`, which is `finish().map(drop)`.
+Tests, added here, each against the source's expression or loop copied into it:
+tests::announced_scalars_by_index_match_the_source (none, words, and a nonzero high limb of each
+kind at each position); tests::pushed_claims_by_index_match_the_source (no table, fewer than
+there are bases, all and more, a table of no column; then the public input's lines);
+tests::stack_claims_by_index_match_the_filter (placed columns and columns that are not, in any
+order, and no claim; each weight against the closure the source boxes, at points of the stack);
+tests::keccak_claims_as_a_pair_match_the_array;
+tests::keccak_batch_statement_by_word_matches_the_chunks. `walk` and `verify_keccak_batch`
+themselves have no direct test: no prover is at hand in this crate, and a proof of random bytes
+shows only where it is rejected. The real-proof suite (`-p stable_lean_vm_core --test verifiers`)
+verifies and replays executions through `walk`, and `-p stable_keccak_gkr` proves and verifies
+Keccak batches through `verify_keccak_batch`; both are in `patches/pre/tests`.
+mutation, each caught by the test named for its item and by the real-proof suite:
+`high_limbs_are_zero` reading `c1` alone -> both fail; skipping the first scalar -> both fail;
+`low_limbs` pushing the first limb for each -> both fail; `push_table_claims` one column along ->
+both fail; every table at the first table's point -> both fail; `push_public_claims` with two
+limbs' columns swapped -> both fail; `push_stack_claims` putting the first claim for each -> both
+fail; `keccak_claims` with its two claims swapped -> both fail. `keccak_batch_statement` with the
+depth big endian -> its test fails, and `-p stable_keccak_gkr`.
+NOT caught, by any of the three suites: `verify_keccak_batch` without its `transcript.finish()?`.
+No suite gives it a proof with bytes left over.
+
+diff --git a/crates/verifier/src/bus.rs b/crates/verifier/src/bus.rs
+index 2268f369c3..a86cda37f2 100644
+--- a/crates/verifier/src/bus.rs
++++ b/crates/verifier/src/bus.rs
+@@ -101,8 +101,8 @@ pub struct ColumnClaim {
+ 
+ impl ColumnClaim {
+     /// `None` for a column nothing commits, whose claim never reaches the stack.
+-    pub fn on_stack(&self, layout: &Layout) -> Option<StackClaim> {
+-        let point = layout.placements[self.column]?.stack_point(&self.point, layout.stack_log);
++    pub fn on_stack(&self, placements: &[Option<Placement>], stack_log: usize) -> Option<StackClaim> {
++        let point = placements[self.column]?.stack_point(&self.point, stack_log);
+         Some((StackWeight::Eq(point), self.value))
+     }
+ }
+diff --git a/crates/verifier/src/lib.rs b/crates/verifier/src/lib.rs
+index 5eff568675..cdf7f16ef9 100644
+--- a/crates/verifier/src/lib.rs
++++ b/crates/verifier/src/lib.rs
+@@ -40,7 +40,7 @@ pub use hash::Digest;
+ pub use multilinear::{Placement, stack_offsets};
+ pub use whir::{Subspace, WhirConfig, derive_config, subspace_roots};
+ 
+-use bus::{ColumnClaim, table_sumcheck, verify_bus_balance};
++use bus::{ColumnClaim, TableEvaluations, table_sumcheck, verify_bus_balance};
+ use field::powers;
+ use hash::{ROUNDS, STATE_LANES};
+ use keccak::{INPUT_WORDS, KeccakShape, LANE_BITS, OUTPUT_WORDS, output_weights, verify_keccak};
+@@ -226,6 +226,15 @@ pub fn replay_unchecked(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u
+     walk(bytecode, public_input, proof, false)
+ }
+ 
++/// A Keccak batch's public input: its shape, the words `log_steps`, `depth`, `log_inv_rate` and zero, little endian.
++fn keccak_batch_statement(log_steps: usize, depth: usize, log_inv_rate: usize) -> [u8; 32] {
++    let mut statement = [0u8; 32];
++    statement[..8].copy_from_slice(&(log_steps as u64).to_le_bytes());
++    statement[8..16].copy_from_slice(&(depth as u64).to_le_bytes());
++    statement[16..24].copy_from_slice(&(log_inv_rate as u64).to_le_bytes());
++    statement
++}
++
+ /// Exposed for the Keccak reduction's benchmark and tests: a batch of `2^log_steps` permutations proved alone, a state
+ /// committed every `depth` rounds, the committed states the stack's first words and zero past their last lane.
+ ///
+@@ -251,15 +260,7 @@ pub fn verify_keccak_batch(
+         (MIN_STACKED_LOG..=MAX_STACKED_LOG).contains(&stack_log),
+         VerifierError::CommittedSize,
+     )?;
+-    let mut statement = [0u8; 32];
+-    for (bytes, word) in statement
+-        .as_chunks_mut::<8>()
+-        .0
+-        .iter_mut()
+-        .zip([log_steps, depth, log_inv_rate])
+-    {
+-        *bytes = (word as u64).to_le_bytes();
+-    }
++    let statement = keccak_batch_statement(log_steps, depth, log_inv_rate);
+     let mut transcript = Transcript::new(proof, Digest(*fiat_shamir_iv), Digest(statement), true);
+     let root = transcript.next_digest()?;
+     let ood = read_ood(&mut transcript, stack_log)?;
+@@ -274,7 +275,8 @@ pub fn verify_keccak_batch(
+     let states = (STATE_LANES * shape.segments()) as u64;
+     let lanes = layout::committed_lanes(states << log_steps, stack_log);
+     verify_stacked_opening(&mut transcript, root, stack_log, lanes, log_inv_rate, &claims)?;
+-    transcript.finish().map(drop)
++    transcript.finish()?;
++    Ok(())
+ }
+ 
+ /// Variables of the word index the KECCAK table's claims are batched by: the output words at 0, the input words from
+@@ -286,13 +288,79 @@ pub const _ASSERT_768FD1E1: () = assert!(OUTPUT_WORDS <= KECCAK_INPUT_BASE && KE
+ /// The KECCAK table's claims at its point on the output words, `out`, and the input words, `input`, as one claim on the
+ /// output's bits and one on the input words, batched by an `eq` table over [`KECCAK_WORD_BITS`] challenges: what the
+ /// Keccak reduction takes. Each is its weights, per bit and per word, and its value.
+-fn keccak_claims(transcript: &mut Transcript, out: &[E], input: &[E]) -> [(Vec<E>, E); 2] {
++fn keccak_claims(transcript: &mut Transcript, out: &[E], input: &[E]) -> ((Vec<E>, E), (Vec<E>, E)) {
+     let weights = eq_kernel(&transcript.samples(KECCAK_WORD_BITS));
+     let (w_out, w_in) = (&weights[..OUTPUT_WORDS], &weights[KECCAK_INPUT_BASE..][..INPUT_WORDS]);
+-    [
++    (
+         (output_weights(w_out), dot(w_out, out)),
+         (w_in.to_vec(), dot(w_in, input)),
+-    ]
++    )
++}
++
++/// Whether every announced scalar is a word: its two high limbs zero.
++fn high_limbs_are_zero(announced: &[E]) -> bool {
++    let mut zero = true;
++    for i in 0..announced.len() {
++        if announced[i].c1 != 0 || announced[i].c2 != 0 {
++            zero = false;
++        }
++    }
++    zero
++}
++
++/// The scalars' low limbs.
++fn low_limbs(values: &[E]) -> Vec<u64> {
++    let mut limbs = Vec::with_capacity(values.len());
++    for i in 0..values.len() {
++        limbs.push(values[i].c0);
++    }
++    limbs
++}
++
++/// Each table's evaluations as claims on its columns, at the table's point, the tables in order.
++fn push_table_claims(claims: &mut Vec<ColumnClaim>, evaluations: &[TableEvaluations]) {
++    for table in 0..GLOBAL_COLUMN_BASES.len().min(evaluations.len()) {
++        for local in 0..evaluations[table].1.len() {
++            claims.push(ColumnClaim {
++                column: GLOBAL_COLUMN_BASES[table] + local,
++                point: evaluations[table].0.clone(),
++                value: evaluations[table].1[local],
++            });
++        }
++    }
++}
++
++/// The public input's claims: each memory limb's public line at the challenge.
++fn push_public_claims(
++    claims: &mut Vec<ColumnClaim>,
++    public_point: &[E],
++    public_challenge: E,
++    public_pairs: [(u64, u64); 3],
++) -> Result<(), VerifierError> {
++    let columns = [MEMORY_0, MEMORY_1, MEMORY_2];
++    for limb in 0..columns.len() {
++        let (low, high) = public_pairs[limb];
++        claims.push(ColumnClaim {
++            column: columns[limb],
++            point: public_point.to_vec(),
++            value: multilinear_eval(&[K(low), K(high)], &[public_challenge])?,
++        });
++    }
++    Ok(())
++}
++
++/// The claims on committed columns, each on the stack, in order.
++fn push_stack_claims(
++    stack_claims: &mut Vec<StackClaim>,
++    claims: &[ColumnClaim],
++    placements: &[Option<Placement>],
++    stack_log: usize,
++) {
++    for i in 0..claims.len() {
++        if let Some(claim) = claims[i].on_stack(placements, stack_log) {
++            stack_claims.push(claim);
++        }
++    }
+ }
+ 
+ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: bool) -> Result<Summary, VerifierError> {
+@@ -301,12 +369,9 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
+ 
+     // 1] memory log-size, table row counts, and log-inv-rate in WHIR
+     let announced = transcript.next_scalars(2 + N_TABLES)?;
+-    require(
+-        announced.iter().all(|value| value.c1 == 0 && value.c2 == 0),
+-        VerifierError::AnnouncedHighLimb,
+-    )?;
++    require(high_limbs_are_zero(&announced), VerifierError::AnnouncedHighLimb)?;
+     let log_memory = announced[0].c0;
+-    let table_rows: Vec<u64> = announced[1..1 + N_TABLES].iter().map(|value| value.c0).collect();
++    let table_rows = low_limbs(&announced[1..1 + N_TABLES]);
+     let log_inverse_rate = announced[1 + N_TABLES].c0;
+     require(
+         (MIN_LOG_INV_RATE as u64..=MAX_LOG_INV_RATE as u64).contains(&log_inverse_rate),
+@@ -346,13 +411,7 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
+         &mut transcript,
+     )?;
+     let mut claims = bus.claims;
+-    for (base, (point, values)) in GLOBAL_COLUMN_BASES.into_iter().zip(&evaluations) {
+-        claims.extend(values.iter().enumerate().map(|(local, &value)| ColumnClaim {
+-            column: base + local,
+-            point: point.clone(),
+-            value,
+-        }));
+-    }
++    push_table_claims(&mut claims, &evaluations);
+ 
+     // 5] binding the public input: each memory limb's claim is that limb's public line at the challenge, which the
+     // verifier evaluates itself, so the prover sends nothing. The public input's words are 128-bit, so the top limb's
+@@ -362,20 +421,14 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
+     let mut public_point = vec![E::ZERO; layout.placements[MEMORY_0].expect("memory is committed").variables];
+     public_point[0] = public_challenge;
+     let public_pairs = [(first.c0, second.c0), (first.c1, second.c1), (first.c2, second.c2)];
+-    for (column, (low, high)) in [MEMORY_0, MEMORY_1, MEMORY_2].into_iter().zip(public_pairs) {
+-        claims.push(ColumnClaim {
+-            column,
+-            point: public_point.clone(),
+-            value: multilinear_eval(&[K(low), K(high)], &[public_challenge])?,
+-        });
+-    }
++    push_public_claims(&mut claims, &public_point, public_challenge, public_pairs)?;
+ 
+     // 6] KECCAK validity. The table's claims on its output and input words become a claim on the output and one on the
+     // input words at the table's point (`keccak_claims`), which the reduction takes: they leave the batch, their columns
+     // having no placement.
+     let (point, values) = &evaluations[OP_KECCAK];
+     let keccak_start = transcript.scalars_read();
+-    let [output, inputs] = keccak_claims(
++    let (output, inputs) = keccak_claims(
+         &mut transcript,
+         &values[KECCAK_OUT..KECCAK_OUT + OUTPUT_WORDS],
+         &values[KECCAK_INW..KECCAK_INW + INPUT_WORDS],
+@@ -394,7 +447,7 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
+     let qkeccak = layout.placements[QKECCAK].expect("q_keccak is committed");
+     let (target, weight) = ring_switch(opening, &slices, &mut transcript);
+     let mut stack_claims: Vec<StackClaim> = vec![(StackWeight::Placed(qkeccak, weight), target)];
+-    stack_claims.extend(claims.iter().filter_map(|claim| claim.on_stack(&layout)));
++    push_stack_claims(&mut stack_claims, &claims, &layout.placements, layout.stack_log);
+     stack_claims.push(ood);
+     verify_stacked_opening(
+         &mut transcript,
+@@ -434,4 +487,186 @@ mod tests {
+             Err(VerifierError::CommittedSize)
+         );
+     }
++
++    /// The batch's statement by word against the source's loop over `as_chunks_mut`.
++    #[test]
++    fn keccak_batch_statement_by_word_matches_the_chunks() {
++        for (log_steps, depth, log_inv_rate) in [(0, 0, 0), (9, 12, 1), (20, 24, 4), (usize::MAX, 1 << 40, 258)] {
++            let mut statement = [0u8; 32];
++            for (bytes, word) in statement
++                .as_chunks_mut::<8>()
++                .0
++                .iter_mut()
++                .zip([log_steps, depth, log_inv_rate])
++            {
++                *bytes = (word as u64).to_le_bytes();
++            }
++            assert_eq!(keccak_batch_statement(log_steps, depth, log_inv_rate), statement);
++        }
++    }
++
++    /// The announced scalars' checks and limbs by index against the source's adapters: none, words, and a nonzero
++    /// high limb of each kind at each position.
++    #[test]
++    fn announced_scalars_by_index_match_the_source() {
++        let mut next = field::random_e(0x9E37_79B9_7F4A_7C15);
++        let words: Vec<E> = (0..5).map(|_| E::new(next().c0, 0, 0)).collect();
++        let mut cases = vec![Vec::new(), words.clone()];
++        for at in 0..words.len() {
++            for limb in 1..3 {
++                let mut announced = words.clone();
++                if limb == 1 {
++                    announced[at].c1 = 1 << at;
++                } else {
++                    announced[at].c2 = 1 << at;
++                }
++                cases.push(announced);
++            }
++        }
++        for (case, announced) in cases.iter().enumerate() {
++            assert_eq!(
++                high_limbs_are_zero(announced),
++                announced.iter().all(|value| value.c1 == 0 && value.c2 == 0)
++            );
++            assert_eq!(high_limbs_are_zero(announced), case < 2);
++            let limbs: Vec<u64> = announced.iter().map(|value| value.c0).collect();
++            assert_eq!(low_limbs(announced), limbs);
++        }
++    }
++
++    /// A claim's weight as the source has it, a boxed closure.
++    type WeightSource = Box<dyn Fn(&[E]) -> E>;
++
++    fn same_claims(claims: &[ColumnClaim], source: &[ColumnClaim]) {
++        assert_eq!(claims.len(), source.len());
++        for (claim, claim_source) in claims.iter().zip(source) {
++            assert_eq!(claim.column, claim_source.column);
++            assert_eq!(claim.point, claim_source.point);
++            assert_eq!(claim.value, claim_source.value);
++        }
++    }
++
++    /// The claims the walk pushes, by index, against the source's loops: the tables' evaluations (no table, fewer
++    /// than there are bases, all of them and more, a table of no column), then the public input's lines.
++    #[test]
++    fn pushed_claims_by_index_match_the_source() {
++        let mut next = field::random_e(0x2545_F491_4F6C_DD1D);
++        for tables in [0, 2, N_TABLES, N_TABLES + 2] {
++            let evaluations: Vec<TableEvaluations> = (0..tables)
++                .map(|table| {
++                    let point = (0..table + 1).map(|_| next()).collect();
++                    let values = (0..(3 * table) % 7).map(|_| next()).collect();
++                    (point, values)
++                })
++                .collect();
++            let seed = ColumnClaim {
++                column: 7,
++                point: vec![next()],
++                value: next(),
++            };
++            let mut claims = vec![ColumnClaim {
++                column: seed.column,
++                point: seed.point.clone(),
++                value: seed.value,
++            }];
++            let mut source = vec![seed];
++            push_table_claims(&mut claims, &evaluations);
++            for (base, (point, values)) in GLOBAL_COLUMN_BASES.into_iter().zip(&evaluations) {
++                source.extend(values.iter().enumerate().map(|(local, &value)| ColumnClaim {
++                    column: base + local,
++                    point: point.clone(),
++                    value,
++                }));
++            }
++            same_claims(&claims, &source);
++
++            let public_challenge = next();
++            let mut public_point = vec![E::ZERO; tables + 1];
++            public_point[0] = public_challenge;
++            let (first, second) = (next(), next());
++            let public_pairs = [(first.c0, second.c0), (first.c1, second.c1), (first.c2, second.c2)];
++            assert_eq!(
++                push_public_claims(&mut claims, &public_point, public_challenge, public_pairs),
++                Ok(())
++            );
++            for (column, (low, high)) in [MEMORY_0, MEMORY_1, MEMORY_2].into_iter().zip(public_pairs) {
++                source.push(ColumnClaim {
++                    column,
++                    point: public_point.clone(),
++                    value: multilinear_eval(&[K(low), K(high)], &[public_challenge]).expect("a line"),
++                });
++            }
++            same_claims(&claims, &source);
++        }
++    }
++
++    /// The claims put on the stack, by index, against the source's `filter_map`: columns that are placed and columns
++    /// that are not, in any order, and no claim. Each weight is compared at points of the stack.
++    #[test]
++    fn stack_claims_by_index_match_the_filter() {
++        let mut next = field::random_e(0xD1B5_4A32_D192_ED03);
++        let stack_log = 6;
++        let placements = vec![
++            Some(multilinear::Placement { variables: 3, index: 8 }),
++            None,
++            Some(multilinear::Placement { variables: 5, index: 32 }),
++            None,
++            Some(multilinear::Placement { variables: 2, index: 4 }),
++        ];
++        for columns in [vec![], vec![1], vec![0, 1, 2, 3, 4], vec![4, 3, 3, 0, 2, 1, 0]] {
++            let claims: Vec<ColumnClaim> = columns
++                .iter()
++                .map(|&column| ColumnClaim {
++                    column,
++                    point: (0..placements[column].map_or(1, |placement| placement.variables))
++                        .map(|_| next())
++                        .collect(),
++                    value: next(),
++                })
++                .collect();
++            let seed_value = next();
++            let mut stack_claims = vec![(StackWeight::Eq(vec![E::ONE; stack_log]), seed_value)];
++            push_stack_claims(&mut stack_claims, &claims, &placements, stack_log);
++            // The source's weights, as it boxes them.
++            let mut source: Vec<(WeightSource, E)> =
++                vec![(Box::new(move |x| eq_eval(&vec![E::ONE; stack_log], x)), seed_value)];
++            source.extend(claims.iter().filter_map(|claim| {
++                let point = placements[claim.column]?.stack_point(&claim.point, stack_log);
++                let weight: WeightSource = Box::new(move |x| eq_eval(&point, x));
++                Some((weight, claim.value))
++            }));
++            assert_eq!(stack_claims.len(), source.len());
++            let placed = columns.iter().filter(|&&column| placements[column].is_some()).count();
++            assert_eq!(stack_claims.len(), 1 + placed);
++            for _ in 0..3 {
++                let x: Vec<E> = (0..stack_log).map(|_| next()).collect();
++                for ((weight, value), (weight_source, value_source)) in stack_claims.iter().zip(&source) {
++                    assert_eq!(weight.at(&x), weight_source(&x));
++                    assert_eq!(value, value_source);
++                }
++            }
++        }
++    }
++
++    /// The KECCAK table's two claims as a pair against the source's array of the two.
++    #[test]
++    fn keccak_claims_as_a_pair_match_the_array() {
++        use hash::Digest;
++        let mut next = field::random_e(0xA076_1D64_78BD_642F);
++        let out: Vec<E> = (0..OUTPUT_WORDS).map(|_| next()).collect();
++        let input: Vec<E> = (0..INPUT_WORDS).map(|_| next()).collect();
++        let mut transcript = Transcript::new(&[], Digest([1; 32]), Digest([2; 32]), true);
++        let mut transcript_source = Transcript::new(&[], Digest([1; 32]), Digest([2; 32]), true);
++        let (output, inputs) = keccak_claims(&mut transcript, &out, &input);
++        let source: [(Vec<E>, E); 2] = {
++            let weights = eq_kernel(&transcript_source.samples(KECCAK_WORD_BITS));
++            let (w_out, w_in) = (&weights[..OUTPUT_WORDS], &weights[KECCAK_INPUT_BASE..][..INPUT_WORDS]);
++            [
++                (output_weights(w_out), dot(w_out, &out)),
++                (w_in.to_vec(), dot(w_in, &input)),
++            ]
++        };
++        assert_eq!([output, inputs], source);
++        assert_eq!(transcript.sample(), transcript_source.sample());
++    }
+ }

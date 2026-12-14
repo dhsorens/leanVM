@@ -49,8 +49,9 @@ both fail; `stacked_basis` taking the first claim's weight for each -> both fail
 `batched_rows` without its first row -> both fail; `terminal_weight` at the point not rotated ->
 both fail; `terminal_weight` without its first glued claim -> both fail; the levels' loop from
 level 1 -> both fail; one level short -> both fail; the flag never set -> both fail.
-Caught by its test, NOT by the real-proof suite: `Ring` plus one (the suite verifies no Keccak
-batch); `final_queries_hold` skipping its first query (the suite's proofs are honest there).
+Caught by its test, NOT by the real-proof suite: `Ring` plus one, which `-p stable_keccak_gkr`
+catches, the suite that verifies Keccak batches; `final_queries_hold` skipping its first query
+(the suite's proofs are honest there).
 Caught by the real-proof suite, NOT by `cargo test -p verifier`: `verify_stacked_opening` taking
 the first claim's value for each; the query batch glued with `lambda` for `lambda^2`; the root not
 moved to the next level's; an OOD claim's `fold_start` one early; `walk`'s claim built as `Ring`

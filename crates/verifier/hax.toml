@@ -33,8 +33,6 @@ opaque = [
   "crate::layout::tables",
 
   # Aeneas internal errors, each still to be reduced to a reportable case.
-  "crate::walk",  # lib.rs:328
-  "crate::verify_keccak_batch",  # lib.rs:224
   "crate::da::encode",
   "crate::keccak::verify_layer",  # keccak.rs:143
   "crate::layout::build_layout",  # layout.rs:536

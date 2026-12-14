@@ -2,3 +2,5 @@
 -p verifier
 # The suite that checks the verifier against real proofs, through both encodings and every rate.
 -p stable_lean_vm_core --test verifiers
+# The suite that proves Keccak batches and verifies them, through `verify_keccak_batch`.
+-p stable_keccak_gkr
