@@ -1,0 +1,906 @@
+Gap: the Keccak reduction's adapters and loops: `instance_weights`'s `iter().map(..).collect()` over a `sum` of a `map`; in `verify_layer`, the sums of filtered ranges, `iter().enumerate().take(..)`, `iter().sum::<E>()`, `iter().copied().map(Some).collect()`, `chunks(64).zip(..).map(..).sum()`, `std::array::from_fn` with a closure calling a closure, and `(0..BITS).map(..).collect()`; `slot_row`'s `chunks(64).enumerate()` and `iter_mut().zip(..)`; `weights_of`'s parameter `fn(usize) -> &'static [Window]`; `input_slice_weights`'s `from_fn` over `chunks(64).zip(..).map(..).sum()`; in `verify_keccak`, `[.., ..].concat()`, the loop over the layers with its `?` followed by more of the function, and `(0..K_BITS).map(..).collect()`; and `push_all`'s `if let Some(win) = wins[k]` - Aeneas reports an internal error on `verify_layer`, "could not find: trait_impl_id" on the sums, "invalid input for unop: fn_def_to_fn_ptr" on the function items passed as pointers, "arrow types are not supported yet" on `weights_of`'s signature, "early returns inside of loops are not supported yet" on `verify_keccak`, and "not allowed to expand enumerations with several variants" on the match of an array's element in place; the hax Lean library has no `IterMut` as an iterator
+Each adapter is a loop by index, in the adapter's order, and each sum starts from zero and adds in
+that order.
+`push_all` copies `wins[k]` out before it matches it: `Option<Window>` is `Copy`.
+`instance_weights`: for each of the `PACK` embeddings, in order, the powers at its set bits, summed.
+`verify_layer`: `projected_product` is the sum over the product's coefficients of the instances
+whose projection reads the coefficient, times it; `iota_weight` is the loop over the segments, the
+`take` being the shorter of the eq table and the shape's segments, each constant's set bits summed
+in lane 0; `total` is `iter().sum::<E>()`; `some_each` (of `multilinear.rs`) is
+`iter().copied().map(Some).collect()`; `weights_at_local` goes over the weights' chunks of 64, the
+last one shorter when the weights are not whole lanes, zipped with `eq_lane`, so over the shorter
+of the two; `round_input_weights` is the `from_fn` over the lanes, its closure `shifted` written
+out at 4 and at 3, then the map over the bit positions.
+`verify_layers` is `verify_keccak`'s loop over the layers after the first, which returns at the
+first layer that fails; as a function that ends on the loop, its `?` is one Aeneas translates.
+`slot_row`: the chunks of 64 by lane index, and within a chunk the positions the zip with the
+row's 64 reaches, the chunk's length when it is the shorter.
+`weights_of` takes which windows it reads, the input words' or the output words', as a `bool`,
+where it took `input_word_windows` or `output_word_windows`, the only two functions it is given.
+`input_slice_weights`: for each bit `z`, over the chunks the zip with `slots` reaches, the slot's
+weight times the chunk's `z`: an index past a short last chunk panics in both.
+`verify_keccak`: the point is the instance past the pack bits extended by the segment, which is
+the `concat`, and the opening's weights are pushed for `z` in order.
+Tests, added here, with the source's `instance_weights`, `verify_layer`, `slot_row`, `weights_of`,
+`output_weights`, `input_weights`, `input_slice_weights`, `verify_keccak` and `push_all` copied
+into the test module, each calling the copies:
+keccak::tests::push_all_by_entry_matches_the_source (no window, one in each place, two);
+keccak::tests::weights_by_index_match_the_source (`instance_weights` at points and at zero;
+`output_weights` and `input_weights` for no word, some, all and more than there are;
+`input_slice_weights` for no slot, some, all and more);
+keccak::tests::layer_sums_by_index_match_the_source (shapes of one to four segments, one leaving a
+segment index unused; `total`, `projected_product`, `iota_weight` at every layer, `weights_at_local`
+for no lane, one, the state's and as many as the eq table, `round_input_weights`, each against the
+source's expression copied into the test; `slot_row` for the calls the reduction makes, for no
+segment, and for weights that end within a lane);
+keccak::tests::layer_by_helper_matches_the_source (every shape, the first layer, the last and one
+between; a walk that checks nothing, which reaches the claim the layer leaves; a checked walk,
+which a random proof stops at the product; a proof ending at each scalar the layer reads);
+keccak::tests::reduction_by_helper_matches_the_source (every shape; input words of each count the
+contract allows; unchecked, checked, proofs ending within each part; each breach of the contract).
+No test here has a proof that verifies: no prover is at hand in this crate. So the opening's
+weights, which only a checked walk that reaches the end computes, and what a checked layer accepts
+rest on `-p stable_keccak_gkr`, which proves and verifies Keccak batches, and on the real-proof
+suite (`-p stable_lean_vm_core --test verifiers`); both are in `patches/pre/tests`.
+mutation, each caught by the test named for its item unless said otherwise:
+`push_all` matching its first entry each time -> push_all_by_entry fails, and the layout's
+keccak tests; `instance_weights` reading the clear bits -> weights_by_index and layer_by_helper
+fail; without bit 0 -> they fail; `total` keeping the last value -> layer_sums fails;
+`projected_product` with the first instance's weight for each -> it fails; with the first
+coefficient for each -> it fails; `iota_weight` over the whole eq table -> layer_sums,
+layer_by_helper and reduction_by_helper fail; with the first segment's weight for each -> layer_sums
+fails; reading a bit along -> it fails; `weights_at_local` with the first lane's eq for each -> it
+fails; `round_input_weights` shifting by 3 for 4 -> layer_sums and layer_by_helper fail; with
+`eq_z` at `j % 32` -> they fail; `verify_layer` with the equalities of the point less its first
+coordinate -> layer_by_helper and reduction_by_helper fail; `verify_layers` from the third layer
+-> reduction_by_helper fails; `slot_row` without `first` in its slot -> layer_sums fails; reading
+lane 0's weights for each lane -> it fails; `weights_of` with the two kinds of windows swapped ->
+weights_by_index fails, and tests::keccak_claims_as_a_pair_match_the_array; with the first word's
+weight for each -> weights_by_index fails; with a word's first window for each -> it fails;
+`input_slice_weights` with the first slot's weight for each -> it fails.
+Caught by no test of this crate, since a walk that checks nothing does not show them, and caught
+by the suites that verify proofs: `verify_layer` with `kappa` the sum of the claim's `mu` -> the
+real-proof suite and `-p stable_keccak_gkr` fail; `verify_layers` at layer 0 each time -> both
+fail; the product's check without `total(&claim.mu)` -> both fail; the first claim's point as the
+segment then the instance -> the real-proof suite fails; the opening's weights with
+`inputs_row[0]` for each -> both fail; the opening's weights without the second `gamma` -> the
+real-proof suite fails, and `-p stable_keccak_gkr` passes: its batches claim nothing of the input
+words.
+diff --git a/crates/verifier/src/keccak.rs b/crates/verifier/src/keccak.rs
+index 7375349673..036dc31a55 100644
+--- a/crates/verifier/src/keccak.rs
++++ b/crates/verifier/src/keccak.rs
+@@ -13,7 +13,7 @@ use crate::field::{E, K};
+ pub use crate::hash::STATE_LANES;
+ use crate::hash::{KECCAK_PI, KECCAK_RC, KECCAK_RHO, ROUNDS};
+ use crate::layout::{K_BITS, KECCAK_FILL1_COL, KECCAK_FLAG_COL, KECCAK_FLAGS, QKECCAK_SLOTS, QKECCAK_SPARE};
+-use crate::multilinear::{dot, eq_eval, eq_kernel, log2_ceil, multilinear_eval, poly_eval};
++use crate::multilinear::{dot, eq_eval, eq_kernel, log2_ceil, multilinear_eval, poly_eval, some_each};
+ use crate::transcript::{Transcript, sumcheck};
+ use crate::{VerifierError, require};
+ 
+@@ -116,7 +116,8 @@ impl<const N: usize, const M: usize> WordWindows<N, M> {
+     const fn push_all(&mut self, w: usize, wins: [Option<Window>; 2]) {
+         let mut k = 0;
+         while k < wins.len() {
+-            if let Some(win) = wins[k] {
++            let entry = wins[k];
++            if let Some(win) = entry {
+                 self.push(w, win);
+             }
+             k += 1;
+@@ -315,10 +316,17 @@ fn instance_weights(s: E) -> Vec<E> {
+     for b in 1..EMBED_BITS {
+         powers[b] = powers[b - 1] * s;
+     }
+-    RMFE_EMBED
+-        .iter()
+-        .map(|&e| (0..EMBED_BITS).map(|b| if e >> b & 1 == 1 { powers[b] } else { E::ZERO }).sum())
+-        .collect()
++    let mut weights = Vec::with_capacity(PACK);
++    for i in 0..PACK {
++        let mut weight = E::ZERO;
++        for b in 0..EMBED_BITS {
++            if RMFE_EMBED[i] >> b & 1 == 1 {
++                weight += powers[b];
++            }
++        }
++        weights.push(weight);
++    }
++    weights
+ }
+ 
+ /// `x^61`, the first power of `x` of absolute trace one.
+@@ -334,6 +342,73 @@ pub fn layer_point(t: E) -> E {
+ }
+ 
+ /// A claim on the states `step` layers below the committed outputs becomes one on the states a layer further down.
++/// The sum of `values`, from zero, in order.
++fn total(values: &[E]) -> E {
++    let mut total = E::ZERO;
++    for i in 0..values.len() {
++        total += values[i];
++    }
++    total
++}
++
++/// The claim's weighted sum of the packs' unprojected chi: each coefficient of the product polynomial, weighed by
++/// the instances whose projection reads it.
++fn projected_product(product: &[E], mu: &[E]) -> E {
++    let mut projected = E::ZERO;
++    for c in 0..PRODUCT_BITS {
++        let mut functional = E::ZERO;
++        for i in 0..PACK {
++            if RMFE_PROJECT[i] >> c & 1 == 1 {
++                functional += mu[i];
++            }
++        }
++        projected += functional * product[c];
++    }
++    projected
++}
++
++/// What iota adds to a claim at layer `step`: each segment's round constant, its set bits weighed in lane 0.
++fn iota_weight(shape: KeccakShape, step: usize, point: &[E], weights: &[E]) -> E {
++    let segments = eq_kernel(&point[shape.pack_bits()..]);
++    let mut iota = E::ZERO;
++    for segment in 0..segments.len().min(shape.segments()) {
++        let constant = KECCAK_RC[shape.depth * (segment + 1) - step - 1];
++        let mut flipped = E::ZERO;
++        for z in 0..64 {
++            if constant >> z & 1 == 1 {
++                flipped += weights[z];
++            }
++        }
++        iota += segments[segment] * flipped;
++    }
++    iota
++}
++
++/// The claim's weights at the local point: lane by lane, `eq_lane[lane] * dot(eq_z, lane's weights)`.
++fn weights_at_local(weights: &[E], eq_z: &[E], eq_lane: &[E]) -> E {
++    let mut at_local = E::ZERO;
++    for lane in 0..weights.len().div_ceil(64).min(eq_lane.len()) {
++        at_local += eq_lane[lane] * dot(eq_z, &weights[64 * lane..(64 * lane + 64).min(weights.len())]);
++    }
++    at_local
++}
++
++/// The weights of the claim on the state before chi, by bit position: each lane's, with the lanes three and four
++/// columns along batched in by `beta`, times the position's `eq_z`.
++fn round_input_weights(eq_lane: &[E], eq_z: &[E], beta: E) -> Vec<E> {
++    let mut lane_weights = [E::ZERO; STATE_LANES];
++    for lane in 0..STATE_LANES {
++        let shifted4 = eq_lane[along(64 * lane, 4) / 64];
++        let shifted3 = eq_lane[along(64 * lane, 3) / 64];
++        lane_weights[lane] = eq_lane[lane] + beta * (shifted4 + beta * shifted3);
++    }
++    let mut weights = Vec::with_capacity(BITS);
++    for j in 0..BITS {
++        weights.push(lane_weights[j / 64] * eq_z[j % 64]);
++    }
++    weights
++}
++
+ fn verify_layer(
+     transcript: &mut Transcript,
+     shape: KeccakShape,
+@@ -343,28 +418,11 @@ fn verify_layer(
+     // 1] The product polynomial: the claim's weighted sum of the packs' unprojected chi.
+     let product = transcript.next_scalars(PRODUCT_BITS)?;
+     if transcript.checked() {
+-        let projected = (0..PRODUCT_BITS)
+-            .map(|c| {
+-                let functional = (0..PACK)
+-                    .filter(|&i| RMFE_PROJECT[i] >> c & 1 == 1)
+-                    .map(|i| claim.mu[i])
+-                    .sum::<E>();
+-                functional * product[c]
+-            })
+-            .sum::<E>();
++        let projected = projected_product(&product, &claim.mu);
+         // iota flips known positions of lane 0 in every instance.
+-        let segments = eq_kernel(&claim.point[shape.pack_bits()..]);
+-        let mut iota = E::ZERO;
+-        for (segment, &weight) in segments.iter().enumerate().take(shape.segments()) {
+-            let constant = KECCAK_RC[shape.depth * (segment + 1) - step - 1];
+-            iota += weight
+-                * (0..64)
+-                    .filter(|z| constant >> z & 1 == 1)
+-                    .map(|z| claim.weights[z])
+-                    .sum::<E>();
+-        }
++        let iota = iota_weight(shape, step, &claim.point, &claim.weights);
+         require(
+-            projected + iota * claim.mu.iter().sum::<E>() == claim.value,
++            projected + iota * total(&claim.mu) == claim.value,
+             VerifierError::KeccakProduct,
+         )?;
+     }
+@@ -372,11 +430,11 @@ fn verify_layer(
+     // 2] At a random point a pack is one field element, and the polynomial's value a sumcheck claim.
+     let s = layer_point(transcript.sample());
+     let mu = instance_weights(s);
+-    let kappa = mu.iter().sum::<E>();
++    let kappa = total(&mu);
+     let value = poly_eval(&product, s);
+ 
+     // 3] The pack and the segment.
+-    let equalities: Vec<_> = claim.point.iter().copied().map(Some).collect();
++    let equalities = some_each(&claim.point);
+     let (point, value) = sumcheck(transcript, value, 3, &equalities)?;
+ 
+     // 4] The bit position: `sum_j w[j] (kappa T[j] + (kappa + T[j + 1]) T[j + 2])`, the weights one more multilinear factor.
+@@ -385,12 +443,7 @@ fn verify_layer(
+     // Position `j = 64 lane + z` splits the point in two, so `eq(local, j) = eq_z[z] * eq_lane[lane]`.
+     let (eq_z, eq_lane) = (eq_kernel(&local[..6]), eq_kernel(&local[6..]));
+     if transcript.checked() {
+-        let at_local = claim
+-            .weights
+-            .chunks(64)
+-            .zip(&eq_lane)
+-            .map(|(lane, &e)| e * dot(&eq_z, lane))
+-            .sum::<E>();
++        let at_local = weights_at_local(&claim.weights, &eq_z, &eq_lane);
+         require(
+             at_local * (kappa * t[0] + (kappa + t[1]) * t[2]) == value,
+             VerifierError::KeccakLayer,
+@@ -400,11 +453,7 @@ fn verify_layer(
+     // 5] `t[k] = sum_j eq[j] T[j + k]`: one claim on the state before chi, then on the round's input through the linear map.
+     // Position `j` is `k` columns along from `along(j, 5 - k)`, which moves the lane and keeps `z`.
+     let beta = transcript.sample();
+-    let lane_weights: [E; STATE_LANES] = std::array::from_fn(|lane| {
+-        let shifted = |k| eq_lane[along(64 * lane, k) / 64];
+-        eq_lane[lane] + beta * (shifted(4) + beta * shifted(3))
+-    });
+-    let weights: Vec<E> = (0..BITS).map(|j| lane_weights[j / 64] * eq_z[j % 64]).collect();
++    let weights = round_input_weights(&eq_lane, &eq_z, beta);
+     Ok(Claim {
+         value: t[0] + beta * (t[1] + beta * t[2]),
+         mu,
+@@ -413,6 +462,15 @@ fn verify_layer(
+     })
+ }
+ 
++/// The claim on the committed outputs taken down a segment's `depth` layers, to the states the segment starts from.
++fn verify_layers(transcript: &mut Transcript, shape: KeccakShape, first: &Claim) -> Result<Claim, VerifierError> {
++    let mut claim = verify_layer(transcript, shape, 0, first)?;
++    for step in 1..shape.depth {
++        claim = verify_layer(transcript, shape, step, &claim)?;
++    }
++    Ok(claim)
++}
++
+ /// The weight a claim puts on each slice at the slot point whose eq table is `slots`: the segment's eq times the
+ /// claim's position weight, on the slots of the states the claim speaks of. Segment `m` holds lane `l` at slot
+ /// `STATE_LANES * (first + m) + l`, for the first `count` segments.
+@@ -420,10 +478,10 @@ fn slot_row(shape: KeccakShape, claim: &Claim, first: usize, count: usize, slots
+     let segments = eq_kernel(&claim.point[shape.pack_bits()..]);
+     let mut row = [E::ZERO; 64];
+     for segment in 0..count {
+-        for (lane, weights) in claim.weights.chunks(64).enumerate() {
++        for lane in 0..claim.weights.len().div_ceil(64) {
+             let scale = segments[segment] * slots[STATE_LANES * (first + segment) + lane];
+-            for (out, &w) in row.iter_mut().zip(weights) {
+-                *out += scale * w;
++            for z in 0..(claim.weights.len() - 64 * lane).min(64) {
++                row[z] += scale * claim.weights[64 * lane + z];
+             }
+         }
+     }
+@@ -432,12 +490,18 @@ fn slot_row(shape: KeccakShape, claim: &Claim, first: usize, count: usize, slots
+ 
+ /// The weights per `64 slot + bit` of a claim combining by `words` the words of `windows`: bit `z` of a word weighs
+ /// `x^z`.
+-fn weights_of(windows: fn(usize) -> &'static [Window], words: &[E], len: usize) -> Vec<E> {
++fn weights_of(input: bool, words: &[E], len: usize) -> Vec<E> {
+     let mut weights = vec![E::ZERO; len];
+-    for (w, &weight) in words.iter().enumerate() {
+-        for win in windows(w) {
++    for w in 0..words.len() {
++        let windows = if input {
++            input_word_windows(w)
++        } else {
++            output_word_windows(w)
++        };
++        for k in 0..windows.len() {
++            let win = windows[k];
+             for z in 0..win.len {
+-                weights[64 * win.slot + win.from + z] += weight * K(1 << (win.to + z));
++                weights[64 * win.slot + win.from + z] += words[w] * K(1 << (win.to + z));
+             }
+         }
+     }
+@@ -446,13 +510,13 @@ fn weights_of(windows: fn(usize) -> &'static [Window], words: &[E], len: usize)
+ 
+ /// The bit weights of a claim combining the output words by `words`.
+ pub fn output_weights(words: &[E]) -> Vec<E> {
+-    weights_of(output_word_windows, &words[..words.len().min(OUTPUT_WORDS)], BITS)
++    weights_of(false, &words[..words.len().min(OUTPUT_WORDS)], BITS)
+ }
+ 
+ /// The weights per slot of q_keccak and bit, `64 slot + bit`, of a claim combining the input words by `rho`.
+ pub fn input_weights(rho: &[E]) -> Vec<E> {
+     weights_of(
+-        input_word_windows,
++        true,
+         &rho[..rho.len().min(INPUT_WORDS)],
+         64 * (QKECCAK_SLOTS + QKECCAK_SPARE),
+     )
+@@ -462,7 +526,13 @@ pub fn input_weights(rho: &[E]) -> Vec<E> {
+ /// `slots`.
+ pub fn input_slice_weights(rho: &[E], slots: &[E]) -> [E; 64] {
+     let weights = input_weights(rho);
+-    std::array::from_fn(|z| weights.chunks(64).zip(slots).map(|(w, &s)| s * w[z]).sum())
++    let mut row = [E::ZERO; 64];
++    for z in 0..64 {
++        for slot in 0..weights.len().div_ceil(64).min(slots.len()) {
++            row[z] += slots[slot] * weights[64 * slot + z];
++        }
++    }
++    row
+ }
+ 
+ /// The reduction: a claim on every segment's output at `instance`, `depth` layers down to the committed states, then
+@@ -490,7 +560,8 @@ pub(crate) fn verify_keccak(
+     // The first claim, at a random segment, is multilinear in it.
+     let segment_bits = log2_ceil(shape.segments() as u64);
+     let segment = transcript.samples(segment_bits);
+-    let point = [&instance[PACK_BITS..], &segment[..]].concat();
++    let mut point = instance[PACK_BITS..].to_vec();
++    point.extend_from_slice(&segment);
+     let committed = transcript.next_scalar()?;
+     let first = Claim {
+         value: committed + eq_kernel(&segment)[shape.segments() - 1] * output_value,
+@@ -498,10 +569,7 @@ pub(crate) fn verify_keccak(
+         point,
+         weights: output.to_vec(),
+     };
+-    let mut claim = verify_layer(transcript, shape, 0, &first)?;
+-    for step in 1..shape.depth {
+-        claim = verify_layer(transcript, shape, step, &claim)?;
+-    }
++    let claim = verify_layers(transcript, shape, &first)?;
+ 
+     // Three claims on q_keccak: the inputs' the layers leave, and at `instance` the committed outputs' and the input
+     // words'. Batched by the powers of gamma, one sumcheck over the step then the slot, then the 64 slices there.
+@@ -518,9 +586,10 @@ pub(crate) fn verify_keccak(
+         let inputs_row = slot_row(shape, &claim, 0, shape.segments(), &slots);
+         let committed_row = slot_row(shape, &first, 1, shape.segments() - 1, &slots);
+         let words_row = input_slice_weights(inputs, &slots);
+-        let weights: Vec<E> = (0..K_BITS)
+-            .map(|z| on_inputs * inputs_row[z] + on_instance * gamma * (committed_row[z] + gamma * words_row[z]))
+-            .collect();
++        let mut weights = Vec::with_capacity(K_BITS);
++        for z in 0..K_BITS {
++            weights.push(on_inputs * inputs_row[z] + on_instance * gamma * (committed_row[z] + gamma * words_row[z]));
++        }
+         require(dot(&weights, &slices) == value, VerifierError::KeccakOpening)?;
+     }
+     Ok((at, slices))
+@@ -608,4 +677,525 @@ mod tests {
+             assert_eq!(project(carryless(embed(a), embed(b))), a & b, "{a:#x} {b:#x}");
+         }
+     }
++
++    // The source's functions, copied, each calling the source's.
++
++    fn instance_weights_source(s: E) -> Vec<E> {
++        let mut powers = [E::ONE; EMBED_BITS];
++        for b in 1..EMBED_BITS {
++            powers[b] = powers[b - 1] * s;
++        }
++        RMFE_EMBED
++            .iter()
++            .map(|&e| {
++                (0..EMBED_BITS)
++                    .map(|b| if e >> b & 1 == 1 { powers[b] } else { E::ZERO })
++                    .sum()
++            })
++            .collect()
++    }
++
++    fn verify_layer_source(
++        transcript: &mut Transcript,
++        shape: KeccakShape,
++        step: usize,
++        claim: &Claim,
++    ) -> Result<Claim, VerifierError> {
++        // 1] The product polynomial: the claim's weighted sum of the packs' unprojected chi.
++        let product = transcript.next_scalars(PRODUCT_BITS)?;
++        if transcript.checked() {
++            let projected = (0..PRODUCT_BITS)
++                .map(|c| {
++                    let functional = (0..PACK)
++                        .filter(|&i| RMFE_PROJECT[i] >> c & 1 == 1)
++                        .map(|i| claim.mu[i])
++                        .sum::<E>();
++                    functional * product[c]
++                })
++                .sum::<E>();
++            // iota flips known positions of lane 0 in every instance.
++            let segments = eq_kernel(&claim.point[shape.pack_bits()..]);
++            let mut iota = E::ZERO;
++            for (segment, &weight) in segments.iter().enumerate().take(shape.segments()) {
++                let constant = KECCAK_RC[shape.depth * (segment + 1) - step - 1];
++                iota += weight
++                    * (0..64)
++                        .filter(|z| constant >> z & 1 == 1)
++                        .map(|z| claim.weights[z])
++                        .sum::<E>();
++            }
++            require(
++                projected + iota * claim.mu.iter().sum::<E>() == claim.value,
++                VerifierError::KeccakProduct,
++            )?;
++        }
++
++        // 2] At a random point a pack is one field element, and the polynomial's value a sumcheck claim.
++        let s = layer_point(transcript.sample());
++        let mu = instance_weights_source(s);
++        let kappa = mu.iter().sum::<E>();
++        let value = poly_eval(&product, s);
++
++        // 3] The pack and the segment.
++        let equalities: Vec<_> = claim.point.iter().copied().map(Some).collect();
++        let (point, value) = sumcheck(transcript, value, 3, &equalities)?;
++
++        // 4] The bit position: `sum_j w[j] (kappa T[j] + (kappa + T[j + 1]) T[j + 2])`, the weights one more multilinear factor.
++        let (local, value) = sumcheck(transcript, value, 4, &[None; LOCAL_BITS])?;
++        let t = transcript.next_scalars(3)?;
++        // Position `j = 64 lane + z` splits the point in two, so `eq(local, j) = eq_z[z] * eq_lane[lane]`.
++        let (eq_z, eq_lane) = (eq_kernel(&local[..6]), eq_kernel(&local[6..]));
++        if transcript.checked() {
++            let at_local = claim
++                .weights
++                .chunks(64)
++                .zip(&eq_lane)
++                .map(|(lane, &e)| e * dot(&eq_z, lane))
++                .sum::<E>();
++            require(
++                at_local * (kappa * t[0] + (kappa + t[1]) * t[2]) == value,
++                VerifierError::KeccakLayer,
++            )?;
++        }
++
++        // 5] `t[k] = sum_j eq[j] T[j + k]`: one claim on the state before chi, then on the round's input through the linear map.
++        // Position `j` is `k` columns along from `along(j, 5 - k)`, which moves the lane and keeps `z`.
++        let beta = transcript.sample();
++        let lane_weights: [E; STATE_LANES] = std::array::from_fn(|lane| {
++            let shifted = |k| eq_lane[along(64 * lane, k) / 64];
++            eq_lane[lane] + beta * (shifted(4) + beta * shifted(3))
++        });
++        let weights: Vec<E> = (0..BITS).map(|j| lane_weights[j / 64] * eq_z[j % 64]).collect();
++        Ok(Claim {
++            value: t[0] + beta * (t[1] + beta * t[2]),
++            mu,
++            point,
++            weights: linear_transpose(&weights),
++        })
++    }
++
++    fn slot_row_source(shape: KeccakShape, claim: &Claim, first: usize, count: usize, slots: &[E]) -> [E; 64] {
++        let segments = eq_kernel(&claim.point[shape.pack_bits()..]);
++        let mut row = [E::ZERO; 64];
++        for segment in 0..count {
++            for (lane, weights) in claim.weights.chunks(64).enumerate() {
++                let scale = segments[segment] * slots[STATE_LANES * (first + segment) + lane];
++                for (out, &w) in row.iter_mut().zip(weights) {
++                    *out += scale * w;
++                }
++            }
++        }
++        row
++    }
++
++    fn weights_of_source(windows: fn(usize) -> &'static [Window], words: &[E], len: usize) -> Vec<E> {
++        let mut weights = vec![E::ZERO; len];
++        for (w, &weight) in words.iter().enumerate() {
++            for win in windows(w) {
++                for z in 0..win.len {
++                    weights[64 * win.slot + win.from + z] += weight * K(1 << (win.to + z));
++                }
++            }
++        }
++        weights
++    }
++
++    fn output_weights_source(words: &[E]) -> Vec<E> {
++        weights_of_source(output_word_windows, &words[..words.len().min(OUTPUT_WORDS)], BITS)
++    }
++
++    fn input_weights_source(rho: &[E]) -> Vec<E> {
++        weights_of_source(
++            input_word_windows,
++            &rho[..rho.len().min(INPUT_WORDS)],
++            64 * (QKECCAK_SLOTS + QKECCAK_SPARE),
++        )
++    }
++
++    fn input_slice_weights_source(rho: &[E], slots: &[E]) -> [E; 64] {
++        let weights = input_weights_source(rho);
++        std::array::from_fn(|z| weights.chunks(64).zip(slots).map(|(w, &s)| s * w[z]).sum())
++    }
++
++    fn verify_keccak_source(
++        transcript: &mut Transcript,
++        shape: KeccakShape,
++        instance: &[E],
++        (output, output_value): (&[E], E),
++        (inputs, input_value): (&[E], E),
++    ) -> Result<(Vec<E>, Vec<E>), VerifierError> {
++        // `replay_unchecked` reaches this with a child's announced shape, where the contract is an error and
++        // never a panic. The pack bound is what keeps `pack_bits` below from underflowing.
++        require(
++            instance.len() == shape.log_steps
++                && output.len() == BITS
++                && inputs.len() <= INPUT_WORDS
++                && shape.log_steps >= PACK_BITS,
++            VerifierError::AnnouncedTableSizes,
++        )?;
++        // The first claim, at a random segment, is multilinear in it.
++        let segment_bits = log2_ceil(shape.segments() as u64);
++        let segment = transcript.samples(segment_bits);
++        let point = [&instance[PACK_BITS..], &segment[..]].concat();
++        let committed = transcript.next_scalar()?;
++        let first = Claim {
++            value: committed + eq_kernel(&segment)[shape.segments() - 1] * output_value,
++            mu: eq_kernel(&instance[..PACK_BITS]),
++            point,
++            weights: output.to_vec(),
++        };
++        let mut claim = verify_layer_source(transcript, shape, 0, &first)?;
++        for step in 1..shape.depth {
++            claim = verify_layer_source(transcript, shape, step, &claim)?;
++        }
++
++        // Three claims on q_keccak: the inputs' the layers leave, and at `instance` the committed outputs' and the input
++        // words'. Batched by the powers of gamma, one sumcheck over the step then the slot, then the 64 slices there.
++        let gamma = transcript.sample();
++        let value = claim.value + gamma * (committed + gamma * input_value);
++        let (at, value) = sumcheck(transcript, value, 3, &vec![None; shape.log_steps + shape.slot_bits()])?;
++        let slices = transcript.next_scalars(K_BITS)?;
++        if transcript.checked() {
++            let (step, slot) = at.split_at(shape.log_steps);
++            let slots = eq_kernel(slot);
++            let (low, pack) = step.split_at(PACK_BITS);
++            let on_inputs = multilinear_eval(&claim.mu, low)? * eq_eval(&claim.point[..shape.pack_bits()], pack);
++            let on_instance = eq_eval(instance, step);
++            let inputs_row = slot_row_source(shape, &claim, 0, shape.segments(), &slots);
++            let committed_row = slot_row_source(shape, &first, 1, shape.segments() - 1, &slots);
++            let words_row = input_slice_weights_source(inputs, &slots);
++            let weights: Vec<E> = (0..K_BITS)
++                .map(|z| on_inputs * inputs_row[z] + on_instance * gamma * (committed_row[z] + gamma * words_row[z]))
++                .collect();
++            require(dot(&weights, &slices) == value, VerifierError::KeccakOpening)?;
++        }
++        Ok((at, slices))
++    }
++
++    impl<const N: usize, const M: usize> WordWindows<N, M> {
++        const fn push_all_source(&mut self, w: usize, wins: [Option<Window>; 2]) {
++            let mut k = 0;
++            while k < wins.len() {
++                if let Some(win) = wins[k] {
++                    self.push(w, win);
++                }
++                k += 1;
++            }
++        }
++    }
++
++    fn random_bytes(seed: u64, length: usize) -> Vec<u8> {
++        let mut next = crate::field::xorshift(seed);
++        (0..length).map(|_| next() as u8).collect()
++    }
++
++    /// Two transcripts of one proof, the first for the extraction's form and the second for the source's.
++    fn two<'p>(proof: &'p [u8], checked: bool) -> (Transcript<'p>, Transcript<'p>) {
++        use crate::hash::Digest;
++        let new = || Transcript::new(proof, Digest([1; 32]), Digest([2; 32]), checked);
++        (new(), new())
++    }
++
++    /// The two transcripts read the same scalars and hold the same sponge: the next challenge is the same.
++    fn same_transcripts(mut transcript: Transcript, mut source: Transcript) {
++        assert_eq!(transcript.scalars_read(), source.scalars_read());
++        assert_eq!(transcript.sample(), source.sample());
++        assert_eq!(transcript.finish(), source.finish());
++    }
++
++    fn fields(claim: &Claim) -> (E, &[E], &[E], &[E]) {
++        (claim.value, &claim.mu, &claim.point, &claim.weights)
++    }
++
++    fn same_claims(claim: &Result<Claim, VerifierError>, source: &Result<Claim, VerifierError>) {
++        match (claim, source) {
++            (Ok(claim), Ok(source)) => assert_eq!(fields(claim), fields(source)),
++            (Err(error), Err(error_source)) => assert_eq!(error, error_source),
++            _ => panic!("one accepts where the other rejects"),
++        }
++    }
++
++    /// The shapes the tests run: one, two, three and four segments, the three leaving a segment index unused; packs
++    /// of one step and of several.
++    const SHAPES: [KeccakShape; 5] = [
++        KeccakShape {
++            log_steps: 4,
++            depth: 24,
++        },
++        KeccakShape {
++            log_steps: 9,
++            depth: 12,
++        },
++        KeccakShape { log_steps: 5, depth: 8 },
++        KeccakShape { log_steps: 6, depth: 6 },
++        KeccakShape {
++            log_steps: 4,
++            depth: 12,
++        },
++    ];
++
++    /// A call that breaks the reduction's contract: a shape, an instance, the output's weights and the input words'.
++    type Breach<'a> = (KeccakShape, &'a [E], &'a [E], &'a [E]);
++
++    /// A claim of the shape's sizes, at random.
++    fn random_claim(shape: KeccakShape, next: &mut impl FnMut() -> E) -> Claim {
++        let segment_bits = log2_ceil(shape.segments() as u64);
++        Claim {
++            value: next(),
++            mu: (0..PACK).map(|_| next()).collect(),
++            point: (0..shape.pack_bits() + segment_bits).map(|_| next()).collect(),
++            weights: (0..BITS).map(|_| next()).collect(),
++        }
++    }
++
++    /// `push_all` reading its entry before matching it, against the source's: no window, one in each place, and two.
++    #[test]
++    fn push_all_by_entry_matches_the_source() {
++        let (a, b) = (window(3, 8, 16, 24), window(4, 0, 48, 16));
++        for wins in [[None, None], [Some(a), None], [None, Some(b)], [Some(a), Some(b)]] {
++            let mut windows = WordWindows::<3, 4>::new();
++            let mut source = WordWindows::<3, 4>::new();
++            for w in [1, 2, 1] {
++                windows.push_all(w, wins);
++                source.push_all_source(w, wins);
++            }
++            assert_eq!(windows.windows, source.windows);
++            assert_eq!(windows.len, source.len);
++            let pushed = wins.iter().flatten().count();
++            assert_eq!(windows.len, [0, 2 * pushed, pushed]);
++        }
++    }
++
++    /// The instance weights and the words' weights by index against the source's adapters and its function pointer:
++    /// no word, some, all of them, and more than there are.
++    #[test]
++    fn weights_by_index_match_the_source() {
++        let mut next = random_e(0x2545_F491_4F6C_DD1D);
++        for _ in 0..4 {
++            let s = next();
++            assert_eq!(instance_weights(s), instance_weights_source(s));
++        }
++        assert_eq!(instance_weights(E::ZERO), instance_weights_source(E::ZERO));
++        for words in [0, 1, 7, OUTPUT_WORDS, OUTPUT_WORDS + 3] {
++            let words: Vec<E> = (0..words).map(|_| next()).collect();
++            let weights = output_weights(&words);
++            assert_eq!(weights, output_weights_source(&words));
++            assert_eq!(weights.len(), BITS);
++            assert_eq!(weights.iter().all(|&weight| weight == E::ZERO), words.is_empty());
++        }
++        for words in [0, 1, KECCAK_FLAGS + 2, INPUT_WORDS, INPUT_WORDS + 3] {
++            let rho: Vec<E> = (0..words).map(|_| next()).collect();
++            let weights = input_weights(&rho);
++            assert_eq!(weights, input_weights_source(&rho));
++            assert_ne!(weights, output_weights(&rho)[..].to_vec());
++            for slots in [
++                0,
++                1,
++                QKECCAK_SLOTS,
++                QKECCAK_SLOTS + QKECCAK_SPARE,
++                QKECCAK_SLOTS + QKECCAK_SPARE + 5,
++            ] {
++                let slots: Vec<E> = (0..slots).map(|_| next()).collect();
++                assert_eq!(
++                    input_slice_weights(&rho, &slots),
++                    input_slice_weights_source(&rho, &slots)
++                );
++            }
++        }
++    }
++
++    /// A layer's sums by index, each against the source's expression copied here, on claims of every shape and at
++    /// every layer: the projected product, iota's weight, the weights at the local point, the weights of the round's
++    /// input, and the slices' weights.
++    #[test]
++    fn layer_sums_by_index_match_the_source() {
++        let mut next = random_e(0xD1B5_4A32_D192_ED03);
++        for shape in SHAPES {
++            let claim = random_claim(shape, &mut next);
++            let product: Vec<E> = (0..PRODUCT_BITS).map(|_| next()).collect();
++            assert_eq!(total(&claim.mu), claim.mu.iter().sum::<E>());
++            assert_eq!(total(&[]), E::ZERO);
++            let projected = (0..PRODUCT_BITS)
++                .map(|c| {
++                    let functional = (0..PACK)
++                        .filter(|&i| RMFE_PROJECT[i] >> c & 1 == 1)
++                        .map(|i| claim.mu[i])
++                        .sum::<E>();
++                    functional * product[c]
++                })
++                .sum::<E>();
++            assert_eq!(projected_product(&product, &claim.mu), projected);
++            for step in 0..shape.depth {
++                let segments = eq_kernel(&claim.point[shape.pack_bits()..]);
++                let mut iota = E::ZERO;
++                for (segment, &weight) in segments.iter().enumerate().take(shape.segments()) {
++                    let constant = KECCAK_RC[shape.depth * (segment + 1) - step - 1];
++                    iota += weight
++                        * (0..64)
++                            .filter(|z| constant >> z & 1 == 1)
++                            .map(|z| claim.weights[z])
++                            .sum::<E>();
++                }
++                assert_eq!(iota_weight(shape, step, &claim.point, &claim.weights), iota);
++            }
++            let local: Vec<E> = (0..LOCAL_BITS).map(|_| next()).collect();
++            let (eq_z, eq_lane) = (eq_kernel(&local[..6]), eq_kernel(&local[6..]));
++            for lanes in [0, 1, STATE_LANES, eq_lane.len()] {
++                let weights: Vec<E> = (0..64 * lanes).map(|_| next()).collect();
++                let at_local = weights
++                    .chunks(64)
++                    .zip(&eq_lane)
++                    .map(|(lane, &e)| e * dot(&eq_z, lane))
++                    .sum::<E>();
++                assert_eq!(weights_at_local(&weights, &eq_z, &eq_lane), at_local);
++            }
++            let beta = next();
++            let lane_weights: [E; STATE_LANES] = std::array::from_fn(|lane| {
++                let shifted = |k| eq_lane[along(64 * lane, k) / 64];
++                eq_lane[lane] + beta * (shifted(4) + beta * shifted(3))
++            });
++            let weights: Vec<E> = (0..BITS).map(|j| lane_weights[j / 64] * eq_z[j % 64]).collect();
++            assert_eq!(round_input_weights(&eq_lane, &eq_z, beta), weights);
++
++            let slot_bits = shape.slot_bits();
++            let slots = eq_kernel(&(0..slot_bits).map(|_| next()).collect::<Vec<E>>());
++            for (first, count) in [(0, shape.segments()), (1, shape.segments() - 1), (0, 0)] {
++                assert_eq!(
++                    slot_row(shape, &claim, first, count, &slots),
++                    slot_row_source(shape, &claim, first, count, &slots)
++                );
++            }
++            let mut short = random_claim(shape, &mut next);
++            short.weights.truncate(64 * 3 + 20);
++            assert_eq!(
++                slot_row(shape, &short, 0, shape.segments(), &slots),
++                slot_row_source(shape, &short, 0, shape.segments(), &slots)
++            );
++        }
++    }
++
++    /// A layer against the source's, on claims of every shape, at its first layer, its last and one between: a walk
++    /// that checks nothing, which reaches the claim it leaves; a checked walk, which a random proof stops at the
++    /// product; and proofs that end at each of its reads.
++    #[test]
++    fn layer_by_helper_matches_the_source() {
++        let proof = random_bytes(0xA076_1D64_78BD_642F, 24 * 400);
++        let mut next = random_e(0x94D0_49BB_1331_11EB);
++        for shape in SHAPES {
++            let claim = random_claim(shape, &mut next);
++            for step in [0, shape.depth / 2, shape.depth - 1] {
++                for checked in [false, true] {
++                    let (mut transcript, mut source) = two(&proof, checked);
++                    let next_claim = verify_layer(&mut transcript, shape, step, &claim);
++                    same_claims(&next_claim, &verify_layer_source(&mut source, shape, step, &claim));
++                    match &next_claim {
++                        Ok(next_claim) => {
++                            assert!(!checked);
++                            assert_eq!(next_claim.point.len(), claim.point.len());
++                            assert_eq!(next_claim.weights.len(), BITS);
++                        }
++                        Err(error) => assert_eq!(*error, VerifierError::KeccakProduct),
++                    }
++                    same_transcripts(transcript, source);
++                }
++            }
++            let (mut whole, _) = two(&proof, false);
++            assert!(verify_layer(&mut whole, shape, 1 % shape.depth, &claim).is_ok());
++            for scalars in 0..whole.scalars_read() {
++                let (mut transcript, mut source) = two(&proof[..24 * scalars + 5], false);
++                let next_claim = verify_layer(&mut transcript, shape, 1 % shape.depth, &claim);
++                assert!(next_claim.is_err());
++                same_claims(
++                    &next_claim,
++                    &verify_layer_source(&mut source, shape, 1 % shape.depth, &claim),
++                );
++                assert_eq!(transcript.scalars_read(), source.scalars_read());
++                assert_eq!(transcript.sample(), source.sample());
++            }
++        }
++    }
++
++    /// The reduction against the source's, on every shape: a walk that checks nothing, which reads the whole of it; a
++    /// checked walk, which a random proof stops at its first layer; proofs that end within each part of it; input
++    /// words of every count the contract allows; and each breach of the contract.
++    #[test]
++    fn reduction_by_helper_matches_the_source() {
++        let proof = random_bytes(0xBF58_476D_1CE4_E5B9, 24 * 9000);
++        let mut next = random_e(0x9E37_79B9_7F4A_7C15);
++        for shape in SHAPES {
++            let instance: Vec<E> = (0..shape.log_steps).map(|_| next()).collect();
++            let output: Vec<E> = (0..BITS).map(|_| next()).collect();
++            let (output_value, input_value) = (next(), next());
++            for words in [0, 5, INPUT_WORDS] {
++                let inputs: Vec<E> = (0..words).map(|_| next()).collect();
++                let run = |proof: &[u8], checked: bool| {
++                    let (mut transcript, mut source) = two(proof, checked);
++                    let opening = verify_keccak(
++                        &mut transcript,
++                        shape,
++                        &instance,
++                        (&output, output_value),
++                        (&inputs, input_value),
++                    );
++                    let opening_source = verify_keccak_source(
++                        &mut source,
++                        shape,
++                        &instance,
++                        (&output, output_value),
++                        (&inputs, input_value),
++                    );
++                    assert_eq!(opening, opening_source);
++                    let read = transcript.scalars_read();
++                    assert_eq!(read, source.scalars_read());
++                    assert_eq!(transcript.sample(), source.sample());
++                    (opening, read)
++                };
++                assert_eq!(run(&proof, true).0, Err(VerifierError::KeccakProduct));
++                let (opening, read) = run(&proof, false);
++                let (at, slices) = opening.expect("a walk that checks nothing");
++                assert_eq!(at.len(), shape.log_steps + shape.slot_bits());
++                assert_eq!(slices.len(), K_BITS);
++                if words == 5 {
++                    for scalars in (0..read).step_by(41).chain(read - 70..read) {
++                        assert!(run(&proof[..24 * scalars + 5], false).0.is_err());
++                    }
++                }
++            }
++            // The contract: an instance of the shape's steps, a weight per bit of the output, no more input words
++            // than there are, and a pack of steps at least.
++            let inputs: Vec<E> = (0..INPUT_WORDS + 1).map(|_| next()).collect();
++            let small = KeccakShape {
++                log_steps: PACK_BITS - 1,
++                depth: shape.depth,
++            };
++            let breaches: [Breach; 4] = [
++                (shape, &instance[1..], &output, &inputs[..2]),
++                (shape, &instance, &output[1..], &inputs[..2]),
++                (shape, &instance, &output, &inputs),
++                (small, &instance[..PACK_BITS - 1], &output, &inputs[..2]),
++            ];
++            for (shape, instance, output, inputs) in breaches {
++                let (mut transcript, mut source) = two(&proof, false);
++                let opening = verify_keccak(
++                    &mut transcript,
++                    shape,
++                    instance,
++                    (output, output_value),
++                    (inputs, input_value),
++                );
++                assert_eq!(opening, Err(VerifierError::AnnouncedTableSizes));
++                assert_eq!(
++                    opening,
++                    verify_keccak_source(
++                        &mut source,
++                        shape,
++                        instance,
++                        (output, output_value),
++                        (inputs, input_value)
++                    )
++                );
++                same_transcripts(transcript, source);
++            }
++        }
++    }
+ }
