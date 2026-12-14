@@ -1,416 +1,328 @@
-import LeanSphincsProofs.Common
+import LeanSphincsProofs.Hash
+import Keccak256Proofs.Path
 
 /-!
-# The Merkle folds: `tree_root` and `fors_root`
+# The trees: a path's fold, a hypertree's tree and FORS
 
-`keccak256::path_root` folds a leaf and its path into a root with any node function
-(`path_root_fold`, `Keccak256Proofs.Path`); `scheme::tree_root` is it with the hypertree's node, `fors::fors_root` it with
-a FORS tree's node, once per tree, then `T_k` of the roots.
+`keccak256::path_fold` with a node function that computes the statement's is the statement's
+`climb` on the bytes of the leaf and of the path (`path_fold_bytes`). `tree_fold` is `climb` with
+`treeNode` (`tree_fold_eq`), and `fors_recover` the statement's `forsPublicKeyFromSignature` on the
+bytes of the openings (`fors_recover_eq`).
 -/
 
 open CoreModels Aeneas
 open Aeneas.Std hiding namespace core alloc
 open RustM Std.Do
-open HashSig HashSig.OverPermutation Sphincs
+open HashSig Sphincs
 open LeanVM.Semantics (KeccakState)
+open lean_sphincs
 open Keccak256Proofs
 
 namespace LeanSphincsProofs
 
-section
 variable {π : KeccakState → KeccakState}
 
-/-- `scheme::node`: node `j` at height `z` of a key's tree, the statement's `H` at that node. -/
-theorem node_spec (hth : ThSpec π) (htree : TreeAdrsSpec) (hw : AdrsWordSpec)
-    (seed : Array Std.U8 16#usize) (k : lean_sphincs.wots.OtsKey) (z j : Std.Usize)
-    (ch : Array (Array Std.U8 16#usize) 2#usize) (layer : Layer) (tree : TreeIndex)
-    (leaf : TreeLeafIndex) (hk : KeyIs k layer tree leaf) :
-    ∃ r, lean_sphincs.scheme.node seed k z j ch = ok r ∧
-      toDigest r = Id.run (Verification.tweakableHash (inId π) (toDigest seed)
-        (.node layer tree z.val j.val) (bytes ((ch.val.map Array.val).flatten))) := by
-  obtain ⟨hkl, hkt, -⟩ := hk
-  have hl32 : k.layer.val < 2 ^ 32 := by have := layer.isLt; simp [layerCount] at this; omega
-  obtain ⟨a, a1, ha, ha1, hA1⟩ := htree k lean_sphincs.hash.TREE .tree
-    (by simp [lean_sphincs.hash.TREE, AddressType.word]) hl32
-  obtain ⟨-, ⟨a2, ha2, hA2⟩, -, -⟩ := hw a1 _ (UScalar.cast .U32 z) hA1
-  obtain ⟨-, -, -, ⟨a3, ha3, hA3⟩⟩ := hw a2 _ (UScalar.cast .U32 j) hA2
-  have hslice : 16 * ch.to_slice.length ≤ Usize.max := by
-    have : ch.to_slice.length = 2 := by simp
-    rw [this]; scalar_tac
-  obtain ⟨d, hd, hval⟩ := th_digests_adrs hth seed a3 _ ch.to_slice hA3 hslice
-  refine ⟨d, ?_, ?_⟩
-  · simp only [lean_sphincs.scheme.node, ha, ha1, lift, ha2, ha3, core.array.Array.as_slice,
-      rust_primitives.slice.array_as_slice, Aeneas.Std.bind_ok]
-    exact hd
-  · rw [hval]
-    simp only [Verification.tweakableHash, hashDomainFields, makeAddress, cast_u32_bv, hkl, hkt]
-    simp
+namespace Trees
 
-/-- **`tree_root`** is the statement's `treeFold`. -/
-theorem treeRoot_spec (hth : ThSpec π) (htree : TreeAdrsSpec) (hw : AdrsWordSpec) :
-    TreeRootSpec π := by
-  intro seed k leafValue path layer tree leaf hk hlen
-  have hcast : (UScalar.cast .Usize k.leaf).val = leaf.val := by
-    rw [← hk.2.2]
-    exact UScalar.cast_val_mod_pow_greater_numBits_eq .Usize k.leaf
-      (by simp only [UScalarTy.numBits]; exact numBits_ge)
-  obtain ⟨r, hr, hv⟩ := path_root_fold
-    lean_sphincs.scheme.tree_root.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared2ArrayArrayU8162ArrayU816
-    (seed, k)
-    (fun l j p => Id.run (Verification.tweakableHash (inId π) (toDigest seed) (.node layer tree (l + 1) j) p))
-    leafValue (UScalar.cast .Usize k.leaf) path
-    (by
-      intro z j ch hz _ _
-      obtain ⟨r, hr, hv⟩ := node_spec hth htree hw seed k z j ch layer tree leaf hk
-      refine ⟨r, hr, ?_⟩
-      have : z.val - 1 + 1 = z.val := by omega
-      rw [hv, this])
-    (Nat.le_trans hlen (by decide))
+/-! ## The fold of a path -/
+
+/-- The statement's climb, one more sibling. -/
+theorem climb_snoc (node : ℕ → ℕ → HashInput → Id HashInput) (v : HashInput) (e : ℕ)
+    (l : List HashInput) (s : HashInput) :
+    Id.run (climb node v e (l ++ [s])) =
+      Id.run (node (l.length + 1) (e / 2 ^ (l.length + 1))
+        (if e / 2 ^ l.length % 2 = 0 then Id.run (climb node v e l) ++ s
+          else s ++ Id.run (climb node v e l))) := by
+  simp only [climb, List.zipIdx_append, List.foldlM_append]
+  simp
+
+/-- The two children a node hashes, as the statement's bytes. -/
+theorem flat_pair (a b : Array Std.U8 18#usize) (h : [a, b].length = (2#usize).val) :
+    flat (Array.make 2#usize [a, b] h).val = bytes a.val ++ bytes b.val := by
+  simp [flat, Array.make]
+
+end Trees
+
+open Trees in
+/-- **`keccak256::path_fold`** with a node function that computes `node`: the statement's `climb`
+on the bytes of the leaf and of the path. -/
+theorem path_fold_bytes {T1 : Type}
+    (inst : core.ops.function.Fn T1 (Std.Usize × Std.Usize × Array (Array Std.U8 18#usize) 2#usize)
+      (Array Std.U8 18#usize)) (nd : T1) (node : ℕ → ℕ → HashInput → Id HashInput)
+    (leaf : Array Std.U8 18#usize) (e : Std.Usize) (path : Slice (Array Std.U8 18#usize))
+    (hcall : ∀ (z j : Std.Usize) (ch : Array (Array Std.U8 18#usize) 2#usize), 1 ≤ z.val →
+      z.val ≤ path.length → j.val = e.val / 2 ^ z.val → ∃ r, inst.call nd (z, j, ch) = ok r ∧
+        bytes r.val = Id.run (node z.val j.val (flat ch.val)))
+    (hlen : path.length ≤ 32) :
+    ∃ r, keccak256.path_fold inst leaf e path nd = ok r ∧
+      bytes r.val = Id.run (climb node (bytes leaf.val) e.val
+        (path.val.map fun a => bytes a.val)) := by
+  apply WP.spec_imp_exists
+  unfold keccak256.path_fold
+  have hl : core.slice.Slice.len path = ok path.len := by
+    simp [core.slice.Slice.len, rust_primitives.slice.slice_length]
+  rw [hl]
+  simp only [Aeneas.Std.bind_ok]
+  unfold keccak256.path_fold_loop
+  apply loop.spec_decr_nat (fun x => x.1.«end».val - x.1.start.val)
+    (fun x => x.1.«end» = path.len ∧ x.1.start.val ≤ path.length ∧
+      bytes x.2.val = Id.run (climb node (bytes leaf.val) e.val
+        ((path.val.take x.1.start.val).map fun a => bytes a.val)))
+  · rintro ⟨⟨i, en⟩, cur⟩ ⟨hen, hi, hcur⟩
+    simp only at hen hi hcur
+    subst hen
+    unfold keccak256.path_fold_loop.body
+    have hplen : path.len.val = path.length := Slice.len_val path
+    step with range_next_spec as ⟨r, it, hnext⟩
+    rcases hnext with ⟨hlt, s, hs, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
+    · simp only
+      have hil : i.val < path.length := by omega
+      step as ⟨sib, hsib⟩
+      step as ⟨i0, hi0⟩
+      · have := numBits_ge; omega
+      simp only [lift, ite_ok, Aeneas.Std.bind_ok]
+      step as ⟨i2, hi2⟩
+      step as ⟨i3, hi3⟩
+      have h3 : i3.val = e.val / 2 ^ i2.val := by
+        rw [hi3, hi0, hi2, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow,
+          Nat.div_div_eq_div_mul, ← Nat.pow_succ]
+      obtain ⟨r, hr, hv⟩ := hcall i2 i3
+        (if i0 &&& 1#usize = 0#usize then Array.make 2#usize [cur, sib] (by rfl)
+          else Array.make 2#usize [sib, cur] (by rfl)) (by omega) (by omega) h3
+      rw [hr]
+      simp only [Aeneas.Std.bind_ok, WP.spec_ok]
+      refine ⟨trivial, by omega, ?_, by omega⟩
+      have hil' : i.val < path.val.length := hil
+      have hsibv : path.val[i.val] = sib := by subst sib; rfl
+      have hbit : (i0 &&& 1#usize = 0#usize) ↔ e.val / 2 ^ i.val % 2 = 0 := by
+        rw [← Nat.shiftRight_eq_div_pow, ← hi0]
+        constructor
+        · intro h
+          have := congrArg UScalar.val h
+          rw [UScalar.val_and, show (1#usize).val = 1 from rfl, Nat.and_one_is_mod] at this
+          exact this
+        · intro h
+          apply UScalar.eq_of_val_eq
+          rw [UScalar.val_and, show (1#usize).val = 1 from rfl, Nat.and_one_is_mod]
+          exact h
+      rw [hv, hs, List.take_succ_eq_append_getElem hil', List.map_append, List.map_singleton,
+        climb_snoc, ← hcur, h3, hi2, hsibv, List.length_map, List.length_take,
+        Nat.min_eq_left (Nat.le_of_lt hil')]
+      by_cases hb : i0 &&& 1#usize = 0#usize
+      · simp only [hb, ↓reduceIte, hbit.mp hb, flat_pair]
+      · simp only [hb, ↓reduceIte, mt hbit.mpr hb, flat_pair]
+    · simp only [WP.spec_ok]
+      have : i.val = path.length := by omega
+      rw [hcur, this, List.take_of_length_le (Nat.le_refl _)]
+  · exact ⟨rfl, by simp, rfl⟩
+
+/-! ## A tree of the hypertree -/
+
+/-- `tree_fold`'s closure: the statement's `treeNode` at the key's layer and tree. -/
+theorem tree_call (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (z j : Std.Usize) (ch : Array (Array Std.U8 18#usize) 2#usize) (hz : z.val < 2 ^ 32)
+    (hj : j.val < 2 ^ 32) :
+    ∃ r, scheme.tree_fold.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared2ArrayArrayU8182ArrayU818.call
+        (seed, k) (z, j, ch) = ok r ∧
+      bytes r.val = Id.run (treeNode (inId π) (bytes seed.val) k.layer.val k.tree.val z.val j.val
+        (flat ch.val)) := by
+  obtain ⟨a, ha, hab⟩ := adrs_spec k.layer k.tree keccak256.ADRS_TREE 0#u32 (UScalar.cast .U32 z)
+    (UScalar.cast .U32 j)
+  obtain ⟨r, hr, hrb⟩ := th_digests_bytes H seed a ch (by
+    have := usize_size_ge
+    scalar_tac)
   refine ⟨r, ?_, ?_⟩
-  · simp only [lean_sphincs.scheme.tree_root, lift, Aeneas.Std.bind_ok]
-    exact hr
-  · rw [hv, hcast]
-    rfl
+  · simp [scheme.tree_fold.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared2ArrayArrayU8182ArrayU818.call,
+      scheme.tree_node, scheme.tree_adrs, lift]
+    erw [Aeneas.Std.bind_ok, ha]
+    exact (Aeneas.Std.bind_ok _ _).trans hr
+  · rw [hrb, hab, cast_u32_val z hz, cast_u32_val j hj]
+    simp [treeNode, keccak256.ADRS_TREE, AddressType.tree]
+
+/-- **`tree_fold`**: the statement's `climb` with `treeNode`, from the key's leaf. -/
+theorem tree_fold_eq (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (leaf : Array Std.U8 18#usize) (path : Slice (Array Std.U8 18#usize))
+    (hlen : path.length ≤ 32) :
+    ∃ r, scheme.tree_fold seed k leaf path = ok r ∧
+      bytes r.val = Id.run (climb (treeNode (inId π) (bytes seed.val) k.layer.val k.tree.val)
+        (bytes leaf.val) k.leaf.val (path.val.map fun a => bytes a.val)) := by
+  have hus := usize_size_ge
+  have hc : (UScalar.cast .Usize k.leaf).val = k.leaf.val := by
+    rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by scalar_tac)
+  obtain ⟨r, hr, hrb⟩ := path_fold_bytes
+    scheme.tree_fold.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared2ArrayArrayU8182ArrayU818
+    (seed, k) (treeNode (inId π) (bytes seed.val) k.layer.val k.tree.val) leaf
+    (UScalar.cast .Usize k.leaf) path
+    (fun z j ch _ hz hj => tree_call H seed k z j ch (by omega) (by
+      rw [hj, hc]
+      exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (by scalar_tac)))
+    hlen
+  refine ⟨r, ?_, by rw [hrb, hc]⟩
+  simp [scheme.tree_fold, lift, hr]
 
 /-! ## FORS -/
 
-/-- `fors_adrs`: the address of an instance, the bottom key of its index. -/
-theorem fors_adrs_spec (hk : KeyAdrsSpec) (hof : OfIndexSpec) (idx : Std.U64) (index : Index)
-    (hidx : idx.val = index.val) (t : Std.U32) (T : AddressType) (ht : t.val = T.word) :
-    ∃ a, lean_sphincs.fors.fors_adrs idx t = ok a ∧
-      AdrsIs a (makeAddress 0 (treeOfIndex 0 index).val T (leafOfIndex 0 index).val 0 0) := by
-  obtain ⟨k, hk0, hkl, hkt, hkf⟩ := hof 0#usize idx 0 index (by simp) hidx
-  have hl0 : k.layer.val = 0 := by simpa using hkl
-  obtain ⟨a, ha, hA⟩ := hk k t T ht (by omega)
+/-- **`fors_adrs`**: the address of node `i` at height `z` of FORS tree `c`. -/
+theorem fors_adrs_eq (k : wots.OtsKey) (c z : Std.Usize) (i : Std.U32) (hk : k.layer = 0#usize)
+    (hz : z.val ≤ 10) (hc : c.val < 16) (hi : i.val < 2 ^ (10 - z.val)) :
+    ∃ a, fors.fors_adrs k c z i = ok a ∧
+      bytes a.val = address 0 k.tree.val AddressType.forsTree k.leaf.val z.val
+        (c.val * 2 ^ (10 - z.val) + i.val) := by
+  have hus := usize_size_ge
+  have hz' : z ≤ 10#usize := by scalar_tac
+  have hp : (2 : ℕ) ^ (10 - z.val) ≤ 2 ^ 10 := Nat.pow_le_pow_right (by decide) (by omega)
+  have h1 : 10#usize - z ⦃ r => r.val = 10 - z.val ⦄ := by step*
+  obtain ⟨i1, hi1, hi1v⟩ := WP.spec_imp_exists h1
+  have h2 : 1#u32 <<< i1 ⦃ r => r.val = 2 ^ (10 - z.val) ⦄ := by
+    step*
+  obtain ⟨i2, hi2, hi2v⟩ := WP.spec_imp_exists h2
+  have hlt : i.val < i2.val := by omega
+  have hcv : (UScalar.cast .U32 c).val = c.val := cast_u32_val c (by omega)
+  have hcp : c.val * 2 ^ (10 - z.val) < 2 ^ 14 :=
+    Nat.lt_of_lt_of_le (Nat.mul_lt_mul_of_lt_of_le hc hp (by positivity)) (by decide)
+  have h5 : UScalar.cast .U32 c <<< i1 ⦃ r => r.val = c.val * 2 ^ (10 - z.val) ⦄ := by
+    step*
+  obtain ⟨i5, hi5, hi5v⟩ := WP.spec_imp_exists h5
+  obtain ⟨a, ha, hab⟩ := key_adrs k hash.ADRS_FORS_TREE (UScalar.cast .U32 z) (i5 ||| i)
   refine ⟨a, ?_, ?_⟩
-  · simp only [lean_sphincs.fors.fors_adrs, hk0, Aeneas.Std.bind_ok]
-    exact ha
-  · rw [hl0, hkt, hkf] at hA
-    exact hA
+  · simp [fors.fors_adrs, internals.FORS_HEIGHT, hk, massert, hz', hi1, hi2, hlt, lift, hi5, ha]
+  · have hor : (i5 ||| i).val = c.val * 2 ^ (10 - z.val) + i.val := by
+      rw [UScalar.val_or, hi5v, ← Nat.shiftLeft_eq, ← Nat.shiftLeft_add_eq_or_of_lt hi]
+    rw [hab, hk, cast_u32_val z (by omega), hor]
+    simp [hash.ADRS_FORS_TREE, AddressType.forsTree]
 
-/-- `fors_node_adrs`: node `j` at height `z` of tree `c`, its tree index counted across the
-trees. -/
-theorem fors_node_adrs_spec (hk : KeyAdrsSpec) (hw : AdrsWordSpec) (hof : OfIndexSpec)
-    (idx : Std.U64) (index : Index) (hidx : idx.val = index.val) (c z j : Std.Usize)
-    (κ : ForsTreeIndex) (hc : c.val = κ.val) (hz : z.val ≤ 10) (hj : j.val < 2 ^ 16) :
-    ∃ a, lean_sphincs.fors.fors_node_adrs idx c z j = ok a ∧
-      AdrsIs a (makeAddress 0 (treeOfIndex 0 index).val .forsTree (leafOfIndex 0 index).val z.val
-        (forsTreeIndex κ z.val j.val)) := by
-  obtain ⟨a, ha, hA⟩ := fors_adrs_spec hk hof idx index hidx lean_sphincs.hash.FORS_TREE .forsTree
-    (by simp [lean_sphincs.hash.FORS_TREE, AddressType.word])
-  obtain ⟨-, ⟨a1, ha1, hA1⟩, -, -⟩ := hw a _ (UScalar.cast .U32 z) hA
-  have hFH : lean_sphincs.internals.FORS_HEIGHT.val = 10 := by
-    simp [lean_sphincs.internals.FORS_HEIGHT]
-  have hκ := κ.isLt
-  simp only [forsTreeCount] at hκ
-  have hnb := numBits_ge
-  have hsz : 2 ^ 32 ≤ Usize.size := by
-    have h32 : (32 : ℕ) ≤ Usize.numBits := by
-      cases System.Platform.numBits_eq <;> simp [Usize.numBits, *]
-    rw [Usize.size_def]; exact Nat.pow_le_pow_right (by omega) h32
-  have hmax : 2 ^ 32 - 1 ≤ Usize.max := by scalar_tac
-  have hpow : 2 ^ (10 - z.val) ≤ 2 ^ 10 := Nat.pow_le_pow_right (by omega) (by omega)
-  apply WP.spec_imp_exists
-  unfold lean_sphincs.fors.fors_node_adrs
-  simp only [ha, lift, ha1, Aeneas.Std.bind_ok]
-  have hzle : z.val ≤ lean_sphincs.internals.FORS_HEIGHT.val := by rw [hFH]; exact hz
-  step as ⟨i1, hi1⟩
-  step as ⟨i2, hi2⟩
-  · rw [hi1, hFH]; omega
-  have hi2v : i2.val = c.val * 2 ^ (10 - z.val) := by
-    rw [hi2, hi1, hFH, Nat.shiftLeft_eq, Nat.mod_eq_of_lt]
-    nlinarith
-  have hprod : c.val * 2 ^ (10 - z.val) ≤ 23 * 2 ^ 10 := Nat.mul_le_mul (by omega) hpow
-  have hsum : i2.val + j.val ≤ Usize.max := by
-    have : i2.val + j.val ≤ 23 * 2 ^ 10 + 2 ^ 16 := Nat.add_le_add (hi2v ▸ hprod) hj.le
-    omega
-  step as ⟨i3, hi3⟩
-  obtain ⟨-, -, -, ⟨a2, ha2, hA2⟩⟩ := hw a1 _ (UScalar.cast .U32 i3) hA1
-  rw [ha2, WP.spec_ok]
-  simp only [makeAddress, cast_u32_bv, forsTreeIndex, forsTreeHeight] at hA2 ⊢
-  rw [hi3, hi2v, hc] at hA2
-  exact hA2
+/-- **`fors_leaf`**: the statement's `forsNode` at height `0`, on a secret. -/
+theorem fors_leaf_eq (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (c : Std.Usize) (i : Std.U32) (secret : Array Std.U8 18#usize) (hk : k.layer = 0#usize)
+    (hc : c.val < 16) (hi : i.val < 2 ^ 10) :
+    ∃ r, fors.fors_leaf seed k c i secret = ok r ∧
+      bytes r.val = Id.run (forsNode (inId π) (bytes seed.val) k.tree.val k.leaf.val c.val 0 i.val
+        (bytes secret.val)) := by
+  obtain ⟨a, ha, hab⟩ := fors_adrs_eq k c 0#usize i hk (by decide) hc hi
+  obtain ⟨r, hr, hrb⟩ := th_bytes H seed a secret.to_slice
+  refine ⟨r, ?_, ?_⟩
+  · simp [fors.fors_leaf, ha, core.array.Array.as_slice, rust_primitives.slice.array_as_slice, hr]
+  · rw [hrb, hab]
+    simp [forsNode, forsTreeHeight, Array.to_slice]
 
-/-- `fors_node`: the statement's `H` at a FORS node. -/
-theorem fors_node_spec (hth : ThSpec π) (hk : KeyAdrsSpec) (hw : AdrsWordSpec) (hof : OfIndexSpec)
-    (seed : Array Std.U8 16#usize) (idx : Std.U64) (index : Index) (hidx : idx.val = index.val)
-    (c z j : Std.Usize) (ch : Array (Array Std.U8 16#usize) 2#usize) (κ : ForsTreeIndex)
-    (hc : c.val = κ.val) (hz : z.val ≤ 10) (hj : j.val < 2 ^ 16) :
-    ∃ r, lean_sphincs.fors.fors_node seed idx c z j ch = ok r ∧
-      toDigest r = Id.run (Verification.tweakableHash (inId π) (toDigest seed)
-        (.forsNode index κ z.val j.val) (bytes ((ch.val.map Array.val).flatten))) := by
-  obtain ⟨a, ha, hA⟩ := fors_node_adrs_spec hk hw hof idx index hidx c z j κ hc hz hj
-  have hslice : 16 * ch.to_slice.length ≤ Usize.max := by
-    have : ch.to_slice.length = 2 := by simp
-    rw [this]; scalar_tac
-  obtain ⟨d, hd, hval⟩ := th_digests_adrs hth seed a _ ch.to_slice hA hslice
-  refine ⟨d, ?_, ?_⟩
-  · simp only [lean_sphincs.fors.fors_node, ha, core.array.Array.as_slice,
-      rust_primitives.slice.array_as_slice, Aeneas.Std.bind_ok]
-    exact hd
-  · rw [hval]
-    simp only [Verification.tweakableHash, hashDomainFields]
-    simp
+/-- `fors_recover`'s node closure: the statement's `forsNode` of tree `c`. -/
+theorem fors_call (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (c z j : Std.Usize) (ch : Array (Array Std.U8 18#usize) 2#usize) (hk : k.layer = 0#usize)
+    (hc : c.val < 16) (hz : z.val ≤ 10) (hj : j.val < 2 ^ (10 - z.val)) :
+    ∃ r, fors.fors_recover.closure.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared3ArrayArrayU8182ArrayU818.call
+        (seed, k, c) (z, j, ch) = ok r ∧
+      bytes r.val = Id.run (forsNode (inId π) (bytes seed.val) k.tree.val k.leaf.val c.val z.val
+        j.val (flat ch.val)) := by
+  have hus := usize_size_ge
+  have hp : (2 : ℕ) ^ (10 - z.val) ≤ 2 ^ 10 := Nat.pow_le_pow_right (by decide) (by omega)
+  have hjv : (UScalar.cast .U32 j).val = j.val := cast_u32_val j (by omega)
+  obtain ⟨a, ha, hab⟩ := fors_adrs_eq k c z (UScalar.cast .U32 j) hk hz hc (by rw [hjv]; exact hj)
+  obtain ⟨r, hr, hrb⟩ := th_digests_bytes H seed a ch (by scalar_tac)
+  refine ⟨r, ?_, ?_⟩
+  · simp [fors.fors_recover.closure.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared3ArrayArrayU8182ArrayU818.call,
+      fors.fors_node, lift, ha, hr]
+  · rw [hrb, hab, hjv]
+    simp [forsNode, forsTreeHeight]
 
-/-- `fors_leaf`: the statement's `F` of a FORS leaf's secret. -/
-theorem fors_leaf_spec (hth : ThSpec π) (hk : KeyAdrsSpec) (hw : AdrsWordSpec) (hof : OfIndexSpec)
-    (seed : Array Std.U8 16#usize) (idx : Std.U64) (index : Index) (hidx : idx.val = index.val)
-    (c s : Std.Usize) (secret : Array Std.U8 16#usize) (κ : ForsTreeIndex) (leaf : ForsLeafIndex)
-    (hc : c.val = κ.val) (hs : s.val = leaf.val) :
-    ∃ r, lean_sphincs.fors.fors_leaf seed idx c s secret = ok r ∧
-      toDigest r = Id.run (Verification.forsLeafHash (inId π) (toDigest seed) index κ leaf
-        (toDigest secret)) := by
-  have hl := leaf.isLt
-  simp only [forsTreeHeight] at hl
-  obtain ⟨a, ha, hA⟩ := fors_node_adrs_spec hk hw hof idx index hidx c 0#usize s κ hc (by simp)
-    (by omega)
-  obtain ⟨d, hd, hval⟩ := th_adrs hth seed a _ secret.to_slice hA
-  refine ⟨d, ?_, ?_⟩
-  · simp only [lean_sphincs.fors.fors_leaf, ha, core.array.Array.as_slice,
-      rust_primitives.slice.array_as_slice, Aeneas.Std.bind_ok]
-    exact hd
-  · rw [hval]
-    simp only [Verification.forsLeafHash, Verification.tweakableHash, hashDomainFields,
-      littleEndianBytes_toDigest, hs]
-    simp
-end
+/-- **`fors_pk`**: the hash of the roots at the key's `FORS_ROOTS` address. -/
+theorem fors_pk_eq (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (roots : Array (Array Std.U8 18#usize) 16#usize) (hk : k.layer = 0#usize) :
+    ∃ r, fors.fors_pk seed k roots = ok r ∧
+      bytes r.val = Id.run (tweakableHash (inId π) (bytes seed.val)
+        (address 0 k.tree.val AddressType.forsRoots k.leaf.val) (flat roots.val)) := by
+  have hus := usize_size_ge
+  obtain ⟨a, ha, hab⟩ := key_adrs k hash.ADRS_FORS_ROOTS 0#u32 0#u32
+  obtain ⟨r, hr, hrb⟩ := th_digests_bytes H seed a roots (by scalar_tac)
+  refine ⟨r, ?_, ?_⟩
+  · simp [fors.fors_pk, ha, hr]
+  · rw [hrb, hab, hk]
+    simp [hash.ADRS_FORS_ROOTS, AddressType.forsRoots]
 
-theorem bind_exists {α β : Type} (x : α) (f : α → RustM β) (h : ∃ a, f x = ok a) :
-    ∃ a, (ok x >>= f) = ok a := by
-  obtain ⟨a, ha⟩ := h
-  exact ⟨a, by rw [Aeneas.Std.bind_tc_ok, ha]⟩
+/-- The root of FORS tree `c` from its leaf index `s` and its opening, as the statement
+computes it. -/
+def forsRoot (π : KeccakState → KeccakState) (P : HashInput) (tree leaf c s : ℕ)
+    (opening : HashInput) : HashInput :=
+  Id.run (climb (forsNode (inId π) P tree leaf c)
+    (Id.run (forsNode (inId π) P tree leaf c 0 s (opening.take 18))) s
+    (chunks (opening.drop 18) 18))
 
-theorem foldlM_ok_exists {σ α : Type} (step : σ → α → RustM σ) (h : ∀ s x, ∃ s', step s x = ok s')
-    (l : List α) (acc : σ) : ∃ r, List.foldlM step acc l = ok r := by
-  induction l generalizing acc with
-  | nil => exact ⟨acc, rfl⟩
-  | cons x xs ih =>
-    obtain ⟨s', hs'⟩ := h acc x
-    obtain ⟨r, hr⟩ := ih s'
-    exact ⟨r, by rw [List.foldlM_cons, hs', Aeneas.Std.bind_tc_ok, hr]⟩
+/-- The statement's FORS key from a signature, in `Id`. -/
+theorem forsPublicKeyFromSignature_run (P : HashInput) (tree leaf : ℕ) (indices : List ℕ)
+    (sig : HashInput) :
+    Id.run (forsPublicKeyFromSignature (inId π) P tree leaf indices sig) =
+      Id.run (tweakableHash (inId π) P (address 0 tree AddressType.forsRoots leaf)
+        (((indices.zip (chunks sig 198)).zipIdx.map fun q : (ℕ × HashInput) × ℕ =>
+          forsRoot π P tree leaf q.2 q.1.1 q.1.2).flatten)) := by
+  simp only [forsPublicKeyFromSignature, Id.run_bind, id_mapM]
+  rfl
 
-theorem match_ok_of_exists {α : Type} {x : RustM α} (hx : ∃ r, x = ok r) :
-    (∀ e a, x.match ≠ .vis (.fail e) a) ∧ x.match ≠ .div := by
-  obtain ⟨r, rfl⟩ := hx
-  rw [RustM.match.ok]
-  refine ⟨?_, ?_⟩
-  · intro e a h; cases h
-  · intro h; cases h
-
-theorem mapM_clone_ok {T : Type} (inst : core.clone.Clone T) (hclone : ∀ y, ∃ y', inst.clone y = ok y')
-    (l : List T) : ∃ l', List.mapM inst.clone l = ok l' ∧ l'.length = l.length := by
-  induction l with
-  | nil => exact ⟨[], rfl, rfl⟩
-  | cons x xs ih =>
-    obtain ⟨y, hy⟩ := hclone x
-    obtain ⟨ys, hys, hlen⟩ := ih
-    refine ⟨y :: ys, ?_, by simp [hlen]⟩
-    rw [List.mapM_cons, hy, hys]
-    simp only [Aeneas.Std.bind_tc_ok]
+/-- `fors_recover`'s closure at tree `c`: the root of the tree. -/
+theorem fors_root_call (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (leaves : Array Std.Usize 16#usize) (opening : Array fors.ForsTreeOpening 16#usize)
+    (c : Std.Usize) (hk : k.layer = 0#usize) (hc : c.val < 16)
+    (hl : (leaves.val[c.val]!).val < 2 ^ 10) :
+    ∃ r, fors.fors_recover.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU818.call_mut
+        (leaves, opening, seed, k) c = ok (r, (leaves, opening, seed, k)) ∧
+      bytes r.val = forsRoot π (bytes seed.val) k.tree.val k.leaf.val c.val
+        (leaves.val[c.val]!).val (forsOpeningBytes (opening.val[c.val]!)) := by
+  have hus := usize_size_ge
+  have hil := array_index_eq leaves c (by scalar_tac)
+  have hio := array_index_eq opening c (by scalar_tac)
+  generalize leaves.val[c.val]! = s at *
+  generalize opening.val[c.val]! = o at *
+  have hsv : (UScalar.cast .U32 s).val = s.val := cast_u32_val s (by omega)
+  obtain ⟨lf, hlf, hlfb⟩ := fors_leaf_eq H seed k c (UScalar.cast .U32 s) o.secret hk hc
+    (by rw [hsv]; exact hl)
+  obtain ⟨r, hr, hrb⟩ := path_fold_bytes
+    fors.fors_recover.closure.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared3ArrayArrayU8182ArrayU818
+    (seed, k, c) (forsNode (inId π) (bytes seed.val) k.tree.val k.leaf.val c.val) lf s
+    o.path.to_slice
+    (fun z j ch _ hz hj => fors_call H seed k c z j ch hk hc (by simpa using hz) (by
+      have hz' : z.val ≤ 10 := by simpa using hz
+      rw [hj, Nat.div_lt_iff_lt_mul (by positivity), ← Nat.pow_add,
+        show 10 - z.val + z.val = 10 by omega]
+      exact hl))
+    (by simp)
+  refine ⟨r, ?_, ?_⟩
+  · simp [fors.fors_recover.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU818.call_mut, hil,
+      hio, lift, hlf, core.array.Array.as_slice, rust_primitives.slice.array_as_slice, hr]
     rfl
+  · have ht : (forsOpeningBytes o).take 18 = bytes o.secret.val := by
+      rw [forsOpeningBytes, List.take_left' (by simp)]
+    have hd : (forsOpeningBytes o).drop 18 = flat o.path.val := by
+      rw [forsOpeningBytes, List.drop_left' (by simp)]
+    rw [hrb, forsRoot, ht, hd, chunks_flat, hlfb, hsv]
+    simp [Array.to_slice]
 
-theorem from_fn_go_remove {T : Type} (N : Std.Usize) (inst : core.clone.Clone T)
-    (s : core.array.repeat.closure T N) (k : ℕ) (hk : k ≤ s.val.length) :
-    ∃ s' : core.array.repeat.closure T N, rust_primitives.slice.array_from_fn_go
-      (core.array.repeat.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT N inst) s k = ok (s.val.take k, s') ∧
-      s'.val = s.val.drop k := by
-  induction k with
-  | zero => exact ⟨s, rust_primitives.slice.array_from_fn_go.eq_1 _ _, by simp⟩
-  | succ k ih =>
-    obtain ⟨s', hs', hval⟩ := ih (by omega)
-    have hpos : (0#usize : Std.Usize).val < s'.val.length := by
-      rw [hval, List.length_drop]; simp; omega
-    have e2 := rust_primitives.slice.array_from_fn_go.eq_2
-      (core.array.repeat.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT N inst) s k
-    rw [e2, hs']
-    simp only [Aeneas.Std.bind_ok,
-      core.array.repeat.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT.call_mut,
-      rust_primitives.sequence.seq_remove, hpos, ↓reduceDIte]
-    erw [Aeneas.Std.bind_ok]
-    have hk' : k < s.val.length := by omega
-    refine ⟨_, congrArg ok (Prod.ext ?_ rfl), ?_⟩
-    · simp only [List.take_add_one, List.getElem?_eq_getElem hk']
-      simp [hval]
-    · rw [slice_from_val]
-      simp [hval]
+/-- **`fors_recover`**: the statement's FORS key from the openings' bytes. -/
+theorem fors_recover_eq (H : HasherSpec π) (seed : Array Std.U8 18#usize) (k : wots.OtsKey)
+    (leaves : Array Std.Usize 16#usize) (opening : Array fors.ForsTreeOpening 16#usize)
+    (hk : k.layer = 0#usize) (hl : ∀ c < 16, (leaves.val[c]!).val < 2 ^ 10) :
+    ∃ r, fors.fors_recover seed k leaves opening = ok r ∧
+      bytes r.val = Id.run (forsPublicKeyFromSignature (inId π) (bytes seed.val) k.tree.val
+        k.leaf.val (leaves.val.map (·.val)) ((opening.val.map forsOpeningBytes).flatten)) := by
+  have h16 : (16#usize).val = 16 := by decide
+  obtain ⟨roots, hroots, hrv⟩ := from_fn_pred 16#usize
+    fors.fors_recover.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArrayU818
+    (leaves, opening, seed, k)
+    (fun n (r : Array Std.U8 18#usize) => bytes r.val = forsRoot π (bytes seed.val) k.tree.val
+      k.leaf.val n (leaves.val[n]!).val (forsOpeningBytes (opening.val[n]!)))
+    (fun c hc => fors_root_call H seed k leaves opening c hk (by omega) (hl c.val (by omega)))
+  rw [h16] at hrv
+  obtain ⟨r, hr, hrb⟩ := fors_pk_eq H seed k roots hk
+  refine ⟨r, ?_, ?_⟩
+  · simp [fors.fors_recover, hroots, hr]
+  · rw [hrb, forsPublicKeyFromSignature_run,
+      chunks_flatten forsOpeningBytes 198 (by decide) _ (fun x _ => forsOpeningBytes_length x),
+      flat_eq]
+    refine congrArg (fun l : List HashInput => Id.run (tweakableHash (inId π) (bytes seed.val)
+      (address 0 k.tree.val AddressType.forsRoots k.leaf.val) l.flatten))
+      (List.ext_getElem (by simp) fun n h1 h2 => ?_)
+    have hn : n < 16 := by simpa using h1
+    simp only [List.getElem_map, List.getElem_zipIdx, List.getElem_zip, Nat.zero_add]
+    rw [← getElem!_pos roots.val n (by simpa using hn),
+      ← getElem!_pos leaves.val n (by simpa using hn),
+      ← getElem!_pos opening.val n (by simpa using hn)]
+    exact hrv n hn
 
-theorem from_fn_remove_ok {T : Type} (N : Std.Usize) (inst : core.clone.Clone T)
-    (s : core.array.repeat.closure T N) (h : N.val ≤ s.val.length) :
-    ∃ a, rust_primitives.slice.array_from_fn N
-      (core.array.repeat.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT N inst) s = ok a := by
-  obtain ⟨s', hs', -⟩ := from_fn_go_remove N inst s N.val h
-  unfold rust_primitives.slice.array_from_fn
-  rw [hs']
-  simp only [Aeneas.Std.bind_ok]
-  have hl : (List.take N.val s.val).length = N.val := by rw [List.length_take]; omega
-  simp only [hl, ↓reduceDIte]
-  exact ⟨_, rfl⟩
-
-theorem repeat_ok {T : Type} (N : Std.Usize) (inst : core.clone.Clone T)
-    (hclone : ∀ y, ∃ y', inst.clone y = ok y') (x : T) :
-    ∃ a, core.array.repeat N inst x = ok a := by
-  unfold core.array.repeat rust_primitives.sequence.seq_create
-  by_cases h0 : N.val = 0
-  · simp only [h0, ↓reduceIte]
-    exact bind_exists _ _ (from_fn_remove_ok N inst _ (by rw [h0]; exact Nat.zero_le _))
-  · obtain ⟨l', hl', hlen⟩ := mapM_clone_ok inst hclone (List.replicate (N.val - 1) x)
-    have hN : (l' ++ [x]).length = N.val := by simp [hlen]; omega
-    have hb : (l' ++ [x]).length ≤ Usize.max := by rw [hN]; scalar_tac
-    simp only [h0, ↓reduceIte, hl', RustM.match.ok, hb, ↓reduceDIte]
-    exact bind_exists _ _ (from_fn_remove_ok N inst _ (by rw [slice_from_val, hN]))
-
-theorem array_u8_clone (a : Array Std.U8 16#usize) :
-    ∃ a', (core.Array.Insts.CoreCloneClone 16#usize core.U8.Insts.CoreCloneClone).clone a = ok a' := by
-  simp only [core.Array.Insts.CoreCloneClone.clone, core.array.Array.map, rust_primitives.slice.array_map]
-  split
-  · rename_i h
-    exact absurd h ((match_ok_of_exists (foldlM_ok_exists _ (by
-      intro s x
-      exact ⟨(s.1 ++ [x], s.2), by
-        simp [core.array.CloneArray.clone.closure.Insts.CoreOpsFunctionFnMutTupleTT.call_mut,
-          core.U8.Insts.CoreCloneClone.clone]⟩) _ _)).1 _ _)
-  · rename_i h
-    exact absurd h ((match_ok_of_exists (foldlM_ok_exists _ (by
-      intro s x
-      exact ⟨(s.1 ++ [x], s.2), by
-        simp [core.array.CloneArray.clone.closure.Insts.CoreOpsFunctionFnMutTupleTT.call_mut,
-          core.U8.Insts.CoreCloneClone.clone]⟩) _ _)).2)
-  · exact ⟨_, rfl⟩
-
-/-! ## The FORS trees and their key -/
-
-theorem getElem!_set' {α : Type} [Inhabited α] (l : List α) (a j : ℕ) (x : α) :
-    (l.set a x)[j]! = if a = j ∧ j < l.length then x else l[j]! := by
-  by_cases h : a = j
-  · subst h
-    by_cases hj : a < l.length <;> simp [hj]
-  · simp [h]
-
-section
-variable {π : KeccakState → KeccakState}
-
-/-- One FORS tree: the leaf of its secret, folded up its path, is the statement's
-`forsTreeRecover`. -/
-theorem fors_tree_spec (hth : ThSpec π) (hk : KeyAdrsSpec) (hw : AdrsWordSpec) (hof : OfIndexSpec)
-    (seed : Array Std.U8 16#usize) (idx : Std.U64) (index : Index) (hidx : idx.val = index.val)
-    (c s : Std.Usize) (o : lean_sphincs.fors.ForsTreeOpening) (κ : ForsTreeIndex) (hc : c.val = κ.val)
-    (hs : s.val < 2 ^ forsTreeHeight) :
-    ∃ leaf r, lean_sphincs.fors.fors_leaf seed idx c s o.secret = ok leaf ∧
-      keccak256.path_root
-        lean_sphincs.fors.fors_root.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared3ArrayArrayU8162ArrayU816
-        leaf s o.path.to_slice (seed, idx, c) = ok r ∧
-      toDigest r = Id.run (Verification.forsTreeRecover (inId π) (toDigest seed) index κ
-        (forsLeafOfNat s.val) (toForsOpening o)) := by
-  have hs' : s.val < 2 ^ 10 := hs
-  have hleafv : (forsLeafOfNat s.val).val = s.val := Nat.mod_eq_of_lt hs
-  have hplen : o.path.to_slice.length = 10 := by simp
-  obtain ⟨leaf, hleaf, hleafD⟩ := fors_leaf_spec hth hk hw hof seed idx index hidx c s o.secret κ
-    (forsLeafOfNat s.val) hc hleafv.symm
-  obtain ⟨r, hr, hv⟩ := path_root_fold
-    lean_sphincs.fors.fors_root.closure.Insts.CoreOpsFunctionFnTupleUsizeUsizeShared3ArrayArrayU8162ArrayU816
-    (seed, idx, c)
-    (fun l j p => Id.run (Verification.tweakableHash (inId π) (toDigest seed) (.forsNode index κ (l + 1) j) p))
-    leaf s o.path.to_slice
-    (by
-      intro z j ch hz hz' hj
-      obtain ⟨r, hr, hv⟩ := fors_node_spec hth hk hw hof seed idx index hidx c z j ch κ hc
-        (by omega) (by omega)
-      refine ⟨r, hr, ?_⟩
-      have : z.val - 1 + 1 = z.val := by omega
-      rw [hv, this])
-    (by omega)
-  refine ⟨leaf, r, hleaf, hr, ?_⟩
-  rw [hv, hplen, hleafD]
-  rw [foldId_congr _ _ _ (fun level => if h : level < forsTreeHeight then (toForsOpening o).path ⟨level, h⟩ else 0)]
-  · rw [foldId_eq_foldPath
-      (fun l j => Verification.tweakableHash (inId π) (toDigest seed) (.forsNode index κ (l + 1) j))]
-    simp only [Verification.forsTreeRecover, Id.run_bind, hleafv]
-    rfl
-  · intro z hz
-    have hz' : z < forsTreeHeight := hz
-    simp [hz', toForsOpening]
-
-/-- **`fors_root`** is the statement's `forsRecover`. -/
-theorem forsRoot_spec (hth : ThSpec π) (hk : KeyAdrsSpec) (hw : AdrsWordSpec) (hof : OfIndexSpec) :
-    ForsRootSpec π := by
-  intro seed idx leaves opening index hidx hleaves
-  let R : ForsTreeIndex → Digest := fun κ => Id.run (Verification.forsTreeRecover (inId π)
-    (toDigest seed) index κ (forsLeafOfNat leaves.val[κ.val]!.val) (toForsOpening opening.val[κ.val]!))
-  obtain ⟨a0, ha0⟩ := repeat_ok 16#usize core.U8.Insts.CoreCloneClone (fun y => ⟨y, rfl⟩) 0#u8
-  obtain ⟨roots0, hroots0⟩ := repeat_ok 24#usize
-    (core.Array.Insts.CoreCloneClone 16#usize core.U8.Insts.CoreCloneClone) array_u8_clone a0
-  have hFT : lean_sphincs.internals.FORS_TREES.val = 24 := by simp [lean_sphincs.internals.FORS_TREES]
-  have hloop : lean_sphincs.fors.fors_root_loop { start := 0#usize, «end» := lean_sphincs.internals.FORS_TREES }
-      seed idx leaves opening roots0 ⦃ roots => ∀ κ : ForsTreeIndex, toDigest roots.val[κ.val]! = R κ ⦄ := by
-    unfold lean_sphincs.fors.fors_root_loop
-    apply loop.spec_decr_nat (fun x => x.1.«end».val - x.1.start.val)
-      (fun x => x.1.«end» = lean_sphincs.internals.FORS_TREES ∧ x.1.start.val ≤ 24 ∧
-        ∀ κ : ForsTreeIndex, κ.val < x.1.start.val → toDigest x.2.val[κ.val]! = R κ)
-    · rintro ⟨⟨i, en⟩, roots⟩ ⟨hen, hi, hinv⟩
-      simp only at hen hi hinv
-      subst hen
-      unfold lean_sphincs.fors.fors_root_loop.body
-      step with range_next_spec as ⟨r, it, hnext⟩
-      rcases hnext with ⟨hlt, s', hs', rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
-      · simp only
-        have hi24 : i.val < 24 := by omega
-        step as ⟨s, hs1, hs2⟩
-        step as ⟨tree, ht1, ht2⟩
-        have hl : i.val < leaves.val.length := hs1
-        have ho : i.val < opening.val.length := ht1
-        have hsv : s.val < 2 ^ forsTreeHeight := by
-          have := hleaves ⟨i.val, hi24⟩
-          rw [getElem!_pos leaves.val i.val hl] at this
-          rw [hs2]; exact this
-        obtain ⟨leaf, r, hleaf, hr, hv⟩ := fors_tree_spec hth hk hw hof seed idx index hidx i s tree
-          ⟨i.val, hi24⟩ rfl hsv
-        simp only [hleaf, core.array.Array.as_slice, rust_primitives.slice.array_as_slice, hr,
-          Aeneas.Std.bind_ok]
-        step as ⟨a1, ha1⟩
-        have hrl : roots.val.length = 24 := roots.property
-        refine ⟨by omega, ?_, by omega⟩
-        intro κ hκ
-        rw [ha1, Array.set_val_eq, getElem!_set']
-        by_cases hik : i.val = κ.val
-        · have hκe : κ = ⟨i.val, hi24⟩ := Fin.ext hik.symm
-          have hcond : i.val = κ.val ∧ κ.val < roots.val.length := ⟨hik, by rw [hrl]; exact κ.isLt⟩
-          rw [ite_eq_left_of_eq_true _ _ (eq_true hcond), hv]
-          subst hκe
-          simp only [R]
-          rw [getElem!_pos leaves.val i.val hl, getElem!_pos opening.val i.val ho, ← hs2, ← ht2]
-        · have hcond : ¬(i.val = κ.val ∧ κ.val < roots.val.length) := fun h => hik h.1
-          rw [ite_eq_right_of_eq_false _ _ (eq_false hcond)]
-          exact hinv κ (by omega)
-      · simp only [WP.spec_ok]
-        intro κ
-        exact hinv κ (by have := κ.isLt; simp only [forsTreeCount] at this; omega)
-    · exact ⟨rfl, by simp, fun κ h => absurd h (by simp)⟩
-  obtain ⟨roots1, hroots1, hR⟩ := WP.spec_imp_exists hloop
-  obtain ⟨a, ha, hA⟩ := fors_adrs_spec hk hof idx index hidx lean_sphincs.hash.FORS_ROOTS .forsRoots
-    (by simp [lean_sphincs.hash.FORS_ROOTS, AddressType.word])
-  have hslice : 16 * roots1.to_slice.length ≤ Usize.max := by
-    have : roots1.to_slice.length = 24 := by simp
-    rw [this]; scalar_tac
-  obtain ⟨d, hd, hval⟩ := th_digests_adrs hth seed a _ roots1.to_slice hA hslice
-  have hlen1 : roots1.val.length = 24 := roots1.property
-  have hpay : digestsPayload R = bytes ((roots1.val.map Array.val).flatten) := by
-    have hof' : List.ofFn R = roots1.val.map toDigest := by
-      apply List.ext_getElem
-      · rw [List.length_ofFn, List.length_map, hlen1]
-        rfl
-      · intro n h1 h2
-        have hn : n < 24 := by rw [List.length_ofFn] at h1; exact h1
-        rw [List.getElem_ofFn, List.getElem_map, ← hR ⟨n, hn⟩, getElem!_pos roots1.val n (by omega)]
-    rw [bytes_flatten, digestsPayload, hof']
-    exact flatMap_map' _ _ _
-  refine ⟨d, ?_, ?_⟩
-  · simp only [lean_sphincs.fors.fors_root, ha0, hroots0, hroots1, lean_sphincs.fors.fors_key, ha,
-      core.array.Array.as_slice, rust_primitives.slice.array_as_slice, Aeneas.Std.bind_ok]
-    exact hd
-  · rw [hval]
-    simp only [Verification.forsRecover, Id.run_bind, sequenceFin_id, Verification.forsPublicKey,
-      Verification.tweakableHash, hashDomainFields]
-    have hts : roots1.to_slice.val = roots1.val := by simp
-    rw [hts, ← hpay]
-
-end
+end LeanSphincsProofs

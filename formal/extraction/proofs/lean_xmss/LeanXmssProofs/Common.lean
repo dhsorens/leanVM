@@ -1,13 +1,14 @@
 import LeanXmssProofs.Defs
 import Keccak256Proofs.Bytes
 import Keccak256Proofs.Path
+import Keccak256Proofs.Th
 
 /-!
 # What the proofs share
 
-The library models only this crate's extraction calls, as equations: `u32::to_le_bytes` and
-`u128::to_le_bytes`, closures over the byte index, as the statement's `littleEndianBytes`. What
-leanSPHINCS's proofs use too is in `Keccak256Proofs` (`../keccak256`).
+The library models only this crate's extraction calls, as equations: `u32::to_be_bytes` as the
+statement's `bigEndian 4`, `u64::from_le_bytes` as the number its bytes spell, `&a[..e]`, an array's
+iterator, and a loop with an invariant. What leanSPHINCS's proofs use too is in `Keccak256Proofs` (`../keccak256`).
 -/
 
 open CoreModels Aeneas
@@ -21,87 +22,129 @@ open Keccak256Proofs
 
 namespace LeanXmssProofs
 
-/-! ## Little-endian bytes -/
+/-! ## Bytes of numbers -/
 
-/-- Byte `n` of a number, least significant first. -/
-def leByte (v : ℕ) (n : ℕ) : Std.U8 := ⟨BitVec.ofNat 8 (v >>> (8 * n))⟩
-
-theorem leByte_val (v n : ℕ) : (leByte v n).val = v / 2 ^ (8 * n) % 256 := by
-  simp only [leByte, UScalar.val, Nat.shiftRight_eq_div_pow]
-  rfl
-
-/-- The closure of `u32::to_le_bytes`: byte `n`, and itself. -/
-theorem u32_to_le_bytes_closure (x : Std.U32) (n : Std.Usize) (hn : n.val < 4) :
-    core.num.U32.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut x n =
-      ok (leByte x.val n.val, x) := by
-  have h : core.num.U32.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut x n
-      ⦃ r => r = (leByte x.val n.val, x) ⦄ := by
-    unfold core.num.U32.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut
-    step*
-    have hiv : i.val = n.val := by
-      rw [i_post, UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hn (by decide))
-    have h4 : i4 = leByte x.val n.val := by
-      rw [UScalar.eq_equiv, leByte_val, i4_post, UScalar.cast_val_eq, i3_post, i2_post, i1_post,
-        hiv, Nat.mod_eq_of_lt (by omega : 8 * n.val < 32), Nat.shiftRight_eq_div_pow]
-      rfl
-    rw [h4]
-  obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
-  exact hr
-
-/-- The closure of `u128::to_le_bytes`: byte `n`, and itself. -/
-theorem u128_to_le_bytes_closure (x : Std.U128) (n : Std.Usize) (hn : n.val < 16) :
-    core.num.U128.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut x n =
-      ok (leByte x.val n.val, x) := by
-  have h : core.num.U128.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut x n
-      ⦃ r => r = (leByte x.val n.val, x) ⦄ := by
-    unfold core.num.U128.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8.call_mut
-    step*
-    have hiv : i.val = n.val := by
-      rw [i_post, UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hn (by decide))
-    have h4 : i4 = leByte x.val n.val := by
-      rw [UScalar.eq_equiv, leByte_val, i4_post, UScalar.cast_val_eq, i3_post, i2_post, i1_post,
-        hiv, Nat.mod_eq_of_lt (by omega : 8 * n.val < 128), Nat.shiftRight_eq_div_pow]
-      rfl
-    rw [h4]
-  obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists h
-  exact hr
-
-/-- The first `n` bytes of a number, least significant first, are the statement's
-`littleEndianBytes n` of its low `8 n` bits. -/
-theorem bytes_leByte (n v : ℕ) :
-    bytes ((List.range n).map (leByte v)) = littleEndianBytes n (BitVec.ofNat (8 * n) v) := by
-  apply List.ext_getElem
-  · simp [littleEndianBytes]
-  · intro i h1 h2
-    have hi : i < n := by simpa using h1
-    simp only [bytes, List.getElem_map, List.getElem_range, littleEndianBytes, List.getElem_ofFn]
+/-- **`u32::to_be_bytes` is the statement's `bigEndian 4`.** -/
+theorem bytes_u32_to_be_bytes (x : Std.U32) :
+    bytes (Aeneas.Std.core.num.U32.to_be_bytes x).val = bigEndian 4 x.val := by
+  have h : x.bv.toBEBytes = [x.bv.extractLsb' 24 8, x.bv.extractLsb' 16 8, x.bv.extractLsb' 8 8,
+      x.bv.extractLsb' 0 8] := by
+    simp [BitVec.toBEBytes, BitVec.toLEBytes]
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> bv_bits
+  have hb : ∀ k, b8 ⟨x.bv.extractLsb' (8 * k) 8⟩ = (x.val / 256 ^ k).toUInt8 := by
+    intro k
     apply UInt8.toNat_inj.mp
-    have hl : (b8 (leByte v i)).toNat = v / 2 ^ (8 * i) % 256 := by
-      rw [← leByte_val]; rfl
-    rw [hl]
-    simp only [UInt8.toNat_ofBitVec, BitVec.extractLsb'_toNat, BitVec.toNat_ofNat,
-      Nat.shiftRight_eq_div_pow]
-    have hpow : 2 ^ (8 * n) = 2 ^ (8 * i) * (256 * 2 ^ (8 * (n - i - 1))) := by
-      rw [show (256 : ℕ) = 2 ^ 8 by rfl, ← Nat.pow_add, ← Nat.pow_add]
-      congr 1; omega
-    rw [hpow, Nat.mod_mul_right_div_self, Nat.mod_mul_right_mod]
+    show (x.bv.extractLsb' (8 * k) 8).toNat = _
+    rw [BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow, Nat.pow_mul]
+    simp
+  simp only [Aeneas.Std.core.num.U32.to_be_bytes, Array.from_val, h, bytes, List.map_cons,
+    List.map_nil, bigEndian]
+  exact congrArg₂ List.cons (hb 3) (congrArg₂ List.cons (hb 2) (congrArg₂ List.cons (hb 1)
+    (congrArg₂ List.cons (hb 0) rfl)))
 
-/-- `u32::to_le_bytes`: its four bytes, least significant first. -/
-theorem u32_to_le_bytes (x : Std.U32) :
-    ∃ a, core.num.U32.to_le_bytes x = ok a ∧ a.val = (List.range 4).map (leByte x.val) :=
-  array_from_fn_eq 4#usize
-    core.num.U32.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8 x (leByte x.val)
-    (fun i hi ↦ u32_to_le_bytes_closure x i hi)
+/-- `u64::from_le_bytes`: the number its bytes spell. -/
+theorem u64_from_le_bytes_val (a : Array Std.U8 8#usize) :
+    (Aeneas.Std.core.num.U64.from_le_bytes a).val = leNat (bytes a.val) := by
+  have h : ∀ l : List Std.U8, (l.map U8.bv).foldr (fun b acc ↦ b.toNat + 256 * acc) 0 =
+      leNat (bytes l) := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons x xs ih => simp only [List.map_cons, List.foldr_cons, ih, bytes, leNat_cons]; rfl
+  simp only [Aeneas.Std.core.num.U64.from_le_bytes, UScalar.val, BitVec.toNat_cast,
+    fromLEBytes_toNat, h]
 
-/-- `u128::to_le_bytes`: the statement's `littleEndianBytes 16`. -/
-theorem u128_to_le_bytes (x : Std.U128) :
-    ∃ a, core.num.U128.to_le_bytes x = ok a ∧
-      bytes a.val = littleEndianBytes 16 (BitVec.ofNat 128 x.val) := by
-  obtain ⟨a, ha, hav⟩ := array_from_fn_eq 16#usize
-    core.num.U128.to_le_bytes.closure.Insts.CoreOpsFunctionFnMutTupleUsizeU8 x (leByte x.val)
-    (fun i hi ↦ u128_to_le_bytes_closure x i hi)
-  exact ⟨a, ha, by rw [hav]; exact bytes_leByte 16 x.val⟩
+/-- The number the bytes past the first `k` spell. -/
+theorem leNat_drop : ∀ (l : List UInt8) (k : ℕ), leNat (l.drop k) = leNat l / 256 ^ k
+  | l, 0 => by simp
+  | [], k + 1 => by simp [leNat]
+  | b :: bs, k + 1 => by
+    have hb := b.toNat_lt
+    rw [List.drop_succ_cons, leNat_drop bs k, leNat_cons, Nat.pow_succ', ← Nat.div_div_eq_div_mul,
+      show (b.toNat + 256 * leNat bs) / 256 = leNat bs by omega]
+
+/-! ## The library models -/
+
+/-- `&a[..e]`. -/
+theorem array_index_range_to {α : Type} {N : Std.Usize} (a : Array α N) (e : Std.Usize)
+    (he : e.val ≤ N.val) :
+    ∃ s, core.Array.Insts.CoreOpsIndexIndex.index
+      (core.Slice.Insts.CoreOpsIndexIndex
+        (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice α))
+      a { «end» := e } = ok s ∧ s.val = a.val.take e.val := by
+  simp [core.Array.Insts.CoreOpsIndexIndex.index, core.array.Array.as_slice,
+    rust_primitives.slice.array_as_slice, core.Slice.Insts.CoreOpsIndexIndex.index,
+    core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice.get,
+    rust_primitives.slice.slice_length, rust_primitives.slice.slice_slice, Slice.subslice, he]
+
+/-- `&a[b..]`. -/
+theorem array_index_range_from {α : Type} {N : Std.Usize} (a : Array α N) (b : Std.Usize)
+    (hb : b.val ≤ N.val) :
+    ∃ s, core.Array.Insts.CoreOpsIndexIndex.index
+      (core.Slice.Insts.CoreOpsIndexIndex
+        (core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexSliceSlice α))
+      a { start := b } = ok s ∧ s.val = a.val.drop b.val := by
+  simp [core.Array.Insts.CoreOpsIndexIndex.index, core.array.Array.as_slice,
+    rust_primitives.slice.array_as_slice, core.Slice.Insts.CoreOpsIndexIndex.index,
+    core.ops.range.RangeFromUsize.Insts.CoreSliceIndexSliceIndexSliceSlice.get,
+    rust_primitives.slice.slice_length, rust_primitives.slice.slice_slice, Slice.subslice, hb,
+    List.slice]
+
+/-- A loop whose body keeps an invariant and decreases a measure returns, with what the
+invariant gives on leaving. -/
+theorem loop_induct {α β : Type} (body : α → RustM (ControlFlow α β)) (inv : α → Prop)
+    (Q : β → Prop) (μ : α → ℕ)
+    (hstep : ∀ x, inv x → ∃ r, body x = ok r ∧
+      (match r with
+        | .cont x' => inv x' ∧ μ x' < μ x
+        | .done y => Q y)) :
+    ∀ x, inv x → ∃ y, loop body x = ok y ∧ Q y := by
+  intro x
+  induction h : μ x using Nat.strong_induction_on generalizing x with
+  | _ n ih =>
+    intro hx
+    obtain ⟨r, hr, hpost⟩ := hstep x hx
+    rw [loop.eq_def, hr, Aeneas.Std.bind_ok]
+    cases r with
+    | cont x' =>
+      obtain ⟨hi, hlt⟩ := hpost
+      exact ih _ (h ▸ hlt) x' rfl hi
+    | done y => exact ⟨y, rfl, hpost⟩
+
+/-- An array's iterator at its end gives nothing. -/
+theorem into_iter_next_nil {α : Type} {N : Std.Usize} (it : core.array.iter.IntoIter α N)
+    (h : it.val = []) :
+    core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next it = ok (.None, it) := by
+  have h0 : Slice.len it = 0#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [h]
+  simp [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next,
+    rust_primitives.sequence.seq_len, h0]
+
+/-- An array's iterator gives its next element and moves on. -/
+theorem into_iter_next_cons {α : Type} {N : Std.Usize} (it : core.array.iter.IntoIter α N)
+    (p : α) (ps : List α) (h : it.val = p :: ps) :
+    ∃ it' : core.array.iter.IntoIter α N,
+      core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next it = ok (.Some p, it') ∧
+        it'.val = ps := by
+  have h0 : Slice.len it ≠ 0#usize := by
+    intro hc
+    have := congrArg UScalar.val hc
+    simp [h] at this
+  simp [core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.next,
+    rust_primitives.sequence.seq_len, h0, rust_primitives.sequence.seq_remove, h]
+  exact ⟨_, rfl, slice_from_val _ _⟩
+
+/-- Writing `s` at `i` leaves what is before it, then `s`. -/
+theorem take_setSlice! {α : Type} (l s : List α) (i : ℕ) (h : i + s.length ≤ l.length) :
+    (l.setSlice! i s).take (i + s.length) = l.take i ++ s := by
+  have hl : l.take i ++ (l.drop i).take s.length ++ l.drop (i + s.length) = l := by
+    rw [List.append_assoc, ← List.drop_drop, List.take_append_drop, List.take_append_drop]
+  have hm := setSlice!_mid' (l.take i) ((l.drop i).take s.length) (l.drop (i + s.length)) s i
+    (List.length_take_of_le (by omega))
+    (by rw [List.length_take_of_le (by rw [List.length_drop]; omega)])
+  rw [hl] at hm
+  rw [hm, List.append_assoc, ← List.append_assoc, List.take_left' (by
+    rw [List.length_append, List.length_take_of_le (by omega)])]
 
 end LeanXmssProofs

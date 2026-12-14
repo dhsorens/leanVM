@@ -23,7 +23,7 @@ namespace LeanXmssProofs
 /-- **The extracted `verify` is leanXMSS verification as deployed**, `LeanXmss.verifyWithKeccak`,
 the function the end statement's unforgeability is about (`Statement/LeanXmss.lean`). -/
 theorem verify_eq_verifyWithKeccak (pk : lean_xmss.scheme.LeanXmssPublicKey)
-    (m : Array Std.U8 32#usize) (sig : lean_xmss.scheme.LeanXmssSignature) :
+    (m : Array Std.U8 36#usize) (sig : lean_xmss.scheme.LeanXmssSignature) :
     lean_xmss.scheme.verify pk m sig =
       ok (verifyWithKeccak (toPublicKey pk) (toMessage m) (toSignature sig)) :=
   verify_spec (hasherSpec_of_sponge spongeSpec) pk m sig

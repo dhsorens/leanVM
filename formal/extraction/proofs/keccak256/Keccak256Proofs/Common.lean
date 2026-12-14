@@ -163,12 +163,12 @@ theorem littleEndianBytes_leNat (n : ℕ) (l : List UInt8) (hl : l.length = n) :
     exact leNat_byte l i h2
 
 /-- **A Rust digest's bytes are the little-endian bytes of the statement's digest.** -/
-theorem littleEndianBytes_toDigest (a : Array Std.U8 16#usize) :
-    littleEndianBytes 16 (toDigest a) = bytes a.val :=
-  littleEndianBytes_leNat 16 _ (by simp)
+theorem littleEndianBytes_toDigest (a : Array Std.U8 18#usize) :
+    littleEndianBytes 18 (toDigest a) = bytes a.val :=
+  littleEndianBytes_leNat 18 _ (by simp)
 
 /-- **A Rust message's bytes are the statement's message's.** -/
-theorem toMessage_bytes (a : Array Std.U8 32#usize) : (toMessage a).bytes.toList = bytes a.val := rfl
+theorem toMessage_bytes (a : Array Std.U8 36#usize) : (toMessage a).bytes.toList = bytes a.val := rfl
 
 /-- An equality of bit vectors built from shifts and truncations, bit by bit: checked by the
 kernel, with no SAT certificate to trust. -/
@@ -258,17 +258,17 @@ theorem cast_u32_bv {ty : UScalarTy} (x : UScalar ty) :
 theorem slice_from_val {α : Type} (l : List α) (h : l.length ≤ Usize.max) :
     (Slice.from l h).val = l := Data.ListN.ListN.from_to_inverse
 
-theorem flat_length (l : List (Array Std.U8 16#usize)) :
-    ((l.map Array.val).flatten).length = 16 * l.length := by
+theorem flat_length (l : List (Array Std.U8 18#usize)) :
+    ((l.map Array.val).flatten).length = 18 * l.length := by
   induction l with
   | nil => rfl
   | cons x t ih =>
-    have hx : x.val.length = 16 := x.property
+    have hx : x.val.length = 18 := x.property
     simp only [List.map_cons, List.flatten_cons, List.length_append, ih, List.length_cons, hx]
     omega
 
-theorem bytes_flatten (l : List (Array Std.U8 16#usize)) :
-    bytes ((l.map Array.val).flatten) = l.flatMap (fun a => littleEndianBytes 16 (toDigest a)) := by
+theorem bytes_flatten (l : List (Array Std.U8 18#usize)) :
+    bytes ((l.map Array.val).flatten) = l.flatMap (fun a => littleEndianBytes 18 (toDigest a)) := by
   induction l with
   | nil => rfl
   | cons x t ih =>
@@ -344,15 +344,15 @@ theorem slice_append {β : Type} (s : List β) (off a c : ℕ) :
   rw [List.take_add, List.drop_drop]
 
 /-- A digest's bytes, read little endian, are the digest. -/
-theorem ofLittleEndianBytes_bytes (a : Array Std.U8 16#usize) :
-    ofLittleEndianBytes 16 (bytes a.val) = toDigest a := rfl
+theorem ofLittleEndianBytes_bytes (a : Array Std.U8 18#usize) :
+    ofLittleEndianBytes 18 (bytes a.val) = toDigest a := rfl
 
 /-- The statement's digests of a payload that is Rust digests laid end to end are those. -/
-theorem digestsOfPayload_flat (l : List (Array Std.U8 16#usize)) (n : ℕ) (i : Fin n)
+theorem digestsOfPayload_flat (l : List (Array Std.U8 18#usize)) (n : ℕ) (i : Fin n)
     (hi : i.val < l.length) :
     digestsOfPayload n (bytes ((l.map Array.val).flatten)) i = toDigest l[i.val]! := by
   simp only [digestsOfPayload, bytes, ← List.map_drop, ← List.map_take,
-    flatten_chunk Array.val 16 l i.val (fun x _ => by simp) hi]
+    flatten_chunk Array.val 18 l i.val (fun x _ => by simp) hi]
   rfl
 
 /-- The four little-endian bytes of a number below `2^32` spell it. -/

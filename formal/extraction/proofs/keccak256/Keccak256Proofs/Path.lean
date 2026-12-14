@@ -3,8 +3,8 @@ import Keccak256Proofs.Common
 /-!
 # The Merkle fold
 
-`keccak256::path_root` folds a leaf and its path into a root with any node function: the
-statement's `foldPath` (`path_root_fold`).
+`keccak256::path_fold` folds a leaf and its path into a root with any node function: the
+statement's `foldPath` (`path_fold_spec`).
 -/
 
 open CoreModels Aeneas
@@ -49,31 +49,31 @@ theorem foldId_succ (nodeS : ℕ → ℕ → HashInput → Digest) (e : ℕ) (si
         else nodePayload (foldId nodeS e sib l v) (sib l)) :=
   rfl
 
-/-- `keccak256::path_root` with any node function: the statement's `foldPath`. -/
-theorem path_root_fold {T1 : Type}
-    (inst : core.ops.function.Fn T1 (Std.Usize × Std.Usize × Array (Array Std.U8 16#usize) 2#usize)
-      (Array Std.U8 16#usize)) (nd : T1) (nodeS : ℕ → ℕ → HashInput → Digest)
-    (leaf : Array Std.U8 16#usize) (e : Std.Usize) (path : Slice (Array Std.U8 16#usize))
-    (hcall : ∀ (z j : Std.Usize) (ch : Array (Array Std.U8 16#usize) 2#usize), 1 ≤ z.val →
+/-- `keccak256::path_fold` with any node function: the statement's `foldPath`. -/
+theorem path_fold_spec {T1 : Type}
+    (inst : core.ops.function.Fn T1 (Std.Usize × Std.Usize × Array (Array Std.U8 18#usize) 2#usize)
+      (Array Std.U8 18#usize)) (nd : T1) (nodeS : ℕ → ℕ → HashInput → Digest)
+    (leaf : Array Std.U8 18#usize) (e : Std.Usize) (path : Slice (Array Std.U8 18#usize))
+    (hcall : ∀ (z j : Std.Usize) (ch : Array (Array Std.U8 18#usize) 2#usize), 1 ≤ z.val →
       z.val ≤ path.length → j.val ≤ e.val → ∃ r, inst.call nd (z, j, ch) = ok r ∧
         toDigest r = nodeS (z.val - 1) j.val (bytes ((ch.val.map Array.val).flatten)))
     (hlen : path.length ≤ 32) :
-    ∃ r, keccak256.path_root inst leaf e path nd = ok r ∧
+    ∃ r, keccak256.path_fold inst leaf e path nd = ok r ∧
       toDigest r = foldId nodeS e.val (fun z => toDigest path.val[z]!) path.length (toDigest leaf) := by
   apply WP.spec_imp_exists
-  unfold keccak256.path_root
+  unfold keccak256.path_fold
   have hl : core.slice.Slice.len path = ok path.len := by
     simp [core.slice.Slice.len, rust_primitives.slice.slice_length]
   rw [hl]
   simp only [Aeneas.Std.bind_ok]
-  unfold keccak256.path_root_loop
+  unfold keccak256.path_fold_loop
   apply loop.spec_decr_nat (fun x => x.1.«end».val - x.1.start.val)
     (fun x => x.1.«end» = path.len ∧ x.1.start.val ≤ path.length ∧
       toDigest x.2 = foldId nodeS e.val (fun z => toDigest path.val[z]!) x.1.start.val (toDigest leaf))
   · rintro ⟨⟨i, en⟩, cur⟩ ⟨hen, hi, hcur⟩
     simp only at hen hi hcur
     subst hen
-    unfold keccak256.path_root_loop.body
+    unfold keccak256.path_fold_loop.body
     have hplen : path.len.val = path.length := Slice.len_val path
     step with range_next_spec as ⟨r, it, hnext⟩
     rcases hnext with ⟨hlt, s, hs, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩

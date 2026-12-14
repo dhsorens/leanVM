@@ -31,7 +31,7 @@ theorem toPublicKey_inj {a b : scheme.LeanXmssPublicKey} (h : toPublicKey a = to
   rfl
 
 /-- Arrays of digests that stand for the same statement digests at every index are equal. -/
-theorem digests_inj {N : Std.Usize} {a b : Array (Array Std.U8 16#usize) N}
+theorem digests_inj {N : Std.Usize} {a b : Array (Array Std.U8 18#usize) N}
     (h : ∀ i < N.val, toDigest a.val[i]! = toDigest b.val[i]!) : a = b := by
   have ha : a.val.length = N.val := by simp
   have hb : b.val.length = N.val := by simp

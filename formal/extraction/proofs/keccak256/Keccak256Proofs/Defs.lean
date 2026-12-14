@@ -11,8 +11,8 @@ the proofs about either scheme's extraction start from: how Rust's bytes stand f
 values, and what they ask of the hasher (`HasherSpec`: `keccak256::Hasher` computes Keccak-256 over
 the permutation, which `Hasher.lean` proves from what `absorb` and `digest_of` compute).
 
-Rust's byte arrays are the statement's little-endian bit vectors: a digest `[u8; 16]` is the
-`BitVec 128` whose `littleEndianBytes 16` are its bytes.
+Rust's byte arrays are the statement's little-endian bit vectors: a digest `[u8; 18]` is the
+`BitVec 144` whose `littleEndianBytes 18` are its bytes.
 -/
 
 open CoreModels Aeneas
@@ -35,11 +35,11 @@ def bytes (l : List Std.U8) : List UInt8 := l.map b8
 /-- The number a byte string spells, least significant byte first. -/
 def leNat (l : List UInt8) : Nat := l.foldr (fun b acc ↦ b.toNat + 256 * acc) 0
 
-/-- A Rust digest, public parameter or node, `[u8; 16]`, as the statement's. -/
-def toDigest (a : Array Std.U8 16#usize) : Digest := BitVec.ofNat 128 (leNat (bytes a.val))
+/-- A Rust digest, public parameter or node, `[u8; 18]`, as the statement's. -/
+def toDigest (a : Array Std.U8 18#usize) : Digest := BitVec.ofNat 144 (leNat (bytes a.val))
 
-/-- A Rust message, `[u8; 32]`, as the statement's. -/
-def toMessage (a : Array Std.U8 32#usize) : Message := ⟨⟨(bytes a.val).toArray, by simp [bytes]⟩⟩
+/-- A Rust message, `[u8; 36]`, as the statement's. -/
+def toMessage (a : Array Std.U8 36#usize) : Message := ⟨⟨(bytes a.val).toArray, by simp [bytes]⟩⟩
 
 /-! ## The permutation and the hasher -/
 
@@ -54,7 +54,7 @@ def hashBytes (π : KeccakState → KeccakState) (input : List UInt8) : List UIn
 `Absorbed h l`, "`h` has absorbed the bytes `l`", holds of a new hasher and the empty string, is
 kept by `update`, and `finalize` gives the digest of what was absorbed.
 
-`Hasher::update` and `finalize` are extracted with their bodies; what they rest on that is not
+`Hasher::update`, `finalize` and `hash` are extracted with their bodies; what they rest on that is not
 (`keccak256::absorb`, `keccak256::digest_of`, and under them the permutation) is what this stands
 in for. -/
 structure HasherSpec (π : KeccakState → KeccakState) where
@@ -66,5 +66,8 @@ structure HasherSpec (π : KeccakState → KeccakState) where
       ∀ x, back x = x
   finalize : ∀ h l, Absorbed h l →
     ∃ d, keccak256.Hasher.finalize h = ok d ∧ bytes d.val = hashBytes π l
+  /-- The one-shot `keccak256::hash`, which the schemes' message digests call. -/
+  hash : ∀ data : Slice Std.U8,
+    ∃ d, keccak256.hash data = ok d ∧ bytes d.val = hashBytes π (bytes data.val)
 
 end Keccak256Proofs

@@ -1,4 +1,5 @@
 import Keccak256Proofs.Common
+import Keccak256Proofs.Bind
 
 /-!
 # `keccak256::Hasher` computes Keccak-256
@@ -384,9 +385,9 @@ theorem setSlice!_zero_replicate {α : Type} (n : ℕ) (x : α) (t : List α) (h
     Nat.zero_add, List.drop_replicate]
   rw [Nat.min_eq_left h, List.take_of_length_le (Nat.le_refl _)]
 
-/-- **`final_block`**: the 17 lanes of the padded last block. -/
+/-- **`final_block`** with Keccak-256's padding byte: the 17 lanes of the padded last block. -/
 theorem final_block_eq (tail : Slice Std.U8) (h : tail.length < 136) :
-    ∃ a, keccak256.final_block tail = ok a ∧
+    ∃ a, keccak256.final_block tail keccak256.PAD_FIRST = ok a ∧
       ∀ i < 17, lane64 a.val[i]! = littleEndianLane (padBlock (bytes tail.val)) i := by
   have h' : tail.val.length < 136 := h
   obtain ⟨z, hz, hzv⟩ := array_repeat 136#usize core.U8.Insts.CoreCloneClone (fun _ ↦ rfl) 0#u8
@@ -685,6 +686,206 @@ theorem finalize_absorbed {π : KeccakState → KeccakState} (S : SpongeSpec π)
   rw [hdv, hfin]
   rfl
 
+/-! ## The one-shot hash -/
+
+/-- `&s[b..e]`. -/
+theorem slice_index_range {α : Type} (s : Slice α) (b e : Std.Usize) (h : b.val ≤ e.val)
+    (he : e.val ≤ s.length) :
+    ∃ t, core.Slice.Insts.CoreOpsIndexIndex.index
+        (core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexSliceSlice α) s
+        { start := b, «end» := e } = ok t ∧ t.val = List.slice b.val e.val s.val := by
+  have h1 : b ≤ e := by scalar_tac
+  have he' : e.val ≤ s.val.length := he
+  simp [core.Slice.Insts.CoreOpsIndexIndex.index,
+    core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexSliceSlice.get,
+    rust_primitives.slice.slice_length, rust_primitives.slice.slice_slice, Slice.subslice, h1, h, he']
+
+/-- `<[u8; N]>::try_from(s)` of a slice of `N` bytes: those bytes. -/
+theorem try_from_len (N : Std.Usize) (s : Slice Std.U8) (h : s.val.length = N.val) :
+    ∃ a : Array Std.U8 N,
+      core.Array.Insts.CoreConvertTryFromShared0SliceTryFromSliceError.try_from
+        N core.U8.Insts.CoreMarkerCopy s = ok (core.result.Result.Ok a) ∧
+      a.val = s.val := by
+  have hs : s.len = N := by
+    apply UScalar.eq_of_val_eq
+    simp [h]
+  obtain ⟨a, ha, hav⟩ := array_from_fn_eq N
+    (core.convert.TryFromArrayShared0SliceTryFromSliceError.try_from.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT
+      N core.U8.Insts.CoreMarkerCopy) s (fun i ↦ s.val[i]!) (by
+      intro i hi
+      have hidx : s.index_usize i ⦃ x => x = s.val[i.val]! ⦄ := by
+        step*
+        rw [x_post1]
+        exact (getElem!_pos s.val i.val x_post).symm
+      obtain ⟨x, hx, rfl⟩ := WP.spec_imp_exists hidx
+      simp [core.convert.TryFromArrayShared0SliceTryFromSliceError.try_from.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT.call_mut,
+        rust_primitives.slice.slice_index, hx])
+  refine ⟨a, ?_, ?_⟩
+  · simp [core.Array.Insts.CoreConvertTryFromShared0SliceTryFromSliceError.try_from,
+      rust_primitives.slice.slice_length, hs, ha]
+  · rw [hav]
+    apply List.ext_getElem
+    · simp [h]
+    · intro n h1 h2
+      simp [h2]
+
+/-- One turn of `hash_from_state`'s loop: block `k` absorbed. -/
+theorem hash_body {π : KeccakState → KeccakState} (S : SpongeSpec π) (data : Slice Std.U8)
+    (k e : Std.Usize) (st : Array Std.U64 25#usize) (hk : k.val < e.val)
+    (he : 136 * e.val ≤ data.length) :
+    ∃ (k' : Std.Usize) (st' : Array Std.U64 25#usize),
+      keccak256.hash_from_state_loop.body data { start := k, «end» := e } st =
+        ok (ControlFlow.cont (({ start := k', «end» := e } : core.ops.range.Range Std.Usize), st')) ∧
+      k'.val = k.val + 1 ∧
+      toState st' = absorbBlock π (toState st) (((bytes data.val).drop (rate * k.val)).take rate) := by
+  obtain ⟨k', hk', hnext⟩ := range_next_lt k e hk
+  have hmax : data.val.length ≤ Usize.max := by scalar_tac
+  have hdl : data.length = data.val.length := rfl
+  have hm1 : k * keccak256.RATE ⦃ r => r.val = 136 * k.val ⦄ := by
+    simp only [keccak256.RATE]
+    step*
+  obtain ⟨i, hi, hiv⟩ := WP.spec_imp_exists hm1
+  have hm2 : k' * keccak256.RATE ⦃ r => r.val = 136 * k.val + 136 ⦄ := by
+    simp only [keccak256.RATE]
+    step*
+  obtain ⟨i2, hi2, hi2v⟩ := WP.spec_imp_exists hm2
+  obtain ⟨s, hs, hsv⟩ := slice_index_range data i i2 (by omega) (by omega)
+  have hlen : s.val.length = (136#usize).val := by
+    simp [hsv, List.slice, hiv, hi2v]; omega
+  obtain ⟨b, hb, hbv⟩ := try_from_len 136#usize s hlen
+  obtain ⟨a, ha, hav⟩ := block_of_eq b
+  obtain ⟨st', hst', hst'v⟩ := absorb_eq S st a _ hav
+  have hadd : k + 1#usize = ok k' := by
+    have : k + 1#usize ⦃ r => r = k' ⦄ := by
+      step*
+    obtain ⟨r, hr, rfl⟩ := WP.spec_imp_exists this
+    exact hr
+  refine ⟨k', st', ?_, hk', ?_⟩
+  · unfold keccak256.hash_from_state_loop.body
+    have hnext' : core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator.next
+        core.Usize.Insts.CoreIterRangeStep { start := k, «end» := e } =
+        ok (some k, { start := k', «end» := e }) := hnext
+    rw [hnext']
+    erw [Aeneas.Std.bind_ok]
+    show (do
+      let i ← k * keccak256.RATE
+      let i1 ← k + 1#usize
+      let i2 ← i1 * keccak256.RATE
+      let s ← core.Slice.Insts.CoreOpsIndexIndex.index
+        (core.ops.range.RangeUsize.Insts.CoreSliceIndexSliceIndexSliceSlice Std.U8) data
+        { start := i, «end» := i2 }
+      let r ← core.Array.Insts.CoreConvertTryFromShared0SliceTryFromSliceError.try_from
+        136#usize core.U8.Insts.CoreMarkerCopy s
+      let block ← core.result.Result.unwrap core.array.TryFromSliceError.Insts.CoreFmtDebug r
+      let a ← keccak256.block_of block
+      let state1 ← keccak256.absorb st a
+      ok (ControlFlow.cont (({ start := k', «end» := e } : core.ops.range.Range Std.Usize), state1))) = _
+    refine (bind_of_eq hi _).trans ?_
+    refine (bind_of_eq hadd _).trans ?_
+    refine (bind_of_eq hi2 _).trans ?_
+    refine (bind_of_eq hs _).trans ?_
+    refine (bind_of_eq hb _).trans ?_
+    refine (bind_of_eq (v := b) rfl _).trans ?_
+    refine (bind_of_eq ha _).trans ?_
+    exact (bind_of_eq hst' _).trans rfl
+  · rw [hst'v, hbv, hsv, hiv, hi2v]
+    simp [List.slice, bytes, List.map_take, List.map_drop, rate]
+
+/-- **`hash_from_state`'s loop**: the whole blocks from `k` to `e` absorbed. -/
+theorem hash_loop {π : KeccakState → KeccakState} (S : SpongeSpec π) (data : Slice Std.U8)
+    (e : Std.Usize) (he : 136 * e.val ≤ data.length) (s0 : KeccakState) (k : Std.Usize)
+    (st : Array Std.U64 25#usize) (hk : k.val ≤ e.val)
+    (hst : toState st = blocks π k.val s0 (bytes data.val)) :
+    ∃ st', keccak256.hash_from_state_loop { start := k, «end» := e } data st = ok st' ∧
+      toState st' = blocks π e.val s0 (bytes data.val) := by
+  unfold keccak256.hash_from_state_loop
+  refine loop_induct
+    (fun x : core.ops.range.Range Std.Usize × Array Std.U64 25#usize ↦
+      keccak256.hash_from_state_loop.body data x.1 x.2)
+    (fun x ↦ x.1.«end» = e ∧ x.1.start.val ≤ e.val ∧
+      toState x.2 = blocks π x.1.start.val s0 (bytes data.val))
+    (fun st' ↦ toState st' = blocks π e.val s0 (bytes data.val))
+    (fun x ↦ e.val - x.1.start.val) ?_ ({ start := k, «end» := e }, st) ⟨rfl, hk, hst⟩
+  rintro ⟨⟨i, en⟩, st1⟩ ⟨hen, hi, hst1⟩
+  simp only at hen hi hst1 ⊢
+  subst hen
+  by_cases hlt : i.val < en.val
+  · obtain ⟨k', st', hbody, hk', hst'⟩ := hash_body S data i en st1 hlt he
+    refine ⟨_, hbody, ⟨rfl, (by show k'.val ≤ en.val; omega), ?_⟩,
+      (by show en.val - k'.val < en.val - i.val; omega)⟩
+    show toState st' = blocks π k'.val s0 (bytes data.val)
+    rw [hk', blocks_succ, ← hst1, hst']
+  · have hnext : core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator.next
+        core.Usize.Insts.CoreIterRangeStep { start := i, «end» := en } =
+        ok (none, { start := i, «end» := en }) := range_next_ge i en (by omega)
+    refine ⟨.done st1, ?_, ?_⟩
+    · unfold keccak256.hash_from_state_loop.body
+      exact (bind_of_eq hnext _).trans rfl
+    · show toState st1 = _
+      rw [hst1, show i.val = en.val by omega]
+
+/-- `hash_from_state` from a state: the rest of the sponge on the bytes. -/
+theorem hash_from_state_eq {π : KeccakState → KeccakState} (S : SpongeSpec π) (data : Slice Std.U8)
+    (st : Array Std.U64 25#usize) :
+    ∃ d, keccak256.hash_from_state data st = ok d ∧
+      bytes d.val = digestBytes (Id.run (do
+        let s ← absorbWith (inId π) (data.val.length / rate) (toState st) (bytes data.val)
+        pure #v[lane s 0, lane s 1, lane s 2, lane s 3])) := by
+  have hrate : rate = 136 := rfl
+  have hdiv : data.len / keccak256.RATE ⦃ r => r.val = data.val.length / 136 ⦄ := by
+    simp only [keccak256.RATE]
+    step*
+  obtain ⟨n, hn, hnv⟩ := WP.spec_imp_exists hdiv
+  have hle : 136 * n.val ≤ data.val.length := by rw [hnv]; exact Nat.mul_div_le _ _
+  obtain ⟨st1, hst1, hst1v⟩ := hash_loop S data n hle (toState st) 0#usize st (by simp) rfl
+  have hmul : n * keccak256.RATE ⦃ r => r.val = 136 * n.val ⦄ := by
+    simp only [keccak256.RATE]
+    step*
+  obtain ⟨i1, hi1, hi1v⟩ := WP.spec_imp_exists hmul
+  obtain ⟨t, ht, htv⟩ := slice_index_from data i1 (by simp [Slice.length]; omega)
+  have htl : t.length < 136 := by
+    show t.val.length < 136
+    rw [htv, List.length_drop, hi1v, hnv]
+    have := Nat.mod_lt data.val.length (show 0 < 136 by decide)
+    have := Nat.div_add_mod data.val.length 136
+    omega
+  obtain ⟨a, ha, hav⟩ := final_block_eq t htl
+  obtain ⟨st2, hst2, hst2v⟩ := absorb_eq S st1 a _ hav
+  obtain ⟨d, hd, hdv⟩ := S.digest_of st2
+  refine ⟨d, ?_, ?_⟩
+  · unfold keccak256.hash_from_state
+    simp only [core.slice.Slice.len, rust_primitives.slice.slice_length]
+    refine (bind_of_eq (v := data.len) rfl _).trans ?_
+    refine (bind_of_eq hn _).trans ?_
+    refine (bind_of_eq hst1 _).trans ?_
+    refine (bind_of_eq hi1 _).trans ?_
+    refine (bind_of_eq ht _).trans ?_
+    refine (bind_of_eq ha _).trans ?_
+    exact (bind_of_eq hst2 _).trans hd
+  · have hfin : toState st2 =
+        Id.run (absorbWith (inId π) (data.val.length / rate) (toState st) (bytes data.val)) := by
+      rw [absorbWith_eq, hst2v, hst1v, htv, hi1v, hnv, hrate]
+      simp [bytes, List.map_drop]
+    rw [hdv, hfin]
+    rfl
+
+/-- **`hash`**: Keccak-256 of the bytes, in one call: every whole block absorbed by index, then
+the padded tail (`hash_from_state` from the zero state). -/
+theorem hash_eq {π : KeccakState → KeccakState} (S : SpongeSpec π) (data : Slice Std.U8) :
+    ∃ d, keccak256.hash data = ok d ∧ bytes d.val = hashBytes π (bytes data.val) := by
+  obtain ⟨a, ha, hav⟩ := array_repeat 25#usize core.U64.Insts.CoreCloneClone (fun _ ↦ rfl) 0#u64
+  obtain ⟨d, hd, hdv⟩ := hash_from_state_eq S data a
+  refine ⟨d, (bind_of_eq ha _).trans hd, ?_⟩
+  have hz : toState a = Vector.replicate 25 0 := by
+    apply Vector.ext
+    intro i hi
+    simp only [toState, Vector.getElem_ofFn, Vector.getElem_replicate]
+    have hav' : a.val = List.replicate 25 0#u64 := hav
+    rw [hav', List.getElem!_replicate _ hi]
+    rfl
+  rw [hdv, hz]
+  simp [hashBytes, keccak256With, bytes]
+
 end Hasher
 
 open Hasher in
@@ -700,5 +901,6 @@ def hasherSpec_of_sponge {π : KeccakState → KeccakState} (S : SpongeSpec π) 
     exact ⟨h', fun x ↦ x, by simp only [keccak256.Hasher.update, hh', Aeneas.Std.bind_ok], hA',
       fun _ ↦ rfl⟩
   finalize := finalize_absorbed S
+  hash := hash_eq S
 
 end Keccak256Proofs

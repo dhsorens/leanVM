@@ -1,163 +1,88 @@
-import LeanSphincsProofs.Defs
+import LeanSphincsProofs.Verify
 
 /-!
-# The statement reads the Rust fields out of the bytes
+# The statement cuts the Rust fields out of the bytes
 
 A Rust key or signature stands for its bytes (`toPublicKey`, `toSignature`, `Defs.lean`), and the
-statement's verification reads the key's and the signature's fields out of those
-(`PublicKey.fields`, `Signature.fields`). What it reads is the Rust fields (`toPublicKeyFields`,
-`toSignatureFields`): the randomizer, each FORS tree's opening at its 176 bytes, each layer at the
-offset the layers below it leave.
+statement's verification cuts the key's and the signature's fields out of those
+(`Sphincs.verifyBytes`). What it cuts is what the Rust fields lay out: the seed and the root, the
+randomizer, the FORS openings, and each layer at the offset the layers below it leave
+(`verifyBytes_eq_verdict`).
 -/
 
 open CoreModels Aeneas
 open Aeneas.Std hiding namespace core alloc
 open RustM Std.Do
-open HashSig HashSig.OverPermutation Sphincs
+open HashSig Sphincs
+open LeanVM.Semantics (KeccakState)
 open lean_sphincs
 open Keccak256Proofs
 
 namespace LeanSphincsProofs
 
-/-! ## Big-endian counters -/
+variable {π : KeccakState → KeccakState}
 
-/-- A value's big-endian bytes are its little-endian bytes, reversed. -/
-theorem bigEndianBytes_reverse (n : ℕ) (v : BitVec (8 * n)) :
-    (bigEndianBytes n v).reverse = littleEndianBytes n v := by
-  apply List.ext_getElem
-  · simp [bigEndianBytes, littleEndianBytes]
-  · intro i h1 h2
-    have hi : i < n := by simpa [littleEndianBytes] using h2
-    simp only [bigEndianBytes, littleEndianBytes, List.getElem_reverse, List.getElem_ofFn,
-      List.length_ofFn]
-    congr 3
-    omega
+/-- The statement's verification on fields laid end to end, each of its length. -/
+theorem verifyBytes_run (P root M R F : HashInput) (L : ℕ → HashInput) (hP : P.length = 18)
+    (hroot : root.length = 18) (hM : M.length = 36) (hR : R.length = 18) (hF : F.length = 3168)
+    (h0 : (L 0).length = 742) (h1 : (L 1).length = 742) (h2 : (L 2).length = 976) :
+    Id.run (verifyBytes (inId π) (P ++ root) M (R ++ F ++ (L 0 ++ (L 1 ++ L 2)))) =
+      verdict π P root M R F L := by
+  have hlen : ¬((P ++ root).length ≠ 2 * valueBytes ∨ M.length ≠ 36 ∨
+      (R ++ F ++ (L 0 ++ (L 1 ++ L 2))).length ≠ signatureByteCount) := by
+    simp [hP, hroot, hM, hR, hF, h0, h1, h2, valueBytes, signatureByteCount_eq]
+  have c1 : (P ++ root).take valueBytes = P := by
+    rw [show valueBytes = P.length from hP.symm, List.take_left]
+  have c2 : (P ++ root).drop valueBytes = root := by
+    rw [show valueBytes = P.length from hP.symm, List.drop_left]
+  have c3 : (R ++ F ++ (L 0 ++ (L 1 ++ L 2))).take valueBytes = R := by
+    rw [List.append_assoc, show valueBytes = R.length from hR.symm, List.take_left]
+  have c4 : ((R ++ F ++ (L 0 ++ (L 1 ++ L 2))).drop valueBytes).take
+      (forsTreeCount * (forsTreeHeight + 1) * valueBytes) = F := by
+    rw [List.append_assoc, show valueBytes = R.length from hR.symm, List.drop_left,
+      show forsTreeCount * (forsTreeHeight + 1) * R.length = F.length by rw [hR, hF]; rfl,
+      List.take_left]
+  have c5 : (R ++ F ++ (L 0 ++ (L 1 ++ L 2))).drop
+      (valueBytes + forsTreeCount * (forsTreeHeight + 1) * valueBytes) = L 0 ++ (L 1 ++ L 2) := by
+    rw [show valueBytes + forsTreeCount * (forsTreeHeight + 1) * valueBytes = (R ++ F).length by
+      rw [List.length_append, hR, hF]; rfl, List.drop_left]
+  have hlow : 4 + chainCount * valueBytes + 5 * valueBytes = 742 := rfl
+  have c6 : (L 0 ++ (L 1 ++ L 2)).take 742 = L 0 := by rw [← h0, List.take_left]
+  have c7 : (L 0 ++ (L 1 ++ L 2)).drop 742 = L 1 ++ L 2 := by rw [← h0, List.drop_left]
+  have c8 : (L 1 ++ L 2).take 742 = L 1 := by rw [← h1, List.take_left]
+  have c9 : (L 1 ++ L 2).drop 742 = L 2 := by rw [← h1, List.drop_left]
+  unfold verifyBytes
+  rw [ite_eq_right hlen]
+  simp only [c1, c2, c3, c4, c5, hlow, c6, c7, c8, c9, verdict, layersFrom, Id.run_bind]
+  generalize Id.run (messageDigest (inId π) R P root M) = d
+  obtain ⟨index, indices⟩ := d
+  generalize hp : position index 0 = p
+  obtain ⟨t, lf⟩ := p
+  simp only
+  generalize Id.run (forsPublicKeyFromSignature (inId π) P t lf indices F) = M0
+  generalize Id.run (verifyLayer (inId π) P index 0 M0 (L 0)) = o0
+  rcases o0 with _ | M1
+  · rfl
+  simp only [Id.run_bind]
+  generalize Id.run (verifyLayer (inId π) P index 1 M1 (L 1)) = o1
+  rcases o1 with _ | M2
+  · rfl
+  simp only [Id.run_bind]
+  generalize Id.run (verifyLayer (inId π) P index 2 M2 (L 2)) = o2
+  rcases o2 with _ | M3 <;> rfl
 
-/-- A counter's four big-endian bytes, read back, are the counter. -/
-theorem ofBigEndianBytes_bigEndianBytes_u32 (x : BitVec 32) :
-    ofBigEndianBytes 4 (bigEndianBytes 4 x) = x := by
-  rw [ofBigEndianBytes, bigEndianBytes_reverse]
-  exact ofLittleEndianBytes_littleEndianBytes_u32 x
-
-/-- The big-endian bytes of the number four bytes spell, read backwards, are those bytes. -/
-theorem bigEndianBytes_leNat_reverse (l : List UInt8) (hl : l.length = 4) :
-    bigEndianBytes 4 (BitVec.ofNat 32 (leNat l.reverse)) = l := by
-  have h := littleEndianBytes_leNat 4 l.reverse (by simp [hl])
-  rw [← bigEndianBytes_reverse] at h
-  simpa using congrArg List.reverse h
-
-/-! ## The public key -/
-
-/-- **The statement reads the Rust public key's fields out of its bytes.** -/
-theorem toPublicKey_fields (pk : scheme.LeanSphincsPublicKey) :
-    (toPublicKey pk).fields = toPublicKeyFields pk := by
-  have hs : (bytes pk.pk_seed.val).length = 16 := by simp [bytes]
-  show (⟨ofLittleEndianBytes 16 ((publicKeyBytes pk).take 16),
-    ofLittleEndianBytes 16 ((publicKeyBytes pk).drop 16)⟩ : PublicKeyFields) = _
-  rw [publicKeyBytes, List.take_left' hs, List.drop_left' hs]
-  rfl
-
-/-! ## The signature -/
-
-/-- The statement reads a FORS tree's opening out of its bytes. -/
-theorem forsOpening_ofBytes (o : fors.ForsTreeOpening) :
-    ForsTreeOpening.ofBytes (forsOpeningBytes o) = toForsOpening o := by
-  have hs : (bytes o.secret.val).length = 16 := by simp [bytes]
-  show (⟨ofLittleEndianBytes 16 ((forsOpeningBytes o).take 16),
-    digestsOfPayload forsTreeHeight ((forsOpeningBytes o).drop 16)⟩ : ForsTreeOpening) = _
-  rw [forsOpeningBytes, List.take_left' hs, List.drop_left' hs, toForsOpening,
-    ofLittleEndianBytes_bytes]
-  congr 1
-  funext z
-  exact digestsOfPayload_flat o.path.val forsTreeHeight z
-    (Nat.lt_of_lt_of_eq z.isLt (by simp [forsTreeHeight]))
-
-/-- Layer `l`'s path node `z` is node `β_l + z` of the crate's `paths`. -/
-theorem layerPathNodes_getElem (sig : scheme.LeanSphincsSignature) (l : Layer) (z : ℕ)
-    (hz : z < layerHeight l) :
-    (layerPathNodes sig l)[z]! = sig.paths.val[bitsBelowLayer l + z]! := by
-  simp [layerPathNodes, hz]
-
-/-- The statement reads a layer's signature out of its bytes. -/
-theorem layer_ofBytes (sig : scheme.LeanSphincsSignature) (l : Layer) :
-    LayerSignature.ofBytes l (layerBytes sig l) = toLayerSignature sig l := by
-  have hc : (bigEndianBytes 4 (sig.layers.val[l.val]!).counter.bv).length = 4 := by
-    simp [bigEndianBytes]
-  have hw : (bytes (((sig.layers.val[l.val]!).wots.val.map Array.val).flatten)).length =
-      16 * chainCount := by
-    simp only [bytes, List.length_map, flat_length]
-    simp [chainCount]
-  have h4 : (layerBytes sig l).take 4 = bigEndianBytes 4 (sig.layers.val[l.val]!).counter.bv := by
-    rw [layerBytes, List.append_assoc, List.take_left' hc]
-  have hv : ((layerBytes sig l).drop 4).take (16 * chainCount) =
-      bytes (((sig.layers.val[l.val]!).wots.val.map Array.val).flatten) := by
-    rw [layerBytes, List.append_assoc, List.drop_left' hc, List.take_left' hw]
-  have hp : (layerBytes sig l).drop (4 + 16 * chainCount) =
-      bytes (((layerPathNodes sig l).map Array.val).flatten) := by
-    rw [layerBytes, List.drop_left' (by rw [List.length_append, hc, hw])]
-  show (⟨ofBigEndianBytes 4 ((layerBytes sig l).take 4),
-    digestsOfPayload chainCount (((layerBytes sig l).drop 4).take (16 * chainCount)),
-    digestsOfPayload (layerHeight l) ((layerBytes sig l).drop (4 + 16 * chainCount))⟩ :
-      LayerSignature l) = _
-  rw [h4, hv, hp, toLayerSignature]
-  congr 1
-  · exact ofBigEndianBytes_bigEndianBytes_u32 _
-  · funext i
-    exact digestsOfPayload_flat _ chainCount i
-      (Nat.lt_of_lt_of_eq i.isLt (by simp [chainCount]))
-  · funext z
-    rw [digestsOfPayload_flat _ (layerHeight l) z
-      (Nat.lt_of_lt_of_eq z.isLt (layerPathNodes_length sig l).symm),
-      layerPathNodes_getElem sig l z.val z.isLt]
-
-/-- Each layer's bytes are where the statement looks for them among the three layers'. -/
-theorem layers_slice (sig : scheme.LeanSphincsSignature) (l : Layer) :
-    ((layerBytes sig ⟨0, by decide⟩ ++ (layerBytes sig ⟨1, by decide⟩ ++
-      layerBytes sig ⟨2, by decide⟩)).drop (layerSignatureOffset l)).take
-        (layerSignatureByteCount l) = layerBytes sig l := by
-  have h0 : (layerBytes sig ⟨0, by decide⟩).length = 1156 := layerBytes_length sig _
-  have h1 : (layerBytes sig ⟨1, by decide⟩).length = 1156 := layerBytes_length sig _
-  have h2 : (layerBytes sig ⟨2, by decide⟩).length = 1188 := layerBytes_length sig _
-  obtain ⟨l, hl⟩ := l
-  have hl' : l = 0 ∨ l = 1 ∨ l = 2 := by unfold layerCount at hl; omega
-  rcases hl' with rfl | rfl | rfl
-  · show ((layerBytes sig ⟨0, hl⟩ ++ _).drop 0).take 1156 = _
-    rw [List.drop_zero, List.take_left' h0]
-  · show ((_ ++ (layerBytes sig ⟨1, hl⟩ ++ _)).drop 1156).take 1156 = _
-    rw [List.drop_left' h0, List.take_left' h1]
-  · show ((_ ++ (_ ++ layerBytes sig ⟨2, hl⟩)).drop 2312).take 1188 = _
-    rw [← List.append_assoc, List.drop_left' (by rw [List.length_append, h0, h1])]
-    exact List.take_of_length_le (Nat.le_of_eq h2)
-
-/-- **The statement reads the Rust signature's fields out of its bytes.** -/
-theorem toSignature_fields (sig : scheme.LeanSphincsSignature) :
-    (toSignature sig).fields = toSignatureFields sig := by
-  have hr : (bytes sig.randomizer.val).length = 16 := by simp [bytes]
-  have hf : ((sig.fors.val.map forsOpeningBytes).flatten).length = forsOpeningByteCount := by
-    rw [flatten_length_const forsOpeningBytes 176 sig.fors.val
-      (fun o _ => forsOpeningBytes_length o)]
-    simp
-    rfl
-  have hb : (toSignature sig).bytes.toList = signatureBytes sig := rfl
-  have h16 : (signatureBytes sig).take 16 = bytes sig.randomizer.val := by
-    rw [signatureBytes, List.append_assoc, List.take_left' hr]
-  have hfo : ((signatureBytes sig).drop 16).take forsOpeningByteCount =
-      (sig.fors.val.map forsOpeningBytes).flatten := by
-    rw [signatureBytes, List.append_assoc, List.drop_left' hr, List.take_left' hf]
-  have hl : (signatureBytes sig).drop (16 + forsOpeningByteCount) =
-      layerBytes sig ⟨0, by decide⟩ ++ (layerBytes sig ⟨1, by decide⟩ ++
-        layerBytes sig ⟨2, by decide⟩) := by
-    rw [signatureBytes, List.drop_left' (by rw [List.length_append, hr, hf])]
-  simp only [Signature.fields, hb, h16, hfo, hl, toSignatureFields, ofLittleEndianBytes_bytes]
-  congr 1
-  · funext κ
-    have hκ : κ.val < sig.fors.val.length := Nat.lt_of_lt_of_eq κ.isLt (by simp [forsTreeCount])
-    rw [show forsTreeOpeningByteCount = 176 from rfl,
-      flatten_chunk forsOpeningBytes 176 sig.fors.val κ.val
-        (fun o _ => forsOpeningBytes_length o) hκ]
-    exact forsOpening_ofBytes _
-  · funext l
-    rw [layers_slice sig l]
-    exact layer_ofBytes sig l
+/-- **The statement's verification, on the bytes a Rust key and signature stand for, is its
+verdict on their fields.** -/
+theorem verifyBytes_eq_verdict (pk : scheme.LeanSphincsPublicKey) (m : Array Std.U8 36#usize)
+    (sig : scheme.LeanSphincsSignature) :
+    Id.run (verifyBytes (inId π) (publicKeyBytes pk) (bytes m.val) (signatureBytes sig)) =
+      verdict π (bytes pk.pk_seed.val) (bytes pk.root.val) (bytes m.val)
+        (bytes sig.randomizer.val) ((sig.fors.val.map forsOpeningBytes).flatten)
+        (layerBytes sig) :=
+  verifyBytes_run _ _ _ _ _ _ (by simp) (by simp) (by simp) (by simp)
+    (by rw [flatten_length_const forsOpeningBytes 198 sig.fors.val
+      (fun o _ => forsOpeningBytes_length o)]; simp)
+    (layerBytes_length sig 0 (by decide)) (layerBytes_length sig 1 (by decide))
+    (layerBytes_length sig 2 (by decide))
 
 end LeanSphincsProofs

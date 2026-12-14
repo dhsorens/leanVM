@@ -31,15 +31,15 @@ The statement's public key and signature are their bytes (`LeanXmss.PublicKey`,
 (`toPublicKey_fields`, `toSignature_fields`), and `Bytes.lean` that what `from_bytes` parses
 stands for the bytes it was given. -/
 
-/-- The 32 bytes of a Rust public key: the root, then the public parameter. -/
+/-- The 36 bytes of a Rust public key: the root, then the public parameter. -/
 def publicKeyBytes (pk : lean_xmss.scheme.LeanXmssPublicKey) : List UInt8 :=
   bytes pk.merkle_root.val ++ bytes pk.public_param.val
 
 theorem publicKeyBytes_length (pk : lean_xmss.scheme.LeanXmssPublicKey) :
-    (publicKeyBytes pk).length = 32 := by
+    (publicKeyBytes pk).length = 36 := by
   simp [publicKeyBytes, bytes]
 
-/-- The Rust public key as the statement's: its 32 bytes. -/
+/-- The Rust public key as the statement's: its 36 bytes. -/
 def toPublicKey (pk : lean_xmss.scheme.LeanXmssPublicKey) : LeanXmss.PublicKey :=
   ⟨⟨(publicKeyBytes pk).toArray, by simpa using publicKeyBytes_length pk⟩⟩
 
@@ -56,29 +56,29 @@ def toSignatureFields (sig : lean_xmss.scheme.LeanXmssSignature) : SignatureFiel
   ⟨toLeafIndex sig.leaf_index, toDigest sig.randomizer,
     fun i ↦ toDigest sig.chain_values.val[i.val]!, fun z ↦ toDigest sig.path.val[z.val]!⟩
 
-/-- The 1556 bytes of a Rust signature: the leaf index, 4 bytes little endian, the randomizer, the
-64 chain values, then the 32 path nodes. -/
+/-- The 1894 bytes of a Rust signature: the leaf index, 4 bytes little endian, the randomizer, the
+72 chain values, then the 32 path nodes, 18 bytes each. -/
 def signatureBytes (sig : lean_xmss.scheme.LeanXmssSignature) : List UInt8 :=
   littleEndianBytes 4 (BitVec.ofNat 32 sig.leaf_index.val) ++ bytes sig.randomizer.val ++
     bytes ((sig.chain_values.val.map Array.val).flatten) ++
     bytes ((sig.path.val.map Array.val).flatten)
 
 theorem signatureBytes_length (sig : lean_xmss.scheme.LeanXmssSignature) :
-    (signatureBytes sig).length = 1556 := by
+    (signatureBytes sig).length = 1894 := by
   simp only [signatureBytes, bytes, littleEndianBytes, List.length_append, List.length_map,
     List.length_ofFn, flat_length]
   simp
 
-/-- The Rust signature as the statement's: its 1556 bytes. -/
+/-- The Rust signature as the statement's: its 1894 bytes. -/
 def toSignature (sig : lean_xmss.scheme.LeanXmssSignature) : LeanXmss.Signature :=
   ⟨⟨(signatureBytes sig).toArray, List.size_toArray.trans (signatureBytes_length sig)⟩⟩
 
-/-- 32 Rust bytes as the statement's public key of those bytes. -/
-def publicKeyOfBytes (b : Array Std.U8 32#usize) : LeanXmss.PublicKey :=
+/-- 36 Rust bytes as the statement's public key of those bytes. -/
+def publicKeyOfBytes (b : Array Std.U8 36#usize) : LeanXmss.PublicKey :=
   ⟨⟨(bytes b.val).toArray, by simp [bytes]⟩⟩
 
-/-- 1556 Rust bytes as the statement's signature of those bytes. -/
-def signatureOfBytes (b : Array Std.U8 1556#usize) : LeanXmss.Signature :=
+/-- 1894 Rust bytes as the statement's signature of those bytes. -/
+def signatureOfBytes (b : Array Std.U8 1894#usize) : LeanXmss.Signature :=
   ⟨⟨(bytes b.val).toArray, List.size_toArray.trans (by simp [bytes, signatureByteCount,
     chainCount, logLifetime])⟩⟩
 

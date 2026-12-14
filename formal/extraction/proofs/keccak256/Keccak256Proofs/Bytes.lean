@@ -46,17 +46,17 @@ theorem try_from_go {α : Type} (N : Std.Usize) (inst : core.marker.Copy α) :
     erw [Aeneas.Std.bind_ok]
     rw [List.take_succ_eq_append_getElem hn']
 
-/-- `Truncate_16`: the first sixteen bytes of a hash output. -/
-theorem truncate_16 (d : Array Std.U8 32#usize) :
-    ∃ r : Array Std.U8 16#usize, keccak256.truncate 16#usize d = ok r ∧ r.val = d.val.take 16 := by
+/-- `Truncate_18`: the first eighteen bytes of a hash output. -/
+theorem truncate_18 (d : Array Std.U8 32#usize) :
+    ∃ r : Array Std.U8 18#usize, keccak256.truncate 18#usize d = ok r ∧ r.val = d.val.take 18 := by
   have hd : d.val.length = 32 := by simp
-  have hb : (List.take 16 d.val).length ≤ Usize.max := by simp; scalar_tac
-  have hgo := try_from_go 16#usize core.U8.Insts.CoreMarkerCopy 16
-    (Slice.from (List.take 16 d.val) hb) (by simp [Slice.length])
-  have hlen : (Slice.from (List.take 16 d.val) hb).len = 16#usize := by
+  have hb : (List.take 18 d.val).length ≤ Usize.max := by simp; scalar_tac
+  have hgo := try_from_go 18#usize core.U8.Insts.CoreMarkerCopy 18
+    (Slice.from (List.take 18 d.val) hb) (by simp [Slice.length])
+  have hlen : (Slice.from (List.take 18 d.val) hb).len = 18#usize := by
     apply UScalar.eq_of_val_eq
     simp
-  have hl : (List.take 16 (Slice.from (List.take 16 d.val) hb).val).length = 16 := by simp
+  have hl : (List.take 18 (Slice.from (List.take 18 d.val) hb).val).length = 18 := by simp
   refine ⟨Array.from _ hl, ?_, by simp⟩
   simp [keccak256.truncate, core.Array.Insts.CoreOpsIndexIndex.index,
     core.array.Array.as_slice, rust_primitives.slice.array_as_slice,
@@ -97,43 +97,43 @@ theorem digestBytes_length (d : LeanVM.Protocol.Digest256) : (digestBytes d).len
 
 theorem leNat_cons (b : UInt8) (l : List UInt8) : leNat (b :: l) = b.toNat + 256 * leNat l := rfl
 
-/-- The low 128 bits of the number a byte string spells are spelled by its first 16 bytes. -/
+/-- The low 144 bits of the number a byte string spells are spelled by its first 18 bytes. -/
 theorem truncateHash_leNat (l : List UInt8) :
-    truncateHash (BitVec.ofNat 256 (leNat l)) = BitVec.ofNat 128 (leNat (l.take 16)) := by
+    truncateHash (BitVec.ofNat 256 (leNat l)) = BitVec.ofNat 144 (leNat (l.take 18)) := by
   apply BitVec.eq_of_toNat_eq
-  have happ := leNat_append (l.take 16) (l.drop 16)
+  have happ := leNat_append (l.take 18) (l.drop 18)
   rw [List.take_append_drop] at happ
-  have hlt := leNat_lt (l.take 16)
-  have hlen : (l.take 16).length ≤ 16 := by simp
+  have hlt := leNat_lt (l.take 18)
+  have hlen : (l.take 18).length ≤ 18 := by simp
   simp only [truncateHash, digestBits, BitVec.extractLsb'_toNat, BitVec.toNat_ofNat,
     Nat.shiftRight_zero]
-  rcases Nat.lt_or_ge l.length 16 with hs | hs
+  rcases Nat.lt_or_ge l.length 18 with hs | hs
   · rw [List.drop_eq_nil_of_le (by omega)] at happ
     rw [happ]; simp [leNat]
-  · have h16 : (l.take 16).length = 16 := by simp; omega
-    rw [h16] at happ hlt
+  · have h18 : (l.take 18).length = 18 := by simp; omega
+    rw [h18] at happ hlt
     rw [happ]
     omega
 
-/-- `truncate`: the first 16 bytes of a hash output. -/
+/-- `truncate`: the first 18 bytes of a hash output. -/
 theorem truncate_eq (d : Array Std.U8 32#usize) :
-    ∃ a : Array Std.U8 16#usize, keccak256.truncate 16#usize d = ok a ∧ a.val = d.val.take 16 := by
+    ∃ a : Array Std.U8 18#usize, keccak256.truncate 18#usize d = ok a ∧ a.val = d.val.take 18 := by
   have hlen : d.val.length = 32 := by simp
-  have hb : (List.take 16 d.val).length ≤ Usize.max := by simp; scalar_tac
-  have hs : (Slice.from (List.take 16 d.val) hb).len = 16#usize := by
-    have : (Slice.from (List.take 16 d.val) hb).len.val = 16 := by
+  have hb : (List.take 18 d.val).length ≤ Usize.max := by simp; scalar_tac
+  have hs : (Slice.from (List.take 18 d.val) hb).len = 18#usize := by
+    have : (Slice.from (List.take 18 d.val) hb).len.val = 18 := by
       rw [Slice.len_val, Slice.length, slice_from_val]; simp [hlen]
     scalar_tac
-  obtain ⟨a, ha, hav⟩ := array_from_fn_eq 16#usize
+  obtain ⟨a, ha, hav⟩ := array_from_fn_eq 18#usize
     (core.convert.TryFromArrayShared0SliceTryFromSliceError.try_from.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT
-      16#usize core.U8.Insts.CoreMarkerCopy)
-    (Slice.from (List.take 16 d.val) hb) (fun i => (List.take 16 d.val)[i]!) (by
+      18#usize core.U8.Insts.CoreMarkerCopy)
+    (Slice.from (List.take 18 d.val) hb) (fun i => (List.take 18 d.val)[i]!) (by
       intro i hi
-      have hidx : (Slice.from (List.take 16 d.val) hb).index_usize i
-          ⦃ x => x = (List.take 16 d.val)[i.val]! ⦄ := by
+      have hidx : (Slice.from (List.take 18 d.val) hb).index_usize i
+          ⦃ x => x = (List.take 18 d.val)[i.val]! ⦄ := by
         step*
-        have h16 : i.val < 16 := by simpa using hi
-        simp [x_post1, h16]
+        have h18 : i.val < 18 := by simpa using hi
+        simp [x_post1, h18]
       obtain ⟨x, hx, rfl⟩ := WP.spec_imp_exists hidx
       simp [core.convert.TryFromArrayShared0SliceTryFromSliceError.try_from.closure.Insts.CoreOpsFunctionFnMutTupleUsizeT.call_mut,
         rust_primitives.slice.slice_index, hx])
@@ -154,8 +154,8 @@ theorem truncate_eq (d : Array Std.U8 32#usize) :
 
 /-- The truncation of a Keccak-256 digest, as the statement's truncated hash. -/
 theorem toDigest_truncate {π : KeccakState → KeccakState} (l : List UInt8)
-    (d : Array Std.U8 32#usize) (a : Array Std.U8 16#usize) (hd : bytes d.val = hashBytes π l)
-    (ha : a.val = d.val.take 16) :
+    (d : Array Std.U8 32#usize) (a : Array Std.U8 18#usize) (hd : bytes d.val = hashBytes π l)
+    (ha : a.val = d.val.take 18) :
     toDigest a = truncateHash (Id.run (keccakHash (inId π) l)) := by
   rw [keccakHash_inId, truncateHash_leNat, ← hd, toDigest, ha]
   simp only [bytes, List.map_take]
@@ -179,11 +179,11 @@ theorem fromLEBytes_toNat (l : List Byte) :
     omega
 
 /-- A Rust digest as a number: the one its bytes spell, least significant first. -/
-theorem toDigest_toNat (a : Array Std.U8 16#usize) : (toDigest a).toNat = leNat (bytes a.val) := by
+theorem toDigest_toNat (a : Array Std.U8 18#usize) : (toDigest a).toNat = leNat (bytes a.val) := by
   have h := leNat_lt (bytes a.val)
-  have hl : (bytes a.val).length = 16 := by simp [bytes]
+  have hl : (bytes a.val).length = 18 := by simp [bytes]
   rw [hl] at h
-  show leNat (bytes a.val) % 2 ^ 128 = leNat (bytes a.val)
+  show leNat (bytes a.val) % 2 ^ 144 = leNat (bytes a.val)
   exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le h (by norm_num))
 
 /-! ## Equality of digests -/
@@ -295,23 +295,23 @@ theorem bytes_inj : ∀ {l l' : List Std.U8}, bytes l = bytes l' → l = l'
     rw [b8_inj h.1, bytes_inj (l := xs) (l' := ys) h.2]
 
 /-- Distinct Rust digests are distinct statement digests. -/
-theorem toDigest_inj {a b : Array Std.U8 16#usize} (h : toDigest a = toDigest b) : a = b := by
-  have ha : (bytes a.val).length = 16 := by simp [bytes]
-  have hb : (bytes b.val).length = 16 := by simp [bytes]
-  have e : (256 : ℕ) ^ 16 = 2 ^ 128 := by norm_num
+theorem toDigest_inj {a b : Array Std.U8 18#usize} (h : toDigest a = toDigest b) : a = b := by
+  have ha : (bytes a.val).length = 18 := by simp [bytes]
+  have hb : (bytes b.val).length = 18 := by simp [bytes]
+  have e : (256 : ℕ) ^ 18 = 2 ^ 144 := by norm_num
   have la := leNat_lt (bytes a.val)
   have lb := leNat_lt (bytes b.val)
   rw [ha, e] at la
   rw [hb, e] at lb
   have hn : leNat (bytes a.val) = leNat (bytes b.val) := by
-    have h' : BitVec.ofNat 128 (leNat (bytes a.val)) = BitVec.ofNat 128 (leNat (bytes b.val)) := h
+    have h' : BitVec.ofNat 144 (leNat (bytes a.val)) = BitVec.ofNat 144 (leNat (bytes b.val)) := h
     have := congrArg BitVec.toNat h'
     simp only [BitVec.toNat_ofNat] at this
     rwa [Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb] at this
   exact (Array.eq_iff a b).mpr (bytes_inj (leNat_inj _ _ (by rw [ha, hb]) hn))
 
 /-- Distinct Rust messages are distinct statement messages. -/
-theorem toMessage_inj {a b : Array Std.U8 32#usize} (h : toMessage a = toMessage b) : a = b :=
+theorem toMessage_inj {a b : Array Std.U8 36#usize} (h : toMessage a = toMessage b) : a = b :=
   (Array.eq_iff a b).mpr (bytes_inj (congrArg (·.bytes.toList) h))
 
 end Keccak256Proofs
