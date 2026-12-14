@@ -1,0 +1,835 @@
+Gap: the tables' columns found by name: `cols(ARITH_COLUMNS, ["pc", ..])` in every `flushes_*`, `Table::width` and `Table::count_columns` over `columns: Vec<String>`, and `tables`' `named`; with them `flushes_arith`'s `TOWER_LANES.map(..)` over a constant of slices, `memory_if_any`'s `flat_map` under a `chain`, `keccak_cell_lanes`' array repeat of a tuple, `flushes_keccak`'s `Form::sum` of an `Option` and of `keccak_place_limb`'s iterator and its array `map` of a closure, and `tables`' `iter_mut().zip(..)` - Aeneas reports "unimplemented" on each use of a constant slice of `&str`, a borrow of borrows, and does not translate `format!`, so every item that names a column lost its body; of the others, the scenario listed `keccak_cell_lanes` for an array's `into_iter` as an iterator and `memory_if_any` for a type mismatch in Lean, and the rest are forms the hax Lean library has no model of (`IntoIterator` for `Option`, `Iterator` for `IterMut`)
+The walk of a proof reads a column's name nowhere but to find its number, so the numbers are
+written out and the names are left to `column_names`, which `table` calls for the `columns` field
+alone and which stays opaque with `keccak_columns`. With that the layout no longer depends on an
+opaque item.
+The numbers: `ARITH_HEAD_COLS`, `ARITH_VA_COLS`, `ARITH_VB_COLS`, `SET_HEAD_COLS`, `SET_K_COLS`,
+`DEREF_HEAD_COLS`, `DEREF_COUNT_COLS`, `DEREF_V3_COLS`, `JUMP_HEAD_COLS`, `JUMP_COUNT_COLS`,
+`KECCAK_HEAD_COLS`, `KECCAK_MESSAGE_COLS`, `KECCAK_OFFSET_COLS` and `KECCAK_VALUE_COLS` are what
+`cols` returned for the names each `flushes_*` asked for, in its order. `cols` and `col_index`
+stay, under `cfg(test)`, for the tests that hold the numbers to the names.
+`Table::width` is `TABLE_WIDTHS[self.opcode]` where it was `self.columns.len()`, `table` sizes
+the padding row with it, and `Table::count_columns` is the run `COUNT_COLUMNS[self.opcode]`, where
+it kept the columns whose name starts with `cnt`: in every table those are one run. Both read
+the table's opcode, so they hold of the tables `tables` builds, the only ones there are (a `Table`
+built elsewhere with other columns would differ; none is, as for patch 02's constraints).
+`column_names` is `tables`' `named` and `keccak_columns`, by opcode; `table` is its closure.
+`lane_products` sums a product lane's terms in order from the zero form, which is `Form::sum` of
+the `map`; the three lanes are three constants, where `TOWER_LANES` held three slices.
+`memory_if_any` adds `col(count, 0)` to the zero form, then each flag's two products in order: the
+`fold` of `Form::sum` over the `once` and the `flat_map`.
+`keccak_cell_lanes` writes its array of thirteen `(None, None)` out; every entry is assigned.
+`keccak_place_limb_columns` is `keccak_place_limb` before its `into_iter().flatten()`, which
+`keccak_place_limb` applies to it; `placed_limb` is `flushes_keccak`'s closure `placed`, adding
+the columns that are `Some`, in order, which is the `flatten`. A message limb's `Form::sum(terms)`
+of an `Option` is the zero form plus the term if there is one; a value slot's two limbs are read
+at 0 and 1 where the array `map` destructured them.
+`tables` writes the KECCAK padding row's output words by index, over as many as the zip reached.
+Not a mechanical rewrite: the numbers for the names, and `width` and `count_columns` by opcode.
+Tests, added here: layout::tests::flush_column_numbers_match_the_names (every constant of
+numbers against `cols` of the names it replaces);
+layout::tests::widths_and_count_columns_match_the_names (every table's width, padding row and
+count columns against its names);
+layout::tests::tables_and_flushes_match_the_source, with the source's `flushes_arith`,
+`flushes_set`, `flushes_deref`, `flushes_jump`, `flushes_keccak`, `tables`, `keccak_cell_lanes`,
+`keccak_place_limb` and `memory_if_any` copied into the test module: the flushes take no input
+but the ARITH tables' opcode and kind, so the comparison is of all there is; then both layouts of
+`keccak_cell_lanes`, `keccak_place_limb_columns` at every place and limb, and `memory_if_any`
+under no flag, one and two.
+mutation, each caught by the test named, and by the real-proof suite
+(`-p stable_lean_vm_core --test verifiers`) unless said:
+each constant of numbers with two entries swapped, or `b` moved, one at a time (the fourteen) ->
+flush_column_numbers and tables_and_flushes fail; `KECCAK_VALUE_COLS` swapped is NOT caught by the
+real-proof suite.
+`COUNT_COLUMNS` a column short for SET, a column late for JUMP, without `cnt_bc` for KECCAK ->
+widths_and_count_columns fails; `width` of table 2 for every table, the padding row of table 2's
+width -> the layout's and the bus's tests fail.
+`memory_if_any` with `g^2` for `g`, and without its first flag -> tables_and_flushes fails.
+`TOWER_LANE_1` with `(1, 1)` for `(1, 2)` -> tables_and_flushes fails, NOT caught by the
+real-proof suite; `lane_products` with `vb` at the term's first index -> tables_and_flushes fails.
+`placed_limb` with output lane 0 for lane `k`, and without the limb's columns;
+`keccak_place_limb_columns` with limb 0 for the limb a late write leaves; a value slot's high
+limb read at 0 -> tables_and_flushes and layout::tests::keccak_rows_make_the_models_accesses
+fail, NOT caught by the real-proof suite, any of the four.
+A message limb's value term with one added -> tables_and_flushes fails.
+`column_names` with DEREF's names for SET -> tables_and_flushes fails.
+The KECCAK padding row from its second output word -> tables_and_flushes fails.
+Not mutated: `keccak_cell_lanes`' array of `(None, None)`, every entry of which is overwritten.
+
+diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
+index 8062299747..711f3ede0d 100644
+--- a/crates/verifier/src/layout.rs
++++ b/crates/verifier/src/layout.rs
+@@ -123,11 +123,13 @@ pub struct Layout<'a> {
+     pub keccak: KeccakShape,
+ }
+ 
++#[cfg(test)]
+ fn cols<const N: usize>(columns: &[&str], names: [&str; N]) -> [usize; N] {
+     names.map(|name| col_index(columns, name))
+ }
+ 
+ /// The index of the column `name`, in a constant.
++#[cfg(test)]
+ const fn col_index(columns: &[&str], name: &str) -> usize {
+     let mut i = 0;
+     loop {
+@@ -222,10 +224,11 @@ impl Flushes {
+     /// `memory` when one of the columns `flags`, at most one of which is 1, is: the push's counter is
+     /// `count·(1 + flag·(g + 1))`, `g·count`, an access, or `count`, which cancels the pull and touches no cell.
+     fn memory_if_any(&mut self, flags: &[usize], address: Form, count: usize, values: &[Form; 3]) {
+-        let toggles = flags
+-            .iter()
+-            .flat_map(|&flag| [prod(flag, count, 1), prod(flag, count, 0)]);
+-        let counter = Form::sum(std::iter::once(col(count, 0)).chain(toggles));
++        let mut counter = Form::default() + col(count, 0);
++        for flag in 0..flags.len() {
++            counter = counter + prod(flags[flag], count, 1);
++            counter = counter + prod(flags[flag], count, 0);
++        }
+         self.counted(&[constant(SEP_MEM), address], counter, count, values);
+     }
+ 
+@@ -258,27 +261,65 @@ impl Table {
+     }
+ 
+     pub fn width(&self) -> usize {
+-        self.columns.len()
++        TABLE_WIDTHS[self.opcode]
+     }
+ 
+     fn count_columns(&self) -> Vec<usize> {
++        let (first, end) = COUNT_COLUMNS[self.opcode];
+         let mut columns = Vec::new();
+-        for i in 0..self.width() {
+-            if self.columns[i].as_bytes().starts_with(b"cnt") {
+-                columns.push(i);
+-            }
++        for i in first..end {
++            columns.push(i);
+         }
+         columns
+     }
+ }
+ 
++/// Each table's count columns, the ones named `cnt..`: a run, from the first to before the second.
++const COUNT_COLUMNS: [(usize, usize); N_TABLES] = [
++    (11, 15),
++    (11, 15),
++    (6, 8),
++    (11, 15),
++    (8, 12),
++    (KECCAK_CNT, KECCAK_CNT_BC + 1),
++];
++
++/// The ARITH tables' columns `pc`, `fp`, `o_a`, `o_b`, `o_c`, `cnt_a`, `cnt_b`, `cnt_c` and `cnt_bc`, then `va_0..3` and
++/// `vb_0..3`.
++const ARITH_HEAD_COLS: (usize, usize, usize, usize, usize, usize, usize, usize, usize) =
++    (0, 1, 2, 3, 4, 11, 12, 13, 14);
++const ARITH_VA_COLS: [usize; 3] = [5, 6, 7];
++const ARITH_VB_COLS: [usize; 3] = [8, 9, 10];
++/// The SET table's columns `pc`, `fp`, `o`, `cnt` and `cnt_bc`, then `k_0..3`.
++const SET_HEAD_COLS: (usize, usize, usize, usize, usize) = (0, 1, 2, 6, 7);
++const SET_K_COLS: [usize; 3] = [3, 4, 5];
++/// The DEREF table's columns `pc`, `fp`, `o1`, `o2`, `o3`, `f_pc`, `f_fp` and `ptr`, then `cnt_ptr`, `cnt_target`,
++/// `cnt_local` and `cnt_bc`, then `v3_0..3`.
++const DEREF_HEAD_COLS: (usize, usize, usize, usize, usize, usize, usize, usize) = (0, 1, 2, 3, 4, 5, 6, 7);
++const DEREF_COUNT_COLS: (usize, usize, usize, usize) = (11, 12, 13, 14);
++const DEREF_V3_COLS: [usize; 3] = [8, 9, 10];
++/// The JUMP table's columns `pc`, `fp`, `o_c`, `o_d`, `o_f`, `v_cond`, `v_pc`, `v_fp` and `b`, then `cnt_c`, `cnt_d`,
++/// `cnt_f` and `cnt_bc`.
++const JUMP_HEAD_COLS: (usize, usize, usize, usize, usize, usize, usize, usize, usize) = (0, 1, 2, 3, 4, 5, 6, 7, 13);
++const JUMP_COUNT_COLS: (usize, usize, usize, usize) = (8, 9, 10, 11);
++
++// Each product lane's terms `va_j vb_k`, as (j, k): y^3 = y + 1.
++const TOWER_LANE_0: [(usize, usize); 3] = [(0, 0), (1, 2), (2, 1)];
++const TOWER_LANE_1: [(usize, usize); 5] = [(0, 1), (1, 0), (1, 2), (2, 1), (2, 2)];
++const TOWER_LANE_2: [(usize, usize); 4] = [(0, 2), (1, 1), (2, 0), (2, 2)];
++
++/// A product lane: the sum of its terms `va_j vb_k`, in order.
++fn lane_products(lane: &[(usize, usize)], va: &[usize; 3], vb: &[usize; 3]) -> Form {
++    let mut sum = Form::default();
++    for term in 0..lane.len() {
++        sum = sum + prod(va[lane[term].0], vb[lane[term].1], 0);
++    }
++    sum
++}
++
+ fn flushes_arith(opcode: usize, multiply: bool) -> Flushes {
+-    let [pc, fp, o_a, o_b, o_c, cnt_a, cnt_b, cnt_c, cnt_bc] = cols(
+-        ARITH_COLUMNS,
+-        ["pc", "fp", "o_a", "o_b", "o_c", "cnt_a", "cnt_b", "cnt_c", "cnt_bc"],
+-    );
+-    let va = cols(ARITH_COLUMNS, ["va_0", "va_1", "va_2"]);
+-    let vb = cols(ARITH_COLUMNS, ["vb_0", "vb_1", "vb_2"]);
++    let (pc, fp, o_a, o_b, o_c, cnt_a, cnt_b, cnt_c, cnt_bc) = ARITH_HEAD_COLS;
++    let (va, vb) = (ARITH_VA_COLS, ARITH_VB_COLS);
+     let mut flushes = Flushes::default();
+     flushes.state_step(pc, fp);
+     let operands = vec![
+@@ -291,14 +332,12 @@ fn flushes_arith(opcode: usize, multiply: bool) -> Flushes {
+     flushes.bytecode(pc, cnt_bc, opcode, operands);
+     flushes.memory_cols(prod(fp, o_a, 0), cnt_a, &va);
+     flushes.memory_cols(prod(fp, o_b, 0), cnt_b, &vb);
+-    // Each product lane's terms `va_j vb_k`, as (j, k): y^3 = y + 1.
+-    const TOWER_LANES: [&[(usize, usize)]; 3] = [
+-        &[(0, 0), (1, 2), (2, 1)],
+-        &[(0, 1), (1, 0), (1, 2), (2, 1), (2, 2)],
+-        &[(0, 2), (1, 1), (2, 0), (2, 2)],
+-    ];
+     let result = if multiply {
+-        TOWER_LANES.map(|lane| Form::sum(lane.iter().map(|&(j, k)| prod(va[j], vb[k], 0))))
++        [
++            lane_products(&TOWER_LANE_0, &va, &vb),
++            lane_products(&TOWER_LANE_1, &va, &vb),
++            lane_products(&TOWER_LANE_2, &va, &vb),
++        ]
+     } else {
+         std::array::from_fn(|i| col(va[i], 0) + col(vb[i], 0))
+     };
+@@ -307,8 +346,8 @@ fn flushes_arith(opcode: usize, multiply: bool) -> Flushes {
+ }
+ 
+ fn flushes_set() -> Flushes {
+-    let [pc, fp, o, cnt, cnt_bc] = cols(SET_COLUMNS, ["pc", "fp", "o", "cnt", "cnt_bc"]);
+-    let k = cols(SET_COLUMNS, ["k_0", "k_1", "k_2"]);
++    let (pc, fp, o, cnt, cnt_bc) = SET_HEAD_COLS;
++    let k = SET_K_COLS;
+     let mut flushes = Flushes::default();
+     flushes.state_step(pc, fp);
+     let operands = vec![col(o, 0), col(k[0], 0), col(k[1], 0), col(k[2], 0), constant(E::ZERO)];
+@@ -318,11 +357,9 @@ fn flushes_set() -> Flushes {
+ }
+ 
+ fn flushes_deref() -> Flushes {
+-    let [pc, fp, o1, o2, o3, f_pc, f_fp, ptr] =
+-        cols(DEREF_COLUMNS, ["pc", "fp", "o1", "o2", "o3", "f_pc", "f_fp", "ptr"]);
+-    let [cnt_ptr, cnt_target, cnt_local, cnt_bc] =
+-        cols(DEREF_COLUMNS, ["cnt_ptr", "cnt_target", "cnt_local", "cnt_bc"]);
+-    let v3 = cols(DEREF_COLUMNS, ["v3_0", "v3_1", "v3_2"]);
++    let (pc, fp, o1, o2, o3, f_pc, f_fp, ptr) = DEREF_HEAD_COLS;
++    let (cnt_ptr, cnt_target, cnt_local, cnt_bc) = DEREF_COUNT_COLS;
++    let v3 = DEREF_V3_COLS;
+ 
+     let gated = |lane: usize| [col(lane, 0), prod(f_pc, lane, 0), prod(f_fp, lane, 0)];
+ 
+@@ -343,11 +380,8 @@ fn flushes_deref() -> Flushes {
+ }
+ 
+ fn flushes_jump() -> Flushes {
+-    let [pc, fp, o_c, o_d, o_f, cond, dest, frame, b] = cols(
+-        JUMP_COLUMNS,
+-        ["pc", "fp", "o_c", "o_d", "o_f", "v_cond", "v_pc", "v_fp", "b"],
+-    );
+-    let [cnt_c, cnt_d, cnt_f, cnt_bc] = cols(JUMP_COLUMNS, ["cnt_c", "cnt_d", "cnt_f", "cnt_bc"]);
++    let (pc, fp, o_c, o_d, o_f, cond, dest, frame, b) = JUMP_HEAD_COLS;
++    let (cnt_c, cnt_d, cnt_f, cnt_bc) = JUMP_COUNT_COLS;
+     let mut flushes = Flushes::default();
+     // next_pc = b*dest + (b+1)*g*pc, next_fp = b*frame + (b+1)*fp, both derived.
+     flushes.state_derived(
+@@ -387,7 +421,10 @@ fn jump_constraints(columns: &[E]) -> Vec<E> {
+ /// a cell then lane 16 in a low limb, the odd one lane 0 in a high limb then lanes 1..17 two to a cell. A `KECCAK`
+ /// reads its message cells and its capacity cells as such a state's, and writes one under `out_all`.
+ pub const fn keccak_cell_lanes(odd: bool) -> [(Option<usize>, Option<usize>); KECCAK_STATE_CELLS] {
+-    let mut lanes = [(None, None); KECCAK_STATE_CELLS];
++    let none = (None, None);
++    let mut lanes: [(Option<usize>, Option<usize>); KECCAK_STATE_CELLS] = [
++        none, none, none, none, none, none, none, none, none, none, none, none, none,
++    ];
+     let mut cell = 0;
+     while cell < KECCAK_STATE_CELLS {
+         lanes[cell] = match (odd, cell) {
+@@ -440,6 +477,11 @@ pub fn keccak_slot_limbs(k: usize) -> [Option<usize>; 2] {
+ /// Under the placed write `place = 2c`, the local columns whose sum is limb `k` of the two cells written: the output's
+ /// windows, `fill0`, and `fill1` and the input words holding its low bytes.
+ pub fn keccak_place_limb(c: usize, k: usize) -> impl Iterator<Item = usize> {
++    keccak_place_limb_columns(c, k).into_iter().flatten()
++}
++
++/// `keccak_place_limb`'s columns, the ones the limb has.
++fn keccak_place_limb_columns(c: usize, k: usize) -> [Option<usize>; 3] {
+     let o = 2 * (c % 4);
+     let fill_lo = |b: usize| (b > 0 && b < 8).then(|| KECCAK_INW + IW_FILL_LO + b / 2 - 1);
+     let fill1 = (o + 2 < 8).then_some(KECCAK_FILL1_COL);
+@@ -451,12 +493,11 @@ pub fn keccak_place_limb(c: usize, k: usize) -> impl Iterator<Item = usize> {
+         [Some(KECCAK_FILL0_COL), None, None],
+     ];
+     // From byte 8 the write moves a limb up, and limb 0 is the one it leaves.
+-    let limb = match (c < 4, k) {
++    match (c < 4, k) {
+         (true, _) => limbs[k],
+         (false, 0) => limbs[3],
+         (false, _) => limbs[k - 1],
+-    };
+-    limb.into_iter().flatten()
++    }
+ }
+ 
+ /// A cell limb holding lane `even` in the even layout and `odd` in the odd one, as `flag` selects: `a + flag·(a + b)`,
+@@ -477,11 +518,37 @@ fn layout_limb(even: Option<usize>, odd: Option<usize>, flag: usize, missing: Op
+     sum
+ }
+ 
++/// The KECCAK table's columns `pc`, `fp`, `F` and `fill`, then `o_m0..4`, then `o_tail`, `o_b8`, `o_cap` and `o_out`,
++/// then `o_x0..2`.
++const KECCAK_HEAD_COLS: (usize, usize, usize, usize) = (0, 1, KECCAK_FLAG_COL, KECCAK_FILL_COL);
++const KECCAK_MESSAGE_COLS: [usize; 4] = [4, 5, 6, 7];
++const KECCAK_OFFSET_COLS: (usize, usize, usize, usize) = (8, 9, 10, 11);
++const KECCAK_VALUE_COLS: [usize; 2] = [12, 13];
++
++/// Limb `k` of the two cells a placed write writes, from the limb `base` an unplaced write puts there: under each
++/// placed write's flag, the limb leaves output lane `k` for `keccak_place_limb`'s columns.
++fn placed_limb(base: Form, k: usize, place: &[usize; 8]) -> Form {
++    let mut form = base;
++    for c in 0..place.len() {
++        form = form + prod(place[c], KECCAK_OUT + k, 0);
++        let columns = keccak_place_limb_columns(c, k);
++        let mut sum = Form::default();
++        for i in 0..columns.len() {
++            let column = columns[i];
++            if let Some(column) = column {
++                sum = sum + prod(place[c], column, 0);
++            }
++        }
++        form = form + sum;
++    }
++    form
++}
++
+ fn flushes_keccak() -> Flushes {
+-    let [pc, fp, flag_word, fill] = cols(KECCAK_HEAD, ["pc", "fp", "F", "fill"]);
+-    let o_m = cols(KECCAK_HEAD, ["o_m0", "o_m1", "o_m2", "o_m3"]);
+-    let [o_tail, o_b8, o_cap, o_out] = cols(KECCAK_HEAD, ["o_tail", "o_b8", "o_cap", "o_out"]);
+-    let o_x = cols(KECCAK_HEAD, ["o_x0", "o_x1"]);
++    let (pc, fp, flag_word, fill) = KECCAK_HEAD_COLS;
++    let o_m = KECCAK_MESSAGE_COLS;
++    let (o_tail, o_b8, o_cap, o_out) = KECCAK_OFFSET_COLS;
++    let o_x = KECCAK_VALUE_COLS;
+     let flag = |k: usize| KECCAK_INW + k;
+     let [in_odd, out_odd, out_two, out_all, val] = [
+         KECCAK_FLAG_IN_ODD,
+@@ -520,7 +587,11 @@ fn flushes_keccak() -> Flushes {
+         let limb = |e: Option<usize>, o: Option<usize>, high: bool| {
+             let lane = |lane: Option<usize>| lane.map(input);
+             let terms = keccak_limb_terms(cell, high).map(|c| prod(val, c, 0));
+-            layout_limb(lane(e), lane(o), in_odd, Some(fill)) + Form::sum(terms)
++            let mut sum = Form::default();
++            if let Some(term) = terms {
++                sum = sum + term;
++            }
++            layout_limb(lane(e), lane(o), in_odd, Some(fill)) + sum
+         };
+         let values = [
+             limb(even[cell].0, odd[cell].0, false),
+@@ -530,7 +601,9 @@ fn flushes_keccak() -> Flushes {
+         flushes.memory(address(cell), KECCAK_CNT + cell, &values);
+     }
+     for k in 0..KECCAK_SLOT_CELLS {
+-        let [lo, hi] = keccak_slot_limbs(k).map(|c| c.map_or(constant(E::ZERO), |c| prod(val, c, 0)));
++        let limbs = keccak_slot_limbs(k);
++        let lo = limbs[0].map_or(constant(E::ZERO), |c| prod(val, c, 0));
++        let hi = limbs[1].map_or(constant(E::ZERO), |c| prod(val, c, 0));
+         let address = prod(fp, o_x[k / 2], (k % 2) as u64);
+         flushes.memory(
+             address,
+@@ -542,14 +615,7 @@ fn flushes_keccak() -> Flushes {
+     // 1 under `out_two` or `out_all`, the rest under `out_all`. A placed write `place = 2c`, a two-cell write in the
+     // even layout, writes the output's 18 bytes at byte 2c and the cells' other bytes, `fill0` and `fill1`'s: limb `k`
+     // leaves its default, output lane `k`, for `keccak_place_limb`'s.
+-    let placed = |base: Form, k: usize| {
+-        let mut form = base;
+-        for (c, &f) in place.iter().enumerate() {
+-            form = form + prod(f, out(k), 0);
+-            form = form + Form::sum(keccak_place_limb(c, k).map(|column| prod(f, column, 0)));
+-        }
+-        form
+-    };
++    let placed = |base: Form, k: usize| placed_limb(base, k, &place);
+     let base = KECCAK_CNT + KECCAK_READ_CELLS;
+     for cell in 0..KECCAK_STATE_CELLS {
+         let lane = |l: Option<usize>| l.map(out);
+@@ -706,30 +772,43 @@ fn keccak_columns() -> Vec<String> {
+         .collect()
+ }
+ 
+-pub fn tables() -> Vec<Table> {
+-    let table = |opcode, columns: Vec<String>, flushes| Table {
++/// The names of table `opcode`'s columns, in order.
++fn column_names(opcode: usize) -> Vec<String> {
++    let named = |columns: &[&str]| columns.iter().map(|name| name.to_string()).collect();
++    match opcode {
++        OP_XOR | OP_MUL => named(ARITH_COLUMNS),
++        OP_SET => named(SET_COLUMNS),
++        OP_DEREF => named(DEREF_COLUMNS),
++        OP_JUMP => named(JUMP_COLUMNS),
++        _ => keccak_columns(),
++    }
++}
++
++/// Table `opcode`, with its columns' names and a padding row of zeros.
++fn table(opcode: usize, flushes: Flushes) -> Table {
++    Table {
+         opcode,
+-        padding: vec![E::ZERO; columns.len()],
+-        columns,
++        padding: vec![E::ZERO; TABLE_WIDTHS[opcode]],
++        columns: column_names(opcode),
+         flushes,
+-    };
+-    let named = |columns: &[&str]| columns.iter().map(|name| name.to_string()).collect();
+-    let mut keccak = table(OP_KECCAK, keccak_columns(), flushes_keccak());
++    }
++}
++
++pub fn tables() -> Vec<Table> {
++    let mut keccak = table(OP_KECCAK, flushes_keccak());
+     // A padding row is zero, but for KECCAK's output words: a padding row permutes zeros.
+     let mut output = [0; STATE_LANES];
+     keccak_f(&mut output);
+-    for (padding, word) in keccak.padding[KECCAK_OUT..KECCAK_INW]
+-        .iter_mut()
+-        .zip(output_words(&output))
+-    {
+-        *padding = E::new(word, 0, 0);
++    let words = output_words(&output);
++    for w in 0..(KECCAK_INW - KECCAK_OUT).min(words.len()) {
++        keccak.padding[KECCAK_OUT + w] = E::new(words[w], 0, 0);
+     }
+     vec![
+-        table(OP_XOR, named(ARITH_COLUMNS), flushes_arith(OP_XOR, false)),
+-        table(OP_MUL, named(ARITH_COLUMNS), flushes_arith(OP_MUL, true)),
+-        table(OP_SET, named(SET_COLUMNS), flushes_set()),
+-        table(OP_DEREF, named(DEREF_COLUMNS), flushes_deref()),
+-        table(OP_JUMP, named(JUMP_COLUMNS), flushes_jump()),
++        table(OP_XOR, flushes_arith(OP_XOR, false)),
++        table(OP_MUL, flushes_arith(OP_MUL, true)),
++        table(OP_SET, flushes_set()),
++        table(OP_DEREF, flushes_deref()),
++        table(OP_JUMP, flushes_jump()),
+         keccak,
+     ]
+ }
+@@ -1013,6 +1092,423 @@ mod tests {
+     use crate::bus::{bus_block_sizes, framework_log_rows};
+     use crate::field::K;
+ 
++    // The source's tables and flushes, copied, each calling the source's.
++
++    fn flushes_arith_source(opcode: usize, multiply: bool) -> Flushes {
++        let [pc, fp, o_a, o_b, o_c, cnt_a, cnt_b, cnt_c, cnt_bc] = cols(
++            ARITH_COLUMNS,
++            ["pc", "fp", "o_a", "o_b", "o_c", "cnt_a", "cnt_b", "cnt_c", "cnt_bc"],
++        );
++        let va = cols(ARITH_COLUMNS, ["va_0", "va_1", "va_2"]);
++        let vb = cols(ARITH_COLUMNS, ["vb_0", "vb_1", "vb_2"]);
++        let mut flushes = Flushes::default();
++        flushes.state_step(pc, fp);
++        let operands = vec![
++            col(o_a, 0),
++            col(o_b, 0),
++            col(o_c, 0),
++            constant(E::ZERO),
++            constant(E::ZERO),
++        ];
++        flushes.bytecode(pc, cnt_bc, opcode, operands);
++        flushes.memory_cols(prod(fp, o_a, 0), cnt_a, &va);
++        flushes.memory_cols(prod(fp, o_b, 0), cnt_b, &vb);
++        // Each product lane's terms `va_j vb_k`, as (j, k): y^3 = y + 1.
++        const TOWER_LANES: [&[(usize, usize)]; 3] = [
++            &[(0, 0), (1, 2), (2, 1)],
++            &[(0, 1), (1, 0), (1, 2), (2, 1), (2, 2)],
++            &[(0, 2), (1, 1), (2, 0), (2, 2)],
++        ];
++        let result = if multiply {
++            TOWER_LANES.map(|lane| Form::sum(lane.iter().map(|&(j, k)| prod(va[j], vb[k], 0))))
++        } else {
++            std::array::from_fn(|i| col(va[i], 0) + col(vb[i], 0))
++        };
++        flushes.memory(prod(fp, o_c, 0), cnt_c, &result);
++        flushes
++    }
++
++    fn flushes_set_source() -> Flushes {
++        let [pc, fp, o, cnt, cnt_bc] = cols(SET_COLUMNS, ["pc", "fp", "o", "cnt", "cnt_bc"]);
++        let k = cols(SET_COLUMNS, ["k_0", "k_1", "k_2"]);
++        let mut flushes = Flushes::default();
++        flushes.state_step(pc, fp);
++        let operands = vec![col(o, 0), col(k[0], 0), col(k[1], 0), col(k[2], 0), constant(E::ZERO)];
++        flushes.bytecode(pc, cnt_bc, OP_SET, operands);
++        flushes.memory_cols(prod(fp, o, 0), cnt, &k);
++        flushes
++    }
++
++    fn flushes_deref_source() -> Flushes {
++        let [pc, fp, o1, o2, o3, f_pc, f_fp, ptr] =
++            cols(DEREF_COLUMNS, ["pc", "fp", "o1", "o2", "o3", "f_pc", "f_fp", "ptr"]);
++        let [cnt_ptr, cnt_target, cnt_local, cnt_bc] =
++            cols(DEREF_COLUMNS, ["cnt_ptr", "cnt_target", "cnt_local", "cnt_bc"]);
++        let v3 = cols(DEREF_COLUMNS, ["v3_0", "v3_1", "v3_2"]);
++
++        let gated = |lane: usize| [col(lane, 0), prod(f_pc, lane, 0), prod(f_fp, lane, 0)];
++
++        // v2 = (1 + f_pc + f_fp)*v3 + f_pc*(g^2*pc) + f_fp*fp, lane-wise: only the low lane takes the two K-valued sources.
++        let store = [
++            Form::sum(gated(v3[0]).into_iter().chain([prod(f_pc, pc, 2), prod(f_fp, fp, 0)])),
++            Form::sum(gated(v3[1])),
++            Form::sum(gated(v3[2])),
++        ];
++        let mut flushes = Flushes::default();
++        flushes.state_step(pc, fp);
++        let operands = vec![col(o1, 0), col(o2, 0), col(o3, 0), col(f_pc, 0), col(f_fp, 0)];
++        flushes.bytecode(pc, cnt_bc, OP_DEREF, operands);
++        flushes.memory_cols(prod(fp, o1, 0), cnt_ptr, &[ptr]);
++        flushes.memory(prod(ptr, o2, 0), cnt_target, &store);
++        flushes.memory_cols(prod(fp, o3, 0), cnt_local, &v3);
++        flushes
++    }
++
++    fn flushes_jump_source() -> Flushes {
++        let [pc, fp, o_c, o_d, o_f, cond, dest, frame, b] = cols(
++            JUMP_COLUMNS,
++            ["pc", "fp", "o_c", "o_d", "o_f", "v_cond", "v_pc", "v_fp", "b"],
++        );
++        let [cnt_c, cnt_d, cnt_f, cnt_bc] = cols(JUMP_COLUMNS, ["cnt_c", "cnt_d", "cnt_f", "cnt_bc"]);
++        let mut flushes = Flushes::default();
++        // next_pc = b*dest + (b+1)*g*pc, next_fp = b*frame + (b+1)*fp, both derived.
++        flushes.state_derived(
++            pc,
++            fp,
++            prod(b, dest, 0) + prod(b, pc, 1) + col(pc, 1),
++            prod(b, frame, 0) + prod(b, fp, 0) + col(fp, 0),
++        );
++        let operands = vec![
++            col(o_c, 0),
++            col(o_d, 0),
++            col(o_f, 0),
++            constant(E::ZERO),
++            constant(E::ZERO),
++        ];
++        flushes.bytecode(pc, cnt_bc, OP_JUMP, operands);
++        flushes.memory_cols(prod(fp, o_c, 0), cnt_c, &[cond]);
++        flushes.memory_cols(prod(fp, o_d, 0), cnt_d, &[dest]);
++        flushes.memory_cols(prod(fp, o_f, 0), cnt_f, &[frame]);
++        flushes
++    }
++
++    fn flushes_keccak_source() -> Flushes {
++        let [pc, fp, flag_word, fill] = cols(KECCAK_HEAD, ["pc", "fp", "F", "fill"]);
++        let o_m = cols(KECCAK_HEAD, ["o_m0", "o_m1", "o_m2", "o_m3"]);
++        let [o_tail, o_b8, o_cap, o_out] = cols(KECCAK_HEAD, ["o_tail", "o_b8", "o_cap", "o_out"]);
++        let o_x = cols(KECCAK_HEAD, ["o_x0", "o_x1"]);
++        let flag = |k: usize| KECCAK_INW + k;
++        let [in_odd, out_odd, out_two, out_all, val] = [
++            KECCAK_FLAG_IN_ODD,
++            KECCAK_FLAG_OUT_ODD,
++            KECCAK_FLAG_OUT_TWO,
++            KECCAK_FLAG_OUT_ALL,
++            KECCAK_FLAG_VAL,
++        ]
++        .map(flag);
++        let place: [usize; 8] = std::array::from_fn(|c| flag(KECCAK_FLAG_PLACE + c));
++        let input = |lane: usize| KECCAK_IN + lane;
++        let out = |w: usize| KECCAK_OUT + w;
++        let mut flushes = Flushes::default();
++        flushes.state_step(pc, fp);
++        let offsets = o_m
++            .into_iter()
++            .chain([o_tail, o_b8, o_cap, o_out])
++            .chain(o_x)
++            .map(|i| col(i, 0));
++        flushes.bytecode(
++            pc,
++            KECCAK_CNT_BC,
++            OP_KECCAK,
++            offsets.chain([col(flag_word, 0)]).collect(),
++        );
++        let address = |cell: usize| match cell {
++            0..4 => prod(fp, o_m[cell], 0),
++            4..8 => prod(fp, o_tail, cell as u64 - 4),
++            8 => prod(fp, o_b8, 0),
++            _ => prod(fp, o_cap, (cell - KECCAK_READS) as u64),
++        };
++        // The cells read: the nine message cells, each holding its lanes in the layout `in_odd` names (a limb with no lane
++        // `fill`) plus `keccak_limb_terms`, then the four capacity cells, then the two value slots' four cells.
++        let (even, odd) = (keccak_cell_lanes_source(false), keccak_cell_lanes_source(true));
++        for cell in 0..KECCAK_STATE_CELLS {
++            let limb = |e: Option<usize>, o: Option<usize>, high: bool| {
++                let lane = |lane: Option<usize>| lane.map(input);
++                let terms = keccak_limb_terms(cell, high).map(|c| prod(val, c, 0));
++                layout_limb(lane(e), lane(o), in_odd, Some(fill)) + Form::sum(terms)
++            };
++            let values = [
++                limb(even[cell].0, odd[cell].0, false),
++                limb(even[cell].1, odd[cell].1, true),
++                constant(E::ZERO),
++            ];
++            flushes.memory(address(cell), KECCAK_CNT + cell, &values);
++        }
++        for k in 0..KECCAK_SLOT_CELLS {
++            let [lo, hi] = keccak_slot_limbs(k).map(|c| c.map_or(constant(E::ZERO), |c| prod(val, c, 0)));
++            let address = prod(fp, o_x[k / 2], (k % 2) as u64);
++            flushes.memory(
++                address,
++                KECCAK_CNT + KECCAK_STATE_CELLS + k,
++                &[lo, hi, constant(E::ZERO)],
++            );
++        }
++        // The writes: the output state's cells in the layout `out_odd` names, a limb with no lane zero: cell 0 always, cell
++        // 1 under `out_two` or `out_all`, the rest under `out_all`. A placed write `place = 2c`, a two-cell write in the
++        // even layout, writes the output's 18 bytes at byte 2c and the cells' other bytes, `fill0` and `fill1`'s: limb `k`
++        // leaves its default, output lane `k`, for `keccak_place_limb`'s.
++        let placed = |base: Form, k: usize| {
++            let mut form = base;
++            for (c, &f) in place.iter().enumerate() {
++                form = form + prod(f, out(k), 0);
++                form = form + Form::sum(keccak_place_limb_source(c, k).map(|column| prod(f, column, 0)));
++            }
++            form
++        };
++        let base = KECCAK_CNT + KECCAK_READ_CELLS;
++        for cell in 0..KECCAK_STATE_CELLS {
++            let lane = |l: Option<usize>| l.map(out);
++            let lo = layout_limb(lane(even[cell].0), lane(odd[cell].0), out_odd, None);
++            let hi = layout_limb(lane(even[cell].1), lane(odd[cell].1), out_odd, None);
++            let address = prod(fp, o_out, cell as u64);
++            match cell {
++                0 => flushes.memory(address, base + cell, &[placed(lo, 0), placed(hi, 1), constant(E::ZERO)]),
++                1 => flushes.memory_if_any_source(
++                    &[out_two, out_all],
++                    address,
++                    base + cell,
++                    &[placed(lo, 2), placed(hi, 3), constant(E::ZERO)],
++                ),
++                _ => flushes.memory_if_any_source(&[out_all], address, base + cell, &[lo, hi, constant(E::ZERO)]),
++            }
++        }
++        flushes
++    }
++
++    fn keccak_place_limb_source(c: usize, k: usize) -> impl Iterator<Item = usize> {
++        let o = 2 * (c % 4);
++        let fill_lo = |b: usize| (b > 0 && b < 8).then(|| KECCAK_INW + IW_FILL_LO + b / 2 - 1);
++        let fill1 = (o + 2 < 8).then_some(KECCAK_FILL1_COL);
++        let w = |s: isize| Some(KECCAK_OUT + window_word(s));
++        let limbs = [
++            [w(-(o as isize)), fill_lo(o), None],
++            [w(8 - o as isize), None, None],
++            [w(16 - o as isize), fill1, fill_lo(o + 2)],
++            [Some(KECCAK_FILL0_COL), None, None],
++        ];
++        // From byte 8 the write moves a limb up, and limb 0 is the one it leaves.
++        let limb = match (c < 4, k) {
++            (true, _) => limbs[k],
++            (false, 0) => limbs[3],
++            (false, _) => limbs[k - 1],
++        };
++        limb.into_iter().flatten()
++    }
++
++    const fn keccak_cell_lanes_source(odd: bool) -> [(Option<usize>, Option<usize>); KECCAK_STATE_CELLS] {
++        let mut lanes = [(None, None); KECCAK_STATE_CELLS];
++        let mut cell = 0;
++        while cell < KECCAK_STATE_CELLS {
++            lanes[cell] = match (odd, cell) {
++                (false, 0..8) => (Some(2 * cell), Some(2 * cell + 1)),
++                (false, 8) => (Some(16), None),
++                (_, 0) => (None, Some(0)),
++                _ => (Some(2 * cell - 1), Some(2 * cell)),
++            };
++            cell += 1;
++        }
++        lanes
++    }
++
++    fn tables_source() -> Vec<Table> {
++        let table = |opcode, columns: Vec<String>, flushes| Table {
++            opcode,
++            padding: vec![E::ZERO; columns.len()],
++            columns,
++            flushes,
++        };
++        let named = |columns: &[&str]| columns.iter().map(|name| name.to_string()).collect();
++        let mut keccak = table(OP_KECCAK, keccak_columns(), flushes_keccak_source());
++        // A padding row is zero, but for KECCAK's output words: a padding row permutes zeros.
++        let mut output = [0; STATE_LANES];
++        keccak_f(&mut output);
++        for (padding, word) in keccak.padding[KECCAK_OUT..KECCAK_INW]
++            .iter_mut()
++            .zip(output_words(&output))
++        {
++            *padding = E::new(word, 0, 0);
++        }
++        vec![
++            table(OP_XOR, named(ARITH_COLUMNS), flushes_arith_source(OP_XOR, false)),
++            table(OP_MUL, named(ARITH_COLUMNS), flushes_arith_source(OP_MUL, true)),
++            table(OP_SET, named(SET_COLUMNS), flushes_set_source()),
++            table(OP_DEREF, named(DEREF_COLUMNS), flushes_deref_source()),
++            table(OP_JUMP, named(JUMP_COLUMNS), flushes_jump_source()),
++            keccak,
++        ]
++    }
++
++    impl Flushes {
++        fn memory_if_any_source(&mut self, flags: &[usize], address: Form, count: usize, values: &[Form; 3]) {
++            let toggles = flags
++                .iter()
++                .flat_map(|&flag| [prod(flag, count, 1), prod(flag, count, 0)]);
++            let counter = Form::sum(std::iter::once(col(count, 0)).chain(toggles));
++            self.counted(&[constant(SEP_MEM), address], counter, count, values);
++        }
++    }
++
++    fn same_flushes(flushes: &Flushes, source: &Flushes) {
++        for (side, side_source) in [(&flushes.push, &source.push), (&flushes.pull, &source.pull)] {
++            assert_eq!(side.len(), side_source.len());
++            for (tuple, tuple_source) in side.iter().zip(side_source) {
++                assert_eq!(tuple.len(), tuple_source.len());
++                for (form, form_source) in tuple.iter().zip(tuple_source) {
++                    assert_eq!(form.terms, form_source.terms);
++                }
++            }
++        }
++    }
++
++    /// The flushes' columns written as numbers against the source's lookups by name.
++    #[test]
++    fn flush_column_numbers_match_the_names() {
++        let (pc, fp, o_a, o_b, o_c, cnt_a, cnt_b, cnt_c, cnt_bc) = ARITH_HEAD_COLS;
++        assert_eq!(
++            [pc, fp, o_a, o_b, o_c, cnt_a, cnt_b, cnt_c, cnt_bc],
++            cols(
++                ARITH_COLUMNS,
++                ["pc", "fp", "o_a", "o_b", "o_c", "cnt_a", "cnt_b", "cnt_c", "cnt_bc"]
++            )
++        );
++        assert_eq!(ARITH_VA_COLS, cols(ARITH_COLUMNS, ["va_0", "va_1", "va_2"]));
++        assert_eq!(ARITH_VB_COLS, cols(ARITH_COLUMNS, ["vb_0", "vb_1", "vb_2"]));
++        let (pc, fp, o, cnt, cnt_bc) = SET_HEAD_COLS;
++        assert_eq!(
++            [pc, fp, o, cnt, cnt_bc],
++            cols(SET_COLUMNS, ["pc", "fp", "o", "cnt", "cnt_bc"])
++        );
++        assert_eq!(SET_K_COLS, cols(SET_COLUMNS, ["k_0", "k_1", "k_2"]));
++        let (pc, fp, o1, o2, o3, f_pc, f_fp, ptr) = DEREF_HEAD_COLS;
++        assert_eq!(
++            [pc, fp, o1, o2, o3, f_pc, f_fp, ptr],
++            cols(DEREF_COLUMNS, ["pc", "fp", "o1", "o2", "o3", "f_pc", "f_fp", "ptr"])
++        );
++        let (cnt_ptr, cnt_target, cnt_local, cnt_bc) = DEREF_COUNT_COLS;
++        assert_eq!(
++            [cnt_ptr, cnt_target, cnt_local, cnt_bc],
++            cols(DEREF_COLUMNS, ["cnt_ptr", "cnt_target", "cnt_local", "cnt_bc"])
++        );
++        assert_eq!(DEREF_V3_COLS, cols(DEREF_COLUMNS, ["v3_0", "v3_1", "v3_2"]));
++        let (pc, fp, o_c, o_d, o_f, cond, dest, frame, b) = JUMP_HEAD_COLS;
++        assert_eq!(
++            [pc, fp, o_c, o_d, o_f, cond, dest, frame, b],
++            cols(
++                JUMP_COLUMNS,
++                ["pc", "fp", "o_c", "o_d", "o_f", "v_cond", "v_pc", "v_fp", "b"]
++            )
++        );
++        let (cnt_c, cnt_d, cnt_f, cnt_bc) = JUMP_COUNT_COLS;
++        assert_eq!(
++            [cnt_c, cnt_d, cnt_f, cnt_bc],
++            cols(JUMP_COLUMNS, ["cnt_c", "cnt_d", "cnt_f", "cnt_bc"])
++        );
++        let (pc, fp, flag_word, fill) = KECCAK_HEAD_COLS;
++        assert_eq!([pc, fp, flag_word, fill], cols(KECCAK_HEAD, ["pc", "fp", "F", "fill"]));
++        assert_eq!(KECCAK_MESSAGE_COLS, cols(KECCAK_HEAD, ["o_m0", "o_m1", "o_m2", "o_m3"]));
++        let (o_tail, o_b8, o_cap, o_out) = KECCAK_OFFSET_COLS;
++        assert_eq!(
++            [o_tail, o_b8, o_cap, o_out],
++            cols(KECCAK_HEAD, ["o_tail", "o_b8", "o_cap", "o_out"])
++        );
++        assert_eq!(KECCAK_VALUE_COLS, cols(KECCAK_HEAD, ["o_x0", "o_x1"]));
++    }
++
++    /// Each table's width and count columns, read off its opcode, against the source's, read off its columns' names:
++    /// as many columns as names, and the columns whose name starts with `cnt`, in order. And a padding row as long.
++    #[test]
++    fn widths_and_count_columns_match_the_names() {
++        let tables = tables();
++        assert_eq!(tables.len(), N_TABLES);
++        for (opcode, table) in tables.iter().enumerate() {
++            assert_eq!(table.opcode, opcode);
++            assert_eq!(table.width(), table.columns.len());
++            assert_eq!(table.padding.len(), table.columns.len());
++            let counts: Vec<usize> = (0..table.columns.len())
++                .filter(|&i| table.columns[i].starts_with("cnt"))
++                .collect();
++            assert_eq!(table.count_columns(), counts);
++            assert!(!counts.is_empty());
++        }
++    }
++
++    /// The tables and their flushes against the source's: they take no input but the ARITH tables' opcode and kind,
++    /// so the comparison is of all there is. Then the pieces the flushes are made of, each against the source's:
++    /// the cells' lanes in both layouts, a placed write's limbs at every place, and `memory_if_any` under no flag,
++    /// one and two.
++    #[test]
++    fn tables_and_flushes_match_the_source() {
++        for (opcode, multiply) in [
++            (OP_XOR, false),
++            (OP_MUL, true),
++            (OP_XOR, true),
++            (OP_MUL, false),
++            (9, true),
++        ] {
++            same_flushes(
++                &flushes_arith(opcode, multiply),
++                &flushes_arith_source(opcode, multiply),
++            );
++        }
++        same_flushes(&flushes_set(), &flushes_set_source());
++        same_flushes(&flushes_deref(), &flushes_deref_source());
++        same_flushes(&flushes_jump(), &flushes_jump_source());
++        same_flushes(&flushes_keccak(), &flushes_keccak_source());
++
++        let (tables, source) = (tables(), tables_source());
++        assert_eq!(tables.len(), source.len());
++        assert_eq!(tables.len(), N_TABLES);
++        for (table, table_source) in tables.iter().zip(&source) {
++            assert_eq!(
++                (table.opcode, &table.columns, &table.padding),
++                (table_source.opcode, &table_source.columns, &table_source.padding)
++            );
++            same_flushes(&table.flushes, &table_source.flushes);
++        }
++        for opcode in 0..N_TABLES {
++            assert_eq!(column_names(opcode), source[opcode].columns);
++            assert_eq!(column_names(opcode).len(), TABLE_WIDTHS[opcode]);
++        }
++        let padded = &tables[OP_KECCAK].padding;
++        assert!(padded[KECCAK_OUT..KECCAK_INW].iter().all(|&word| word != E::ZERO));
++        assert!(
++            padded[..KECCAK_OUT]
++                .iter()
++                .chain(&padded[KECCAK_INW..])
++                .all(|&word| word == E::ZERO)
++        );
++
++        for odd in [false, true] {
++            assert_eq!(keccak_cell_lanes(odd), keccak_cell_lanes_source(odd));
++        }
++        for c in 0..8 {
++            for k in 0..4 {
++                let columns: Vec<usize> = keccak_place_limb_source(c, k).collect();
++                assert_eq!(keccak_place_limb(c, k).collect::<Vec<usize>>(), columns);
++                let flat: Vec<usize> = keccak_place_limb_columns(c, k).into_iter().flatten().collect();
++                assert_eq!(flat, columns);
++            }
++        }
++        for flags in [&[][..], &[7], &[7, 4]] {
++            let (mut flushes, mut source) = (Flushes::default(), Flushes::default());
++            let values = [col(1, 0), prod(2, 3, 1), constant(E::GEN)];
++            flushes.memory_if_any(flags, prod(0, 5, 2), 9, &values);
++            source.memory_if_any_source(flags, prod(0, 5, 2), 9, &values);
++            same_flushes(&flushes, &source);
++            assert_eq!(flushes.push.len(), 1);
++        }
++    }
++
+     // The source's functions, copied, each calling the source's.
+ 
+     fn table_bus_blocks_source(
