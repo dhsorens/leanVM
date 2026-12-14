@@ -1,0 +1,573 @@
+Gap: `build_layout` and the stack it builds: the array pattern `let [push, pull, count] = table_bus_blocks(..)`, `table_rows.iter().all(..)` in its `require`, and its closure `placement`, which returns an `Option` through `?` and reads a `BTreeMap`; `table_bus_blocks`'s closure `block` passed to three `extend`s of a `map`; `column_kappas`'s `extend` of a `vec!`; `stacked_blocks`'s `filter` over a range; `stack`'s `sum` and its `collect` into a `BTreeMap`; and `stacked_placements`'s `BTreeMap::get` - Aeneas reports "could not read a borrow" on the array pattern, an internal error on `build_layout` with the `all`, on `table_bus_blocks` and on `stacked_blocks`, and "could not find: trait_impl_id" on `stack`; the hax Lean library has no `Vec::extend` and no `BTreeMap::get`
+Each adapter is a loop by index, in the adapter's order.
+`table_side_blocks` is `table_bus_blocks` returning its three sides as a tuple, which
+`build_layout` binds where it matched the array; `table_bus_blocks` stays, for the tests, as the
+array of the three. It goes over the tables the zip with the heights and the rows reaches, the
+shortest of the three; for each, `bus_block`, the closure `block` with its captures passed, of
+each pushed flush in order, then of each pulled flush, then of each count column's `col(local, 0)`.
+`column_kappas` pushes a table's height once per column of the table, the height read before the
+loop as the `vec!` read it.
+`stacked_blocks` keeps the columns that are no slot of q_keccak and lie outside
+`base + KECCAK_OUT..base + KECCAK_CNT`, the range `outputs` named.
+`stack` returns each stacked column's offset at the column's index, `None` for a column with no
+block, where it returned a map from the stacked columns to their offsets: the same partial
+function of the column, on the columns `0..kappas.len()`, which are the only keys the map had. The
+blocks' sizes are summed from zero in order, as `u64`, the type `committed_lanes` gave the `sum`.
+`stacked_placements` and `build_layout` read a column's offset at its index, where they called
+`get`; `build_layout`'s `offsets[&QKECCAK]`, which panics when q_keccak has no block, is
+`offsets[QKECCAK].expect(..)`, which panics then too, and on an index past the columns, where the
+map's also panicked. `placed_at` is the `map` of an offset to its `Placement`, and a column with no
+offset and no slot has no placement, which was the closure's `?`.
+`rows_fit` is `table_rows.iter().all(|&rows| rows <= 1 << MAX_TABLE_LOG)`, a flag every table
+with more rows clears; the two `contains` beside it stay.
+Tests, added here, with the source's `table_bus_blocks`, `column_kappas`, `stacked_blocks`,
+`stack`, `stacked_placements` and `build_layout` copied into the test module, each calling the
+copies:
+layout::tests::stack_by_index_matches_the_source (no column, fewer than the shared ones, the
+shared ones alone, every column and more; sizes equal, close and spread; each column's offset
+against the map's `get`, and as many offsets as the map has entries);
+layout::tests::layout_loops_by_index_match_the_source (at every shape: `column_kappas` over all
+the tables, some and none; `table_side_blocks` with as many heights and rows as tables, with fewer
+heights, with fewer rows, and with none; `stacked_placements`; `placed_at`; then `rows_fit`
+against the `all`: no table, every table at zero, at the limit, and one table past it at each
+place);
+layout::tests::build_layout_by_index_matches_the_source (every field of the layout, at every
+shape: every table at its floor, differing heights, every size at its limit; then the memory's
+log size below and above its range, every table past the limit and the last one alone, where both
+reject). The bytecode's size out of its range is not reached: `Bytecode::new` gives no such
+bytecode, and its fields are private to its module.
+mutation, each caught by the test named for its item:
+`table_side_blocks` with a table's first pushed flush for each -> layout_loops and build_layout
+fail; with the pushed flushes on the pull side -> they fail; with a table's first count column for
+each -> they fail; with the first table's rows for each -> they fail; over the tables the heights
+reach, whatever the rows -> layout_loops fails; `column_kappas` with one column fewer a table ->
+layout_loops and build_layout fail; with the first table's height for each -> they fail;
+`stacked_blocks` keeping the first output word -> stack_by_index fails, and the two others;
+keeping q_keccak's slots -> they fail; `stack` reading the sizes at the blocks' ranks ->
+stack_by_index fails; keeping the last block's size alone -> it fails; writing the offsets at the
+blocks' ranks -> it fails; `stacked_placements` with the first column's size for each ->
+layout_loops fails; `rows_fit` with `>=` for `>` -> layout_loops and build_layout fail; a table
+past the limit clearing the flag only past the first place -> they fail; `build_layout` without
+`rows_fit` -> build_layout fails, and the real-proof suite passes: no proof there announces a
+table past the limit; a slot of q_keccak placed without its shift -> it fails, and the real-proof
+suite; a column with no slot placed at q_keccak's offset -> it fails, and the real-proof suite.
+diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
+index d2ae285e06..8062299747 100644
+--- a/crates/verifier/src/layout.rs
++++ b/crates/verifier/src/layout.rs
+@@ -767,27 +767,44 @@ pub fn table_log_heights(table_rows: &[u64]) -> Vec<usize> {
+         .collect()
+ }
+ 
++/// A table's block flushing `coordinates`, at the table's height and rows.
++fn bus_block(log_rows: usize, rows: u64, coordinates: &[Form], owner: usize) -> BusBlock {
++    BusBlock {
++        log_rows,
++        rows,
++        coordinates: coordinates.to_vec(),
++        owner,
++    }
++}
++
++/// The tables' blocks on the push side, on the pull side and on the count side.
++type SideBlocks = (Vec<BusBlock>, Vec<BusBlock>, Vec<BusBlock>);
++
++#[cfg(test)]
+ fn table_bus_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &[u64]) -> [Vec<BusBlock>; 3] {
++    let (push, pull, count) = table_side_blocks(tables, table_log_heights, table_rows);
++    [push, pull, count]
++}
++
++/// `table_bus_blocks`, its three sides as a tuple.
++fn table_side_blocks(tables: &[Table], table_log_heights: &[usize], table_rows: &[u64]) -> SideBlocks {
+     let mut push = Vec::new();
+     let mut pull = Vec::new();
+     let mut count = Vec::new();
+-    for ((table, &height), &rows) in tables.iter().zip(table_log_heights).zip(table_rows) {
+-        let block = |coordinates: &Vec<Form>| BusBlock {
+-            log_rows: height,
+-            rows,
+-            coordinates: coordinates.clone(),
+-            owner: table.opcode,
+-        };
+-        push.extend(table.flushes.push.iter().map(block));
+-        pull.extend(table.flushes.pull.iter().map(block));
+-        count.extend(
+-            table
+-                .count_columns()
+-                .into_iter()
+-                .map(|local| block(&vec![col(local, 0)])),
+-        );
++    for t in 0..tables.len().min(table_log_heights.len()).min(table_rows.len()) {
++        let (height, rows, owner) = (table_log_heights[t], table_rows[t], tables[t].opcode);
++        for flush in 0..tables[t].flushes.push.len() {
++            push.push(bus_block(height, rows, &tables[t].flushes.push[flush], owner));
++        }
++        for flush in 0..tables[t].flushes.pull.len() {
++            pull.push(bus_block(height, rows, &tables[t].flushes.pull[flush], owner));
++        }
++        let counts = tables[t].count_columns();
++        for k in 0..counts.len() {
++            count.push(bus_block(height, rows, &[col(counts[k], 0)], owner));
++        }
+     }
+-    [push, pull, count]
++    (push, pull, count)
+ }
+ 
+ /// Every column's log size, in global order: the framework's, q_keccak's, then each table's block.
+@@ -801,8 +818,11 @@ fn column_kappas(tables: &[Table], log_memory: usize, log_bytecode: usize, table
+         log_bytecode,
+         keccak.log_steps + keccak.slot_bits(),
+     ];
+-    for table in tables {
+-        kappas.extend(vec![table_log_heights[table.opcode]; table.width()]);
++    for t in 0..tables.len() {
++        let height = table_log_heights[tables[t].opcode];
++        for _ in 0..tables[t].width() {
++            kappas.push(height);
++        }
+     }
+     kappas
+ }
+@@ -812,25 +832,36 @@ fn column_kappas(tables: &[Table], log_memory: usize, log_bytecode: usize, table
+ /// output word and an input word are not committed at all, nothing ever opening them.
+ fn stacked_blocks(columns: usize) -> Vec<usize> {
+     let base = GLOBAL_COLUMN_BASES[OP_KECCAK];
+-    let outputs = base + KECCAK_OUT..base + KECCAK_CNT;
+-    (0..columns)
+-        .filter(|column| qkeccak_slot(*column).is_none() && !outputs.contains(column))
+-        .collect()
++    let mut blocks = Vec::new();
++    for column in 0..columns {
++        let output = base + KECCAK_OUT <= column && column < base + KECCAK_CNT;
++        if qkeccak_slot(column).is_none() && !output {
++            blocks.push(column);
++        }
++    }
++    blocks
+ }
+ 
+ /// The stack of columns of these log sizes: each stacked column's offset, its log size, floored at the PCS minimum,
+ /// and the lanes its commitment encodes.
+-fn stack(kappas: &[usize]) -> (BTreeMap<usize, u64>, usize, usize) {
++fn stack(kappas: &[usize]) -> (Vec<Option<u64>>, usize, usize) {
+     let blocks = stacked_blocks(kappas.len());
+-    let block_kappas: Vec<usize> = blocks.iter().map(|&column| kappas[column]).collect();
++    let mut block_kappas = Vec::with_capacity(blocks.len());
++    for i in 0..blocks.len() {
++        block_kappas.push(kappas[blocks[i]]);
++    }
+     let (block_offsets, total_log) = stack_offsets(&block_kappas);
+     let stack_log = MIN_STACKED_LOG.max(total_log);
+-    let placed = block_kappas.iter().map(|&kappa| 1 << kappa).sum();
+-    (
+-        blocks.into_iter().zip(block_offsets).collect(),
+-        stack_log,
+-        committed_lanes(placed, stack_log),
+-    )
++    let mut placed: u64 = 0;
++    for i in 0..block_kappas.len() {
++        placed += 1 << block_kappas[i];
++    }
++    // Each stacked column's offset, at the column's index; `None` for a column with no block.
++    let mut offsets = vec![None; kappas.len()];
++    for i in 0..blocks.len() {
++        offsets[blocks[i]] = Some(block_offsets[i]);
++    }
++    (offsets, stack_log, committed_lanes(placed, stack_log))
+ }
+ 
+ /// The level-0 lanes a commitment to the first `placed` words of a `2^stack_log`-word stack encodes: lane `l` holds
+@@ -839,6 +870,22 @@ pub fn committed_lanes(placed: u64, stack_log: usize) -> usize {
+     placed.div_ceil(1 << (stack_log - INITIAL_FOLDING_FACTOR)) as usize
+ }
+ 
++/// A column of `2^variables` words at the offset `index` of the stack, if it has one.
++fn placed_at(variables: usize, index: Option<u64>) -> Option<Placement> {
++    index.map(|index| Placement { variables, index })
++}
++
++/// Whether every table's rows fit the largest table.
++fn rows_fit(table_rows: &[u64]) -> bool {
++    let mut fit = true;
++    for i in 0..table_rows.len() {
++        if table_rows[i] > 1 << MAX_TABLE_LOG {
++            fit = false;
++        }
++    }
++    fit
++}
++
+ /// Each column's place in the stack at the announced sizes, `None` for a column with no block of its own
+ /// ([`keccak_column`]), with the stack's log size and the lanes its commitment encodes: `build_layout`'s stack.
+ pub fn stacked_placements(
+@@ -848,9 +895,10 @@ pub fn stacked_placements(
+ ) -> (Vec<Option<Placement>>, usize, usize) {
+     let kappas = column_kappas(&tables(), log_memory, log_bytecode, table_log_heights);
+     let (offsets, stack_log, lanes) = stack(&kappas);
+-    let placements = (kappas.iter().enumerate())
+-        .map(|(column, &variables)| offsets.get(&column).map(|&index| Placement { variables, index }))
+-        .collect();
++    let mut placements = Vec::with_capacity(kappas.len());
++    for column in 0..kappas.len() {
++        placements.push(placed_at(kappas[column], offsets[column]));
++    }
+     (placements, stack_log, lanes)
+ }
+ 
+@@ -916,7 +964,7 @@ pub fn build_layout<'a>(
+     let log_bytecode = log2_strict(bytecode.len() as u64)?;
+     require(
+         (MIN_LOG_MEMORY as u64..=MAX_LOG_MEMORY as u64).contains(&log_memory)
+-            && table_rows.iter().all(|&rows| rows <= 1 << MAX_TABLE_LOG)
++            && rows_fit(table_rows)
+             && (BUS_BITS..=MAX_LOG_BYTECODE + BUS_BITS).contains(&log_bytecode),
+         VerifierError::AnnouncedTableSizes,
+     )?;
+@@ -925,22 +973,20 @@ pub fn build_layout<'a>(
+     let table_log_heights = table_log_heights(table_rows);
+ 
+     let tables = tables();
+-    let [push, pull, count] = table_bus_blocks(&tables, &table_log_heights, table_rows);
++    let (push, pull, count) = table_side_blocks(&tables, &table_log_heights, table_rows);
+ 
+     let keccak = keccak_shape(&table_log_heights);
+     let kappas = column_kappas(&tables, log_memory, log_bytecode, &table_log_heights);
+     let (offsets, stack_log, stack_lanes) = stack(&kappas);
+-    let placement = |(column, &kappa): (usize, &usize)| {
++    let mut placements = Vec::with_capacity(kappas.len());
++    for column in 0..kappas.len() {
++        let kappa = kappas[column];
+         let index = match qkeccak_slot(column) {
+-            Some(slot) => offsets[&QKECCAK] + ((slot as u64) << kappa),
+-            None => *offsets.get(&column)?,
++            Some(slot) => Some(offsets[QKECCAK].expect("q_keccak has a block") + ((slot as u64) << kappa)),
++            None => offsets[column],
+         };
+-        Some(Placement {
+-            variables: kappa,
+-            index,
+-        })
+-    };
+-    let placements = kappas.iter().enumerate().map(placement).collect();
++        placements.push(placed_at(kappa, index));
++    }
+     Ok(Layout {
+         log_memory,
+         log_bytecode,
+@@ -967,6 +1013,314 @@ mod tests {
+     use crate::bus::{bus_block_sizes, framework_log_rows};
+     use crate::field::K;
+ 
++    // The source's functions, copied, each calling the source's.
++
++    fn table_bus_blocks_source(
++        tables: &[Table],
++        table_log_heights: &[usize],
++        table_rows: &[u64],
++    ) -> [Vec<BusBlock>; 3] {
++        let mut push = Vec::new();
++        let mut pull = Vec::new();
++        let mut count = Vec::new();
++        for ((table, &height), &rows) in tables.iter().zip(table_log_heights).zip(table_rows) {
++            let block = |coordinates: &Vec<Form>| BusBlock {
++                log_rows: height,
++                rows,
++                coordinates: coordinates.clone(),
++                owner: table.opcode,
++            };
++            push.extend(table.flushes.push.iter().map(block));
++            pull.extend(table.flushes.pull.iter().map(block));
++            count.extend(
++                table
++                    .count_columns()
++                    .into_iter()
++                    .map(|local| block(&vec![col(local, 0)])),
++            );
++        }
++        [push, pull, count]
++    }
++
++    fn column_kappas_source(
++        tables: &[Table],
++        log_memory: usize,
++        log_bytecode: usize,
++        table_log_heights: &[usize],
++    ) -> Vec<usize> {
++        let keccak = keccak_shape(table_log_heights);
++        let mut kappas = vec![
++            log_memory,
++            log_memory,
++            log_memory,
++            log_memory,
++            log_bytecode,
++            keccak.log_steps + keccak.slot_bits(),
++        ];
++        for table in tables {
++            kappas.extend(vec![table_log_heights[table.opcode]; table.width()]);
++        }
++        kappas
++    }
++
++    fn stacked_blocks_source(columns: usize) -> Vec<usize> {
++        let base = GLOBAL_COLUMN_BASES[OP_KECCAK];
++        let outputs = base + KECCAK_OUT..base + KECCAK_CNT;
++        (0..columns)
++            .filter(|column| qkeccak_slot(*column).is_none() && !outputs.contains(column))
++            .collect()
++    }
++
++    fn stack_source(kappas: &[usize]) -> (BTreeMap<usize, u64>, usize, usize) {
++        let blocks = stacked_blocks_source(kappas.len());
++        let block_kappas: Vec<usize> = blocks.iter().map(|&column| kappas[column]).collect();
++        let (block_offsets, total_log) = stack_offsets(&block_kappas);
++        let stack_log = MIN_STACKED_LOG.max(total_log);
++        let placed = block_kappas.iter().map(|&kappa| 1 << kappa).sum();
++        (
++            blocks.into_iter().zip(block_offsets).collect(),
++            stack_log,
++            committed_lanes(placed, stack_log),
++        )
++    }
++
++    fn stacked_placements_source(
++        log_memory: usize,
++        log_bytecode: usize,
++        table_log_heights: &[usize],
++    ) -> (Vec<Option<Placement>>, usize, usize) {
++        let kappas = column_kappas_source(&tables(), log_memory, log_bytecode, table_log_heights);
++        let (offsets, stack_log, lanes) = stack_source(&kappas);
++        let placements = (kappas.iter().enumerate())
++            .map(|(column, &variables)| offsets.get(&column).map(|&index| Placement { variables, index }))
++            .collect();
++        (placements, stack_log, lanes)
++    }
++
++    fn build_layout_source<'a>(
++        bytecode: &'a Bytecode,
++        log_memory: u64,
++        table_rows: &[u64],
++    ) -> Result<Layout<'a>, VerifierError> {
++        let log_bytecode = log2_strict(bytecode.len() as u64)?;
++        require(
++            (MIN_LOG_MEMORY as u64..=MAX_LOG_MEMORY as u64).contains(&log_memory)
++                && table_rows.iter().all(|&rows| rows <= 1 << MAX_TABLE_LOG)
++                && (BUS_BITS..=MAX_LOG_BYTECODE + BUS_BITS).contains(&log_bytecode),
++            VerifierError::AnnouncedTableSizes,
++        )?;
++        let log_bytecode = log_bytecode - BUS_BITS;
++        let log_memory = log_memory as usize;
++        let table_log_heights = table_log_heights(table_rows);
++
++        let tables = tables();
++        let [push, pull, count] = table_bus_blocks_source(&tables, &table_log_heights, table_rows);
++
++        let keccak = keccak_shape(&table_log_heights);
++        let kappas = column_kappas_source(&tables, log_memory, log_bytecode, &table_log_heights);
++        let (offsets, stack_log, stack_lanes) = stack_source(&kappas);
++        let placement = |(column, &kappa): (usize, &usize)| {
++            let index = match qkeccak_slot(column) {
++                Some(slot) => offsets[&QKECCAK] + ((slot as u64) << kappa),
++                None => *offsets.get(&column)?,
++            };
++            Some(Placement {
++                variables: kappa,
++                index,
++            })
++        };
++        let placements = kappas.iter().enumerate().map(placement).collect();
++        Ok(Layout {
++            log_memory,
++            log_bytecode,
++            bytecode,
++            tables,
++            push,
++            pull,
++            count,
++            placements,
++            stack_log,
++            stack_lanes,
++            table_log_heights,
++            keccak,
++        })
++    }
++
++    fn same_blocks(blocks: &[BusBlock], source: &[BusBlock]) {
++        assert_eq!(blocks.len(), source.len());
++        for (block, block_source) in blocks.iter().zip(source) {
++            assert_eq!(
++                (block.log_rows, block.rows, block.owner),
++                (block_source.log_rows, block_source.rows, block_source.owner)
++            );
++            assert_eq!(block.coordinates.len(), block_source.coordinates.len());
++            for (form, form_source) in block.coordinates.iter().zip(&block_source.coordinates) {
++                assert_eq!(form.terms, form_source.terms);
++            }
++        }
++    }
++
++    fn places(placements: &[Option<Placement>]) -> Vec<Option<(usize, u64)>> {
++        placements.iter().map(|p| p.map(|p| (p.variables, p.index))).collect()
++    }
++
++    /// The shapes the tests build: the memory's log size, the bytecode's, and the tables' rows. Every table at its
++    /// floor, tables of differing heights, and every size at its limit.
++    fn shapes() -> [(u64, usize, [u64; N_TABLES]); 4] {
++        [
++            (MIN_LOG_MEMORY as u64, 0, [0; N_TABLES]),
++            (5, 3, [5, 3, 40, 16, 9, 600]),
++            (21, 9, [1 << 20, 3, 40, 1 << 12, 700, 1 << 11]),
++            (MAX_LOG_MEMORY as u64, 2, [1 << MAX_TABLE_LOG; N_TABLES]),
++        ]
++    }
++
++    /// The stack by index, with each column's offset at the column's index, against the source's adapters and its
++    /// map: no column, fewer than the shared ones, the shared ones alone, every column, and more; sizes in any order.
++    #[test]
++    fn stack_by_index_matches_the_source() {
++        let mut next = crate::field::xorshift(0x2545_F491_4F6C_DD1D);
++        for columns in [0, 3, NUM_GLOBAL_COLUMNS, N_COLUMNS, N_COLUMNS + 7] {
++            assert_eq!(stacked_blocks(columns), stacked_blocks_source(columns));
++            for spread in [1, 4, 13] {
++                let kappas: Vec<usize> = (0..columns).map(|_| (next() % spread) as usize).collect();
++                let (offsets, stack_log, lanes) = stack(&kappas);
++                let (offsets_source, stack_log_source, lanes_source) = stack_source(&kappas);
++                assert_eq!((stack_log, lanes), (stack_log_source, lanes_source));
++                assert_eq!(offsets.len(), columns);
++                for column in 0..columns {
++                    assert_eq!(offsets[column], offsets_source.get(&column).copied());
++                }
++                assert_eq!(offsets.iter().flatten().count(), offsets_source.len());
++            }
++        }
++        assert!(stacked_blocks(N_COLUMNS).len() < N_COLUMNS);
++    }
++
++    /// The layout's loops by index against the source's adapters, at every shape: the columns' log sizes, the
++    /// sides' blocks (also with fewer heights or fewer rows than tables, where both stop at the shorter), the
++    /// placements, and whether the rows fit.
++    #[test]
++    fn layout_loops_by_index_match_the_source() {
++        let tables = tables();
++        for (log_memory, log_bytecode, table_rows) in shapes() {
++            let heights = table_log_heights(&table_rows);
++            for cut in [N_TABLES, 2, 0] {
++                assert_eq!(
++                    column_kappas(&tables[..cut], log_memory as usize, log_bytecode, &heights),
++                    column_kappas_source(&tables[..cut], log_memory as usize, log_bytecode, &heights)
++                );
++            }
++            for (n_tables, n_heights, n_rows) in [
++                (N_TABLES, N_TABLES, N_TABLES),
++                (N_TABLES, 4, N_TABLES),
++                (5, N_TABLES, 3),
++                (0, 0, 0),
++            ] {
++                let (push, pull, count) =
++                    table_side_blocks(&tables[..n_tables], &heights[..n_heights], &table_rows[..n_rows]);
++                let [push_source, pull_source, count_source] =
++                    table_bus_blocks_source(&tables[..n_tables], &heights[..n_heights], &table_rows[..n_rows]);
++                same_blocks(&push, &push_source);
++                same_blocks(&pull, &pull_source);
++                same_blocks(&count, &count_source);
++                let reached = n_tables.min(n_heights).min(n_rows);
++                assert_eq!(push.is_empty(), reached == 0);
++                assert_eq!(
++                    push.last().map(|block| block.owner + 1),
++                    (reached > 0).then_some(reached)
++                );
++                assert_eq!(count.is_empty(), reached == 0);
++            }
++            let (placements, stack_log, lanes) = stacked_placements(log_memory as usize, log_bytecode, &heights);
++            let (placements_source, stack_log_source, lanes_source) =
++                stacked_placements_source(log_memory as usize, log_bytecode, &heights);
++            assert_eq!(places(&placements), places(&placements_source));
++            assert_eq!((stack_log, lanes), (stack_log_source, lanes_source));
++            assert_eq!(placed_at(7, Some(9)).map(|p| (p.variables, p.index)), Some((7, 9)));
++            assert!(placed_at(7, None).is_none());
++        }
++        let limit = 1 << MAX_TABLE_LOG;
++        let mut cases: Vec<Vec<u64>> = vec![vec![], vec![0; N_TABLES], vec![limit; N_TABLES]];
++        for at in 0..N_TABLES {
++            let mut rows = vec![3; N_TABLES];
++            rows[at] = limit + 1;
++            cases.push(rows);
++        }
++        for (case, rows) in cases.iter().enumerate() {
++            assert_eq!(rows_fit(rows), rows.iter().all(|&rows| rows <= 1 << MAX_TABLE_LOG));
++            assert_eq!(rows_fit(rows), case < 3);
++        }
++    }
++
++    /// `build_layout` against the source's, on programs of several sizes: every field of the layout at every shape,
++    /// and each announced size out of its range, where both reject.
++    #[test]
++    fn build_layout_by_index_matches_the_source() {
++        use crate::field::xorshift;
++        let mut next = xorshift(0xD1B5_4A32_D192_ED03);
++        for (log_memory, log_bytecode, table_rows) in shapes() {
++            let n = 1 << log_bytecode;
++            let mut stacked_bytecode = vec![0u64; n << BUS_BITS];
++            stacked_bytecode[3 * n..4 * n].fill(1 << OP_XOR);
++            stacked_bytecode[4 * n..7 * n].fill_with(&mut next);
++            let bytecode = Bytecode::new(&stacked_bytecode).expect("a program");
++            let layout = build_layout(&bytecode, log_memory, &table_rows).expect("a layout");
++            let source = build_layout_source(&bytecode, log_memory, &table_rows).expect("a layout");
++            assert_eq!(
++                (
++                    layout.log_memory,
++                    layout.log_bytecode,
++                    layout.stack_log,
++                    layout.stack_lanes
++                ),
++                (
++                    source.log_memory,
++                    source.log_bytecode,
++                    source.stack_log,
++                    source.stack_lanes
++                )
++            );
++            assert!(std::ptr::eq(layout.bytecode, source.bytecode));
++            assert_eq!(layout.table_log_heights, source.table_log_heights);
++            assert_eq!(
++                (layout.keccak.log_steps, layout.keccak.depth),
++                (source.keccak.log_steps, source.keccak.depth)
++            );
++            assert_eq!(places(&layout.placements), places(&source.placements));
++            assert_eq!(layout.placements.len(), N_COLUMNS);
++            // q_keccak's slots, which the stack carries no block for, are placed within q_keccak's.
++            let base = GLOBAL_COLUMN_BASES[OP_KECCAK];
++            assert!(layout.placements[base + KECCAK_IN].is_some());
++            assert!(layout.placements[base + KECCAK_OUT].is_none());
++            same_blocks(&layout.push, &source.push);
++            same_blocks(&layout.pull, &source.pull);
++            same_blocks(&layout.count, &source.count);
++            assert_eq!(layout.tables.len(), source.tables.len());
++            for (table, table_source) in layout.tables.iter().zip(&source.tables) {
++                assert_eq!(
++                    (table.opcode, &table.columns, &table.padding),
++                    (table_source.opcode, &table_source.columns, &table_source.padding)
++                );
++            }
++
++            let big = 1 << MAX_TABLE_LOG;
++            let mut one_too_big = table_rows;
++            one_too_big[N_TABLES - 1] = big + 1;
++            let breaches: [(u64, [u64; N_TABLES]); 4] = [
++                (MIN_LOG_MEMORY as u64 - 1, table_rows),
++                (MAX_LOG_MEMORY as u64 + 1, table_rows),
++                (log_memory, [big + 1; N_TABLES]),
++                (log_memory, one_too_big),
++            ];
++            for (log_memory, table_rows) in breaches {
++                let error = build_layout(&bytecode, log_memory, &table_rows).err();
++                assert_eq!(error, Some(VerifierError::AnnouncedTableSizes));
++                assert_eq!(error, build_layout_source(&bytecode, log_memory, &table_rows).err());
++            }
++        }
++    }
++
+     /// The columns and widths written as numbers against the source's lookups by name.
+     #[test]
+     fn column_numbers_match_the_names() {

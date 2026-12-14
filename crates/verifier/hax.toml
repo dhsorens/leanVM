@@ -21,10 +21,13 @@ opaque = [
   "crate::layout::flushes_keccak",
   "crate::layout::flushes_set",
   "crate::layout::tables",
+  "crate::layout::keccak_cell_lanes",  # an array's `into_iter` as an iterator
+  "crate::layout::_::memory_if_any",  # Lean: application type mismatch
+  "crate::layout::column_kappa_sources",  # Lean: application type mismatch
+  "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
 
   # Aeneas internal errors, each still to be reduced to a reportable case.
   "crate::da::encode",
-  "crate::layout::build_layout",  # layout.rs:536
   "crate::layout::keccak_columns",  # layout.rs:440
 
   # Rejected by Aeneas: each still to be patched or reduced to a reportable case.
@@ -36,9 +39,6 @@ opaque = [
 
   # Translated by Aeneas, but they use a standard-library item that neither the hax Lean library
   # nor CoreModelsExt models yet: modelling it takes the item off this list.
-  "crate::layout::column_kappas",  # `Vec::extend`
-  "crate::layout::keccak_cell_lanes",  # an array's `into_iter` as an iterator
-  "crate::layout::stack",  # collecting into a `BTreeMap`
   "crate::da::digest",  # an array `map` with a fn item as its closure
   "crate::wire::_::to_bytes",  # `Vec::extend`
   "crate::wire::write_u32",  # `Vec::extend`
@@ -48,13 +48,7 @@ opaque = [
 
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
-  "crate::layout::table_bus_blocks",  # Aeneas: internal error, please file an issue
-  "crate::layout::stacked_blocks",  # Aeneas: internal error: please file an issue
   "crate::layout::_::terms",  # Aeneas: can't end abstraction 7 as it is set as non-endable
-  "crate::layout::_::memory_if_any",  # Lean: application type mismatch: the argument
-  "crate::layout::block_kappa_sources",  # Lean: unknown identifier `core.iter.sources.repeat_n.repeat_n`
-  "crate::layout::column_kappa_sources",  # Lean: application type mismatch: the argument
-  "crate::layout::stacked_placements",  # Lean: unknown constant `alloc.collections.btree.map.btreemap.get`
 ]
 exclude = [
   # Derived `Clone` of a container of tuples: Aeneas's builtin `Clone` does not match the hax
