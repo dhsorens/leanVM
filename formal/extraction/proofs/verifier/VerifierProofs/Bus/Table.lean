@@ -487,10 +487,9 @@ theorem read_table_rows_loop_spec (roots : List (Digest256 × Nat × Nat × Nat)
     obtain ⟨tp, htp, htpv⟩ := Library.to_vec field.E.Insts.CoreCloneClone Multilinear.E.clone_eq s
     obtain ⟨t0, ht0, ht0g⟩ := Library.slice_index ts i (by simp only [Slice.length]; omega)
     obtain ⟨T, hT, hrep⟩ := forall₂_at ht ht0g
+    obtain ⟨w, hw, hwidth⟩ := hrep.width
     obtain ⟨r, t2, hr, hwf2, hc2, hg2, hagree⟩ :=
-      Transcript.next_scalars_spec roots t (Slice.len t0.columns) hwf hg
-    have hwidth : (Slice.len t0.columns).val = T.width := by
-      rw [← hrep.width]; simp [Slice.length]
+      Transcript.next_scalars_spec roots t w hwf hg
     rw [hwidth] at hagree
     have hdrop : (Ts.zip (heights.val.map (·.val))).drop i.val =
         (T, hgt.val) :: (Ts.zip (heights.val.map (·.val))).drop i'.val := by
@@ -515,7 +514,7 @@ theorem read_table_rows_loop_spec (roots : List (Digest256 × Nat × Nat × Nat)
         unfold bus.read_table_rows_loop.body
         exact (bind_of_eq hnext _).trans ((bind_of_eq hhgt _).trans ((bind_of_eq hs _).trans
           ((bind_of_eq htp _).trans ((bind_of_eq ht0 _).trans
-          ((bind_of_eq (Library.vec_len t0.columns) _).trans ((bind_of_eq hr _).trans
+          ((bind_of_eq hw _).trans ((bind_of_eq hr _).trans
           ((bind_of_eq (Multilinear.branch_ok val) _).trans ((bind_of_eq hpush _).trans rfl))))))))
       refine ⟨r', t', ?_, hwf', hc'.trans hc2, hg', ?_⟩
       · unfold bus.read_table_rows_loop at hloop ⊢
@@ -538,7 +537,7 @@ theorem read_table_rows_loop_spec (roots : List (Digest256 × Nat × Nat × Nat)
         unfold bus.read_table_rows_loop.body
         exact (bind_of_eq hnext _).trans ((bind_of_eq hhgt _).trans ((bind_of_eq hs _).trans
           ((bind_of_eq htp _).trans ((bind_of_eq ht0 _).trans
-          ((bind_of_eq (Library.vec_len t0.columns) _).trans ((bind_of_eq hr _).trans
+          ((bind_of_eq hw _).trans ((bind_of_eq hr _).trans
           ((bind_of_eq (Multilinear.branch_err err) _).trans
           ((bind_of_eq (Multilinear.from_residual_err _ err) _).trans rfl))))))))
       refine ⟨.Err err, t2, ?_, hwf2, hc2, hg2, ?_⟩

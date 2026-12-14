@@ -67,7 +67,7 @@ structure FormOps : Prop where
 `Table::n_constraints` (opaque in the extraction) and `Table::constraints` (which calls the opaque
 `jump_constraints`) return the statement's. -/
 structure TableRep (t : layout.Table) (T : Table) : Prop where
-  width : t.columns.length = T.width
+  width : ∃ w, layout.Table.width t = ok w ∧ w.val = T.width
   padding : t.padding.val.map toE = T.padding
   n_constraints : ∃ n, layout.Table.n_constraints t = ok n ∧ n.val = T.nConstraints
   constraints : ∀ evaluations : Slice field.E, evaluations.length = T.width →
