@@ -46,6 +46,30 @@ def core.slice.Slice.first_chunk {T : Type} (N : Std.Usize) (self : Slice T) :
     ok (.Some (Std.Array.make N (self.val.take N.val) (by simp [h])))
   else ok .None
 
+/-- `<[T]>::as_chunks::<N>`: the slice's whole chunks of `N` elements, in order, and the
+elements left over, fewer than `N`. Panics when `N` is zero. -/
+def core.slice.Slice.as_chunks {T : Type} (N : Std.Usize) (self : Slice T) :
+    RustM (Slice (Std.Array T N) × Slice T) :=
+  if N.val = 0 then fail .panic
+  else
+    let count := self.val.length / N.val
+    let chunks : List (Std.Array T N) := (List.finRange count).map fun i =>
+      Std.Array.make N ((self.val.drop (i.val * N.val)).take N.val) (by
+        have := Nat.mul_le_of_le_div N.val (i.val + 1) self.val.length i.isLt
+        simp only [List.length_take, List.length_drop]
+        rw [Nat.add_mul] at this
+        omega)
+    have hchunks : chunks.length ≤ Usize.max := by
+      have := Nat.div_le_self self.val.length N.val
+      have := self.property
+      simp only [chunks, List.length_map, List.length_finRange]
+      omega
+    have hrest : (self.val.drop (count * N.val)).length ≤ Usize.max := by
+      have := self.property
+      simp only [List.length_drop]
+      omega
+    ok (Slice.from chunks hchunks, Slice.from (self.val.drop (count * N.val)) hrest)
+
 /-- `<[T]>::sort_unstable`: the slice sorted ascending by `Ord::cmp`. -/
 opaque core.slice.Slice.sort_unstable {T : Type} (OrdInst : core.cmp.Ord T) :
     Slice T → RustM (Slice T)

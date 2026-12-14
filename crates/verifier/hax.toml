@@ -32,9 +32,6 @@ opaque = [
   "crate::layout::TABLE_WIDTHS",
   "crate::layout::tables",
 
-  # An index into a constant table of tables (whir.rs:51), which Aeneas does not translate.
-  "crate::whir::derive_config",
-
   # Aeneas internal errors, each still to be reduced to a reportable case.
   "crate::walk",  # lib.rs:328
   "crate::verify_keccak_batch",  # lib.rs:224
@@ -49,9 +46,6 @@ opaque = [
   # Rejected by Aeneas: each still to be patched or reduced to a reportable case.
   "crate::bytecode::is_valid_encoding_of_a_leanisa_program",  # `find` in a closure: internal error
   "crate::da::membership_challenge",  # a closure returning an `Option`: internal error
-  "crate::whir::novel_basis",  # a `break` out of a loop that extends its own vector: internal error
-  "crate::whir::induced_weight",  # nested zips over a vector built in the loop: internal error
-  "crate::whir::whir_queries",  # an index into a constant table of tables, as `derive_config`
   "crate::wire::read_phase",  # a return inside nested loops
   "crate::wire::write_phase",  # "no bottoms in the value"
   "crate::wire::_::from_bytes",  # a borrow loop Aeneas cannot end
@@ -63,8 +57,6 @@ opaque = [
   "crate::layout::keccak_cell_lanes",  # an array's `into_iter` as an iterator
   "crate::layout::stack",  # collecting into a `BTreeMap`
   "crate::da::digest",  # an array `map` with a fn item as its closure
-  "crate::whir::ext_row",  # `as_chunks`
-  "crate::whir::novel_eval",  # a `Vec`'s `into_iter` with its allocator
   "crate::wire::_::to_bytes",  # `Vec::extend`
   "crate::wire::write_u32",  # `Vec::extend`
   "crate::wire::_::hash",  # `as_array`

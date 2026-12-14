@@ -1,0 +1,243 @@
+Gap: the WHIR helpers: `WHIR_QUERIES`, a constant table of `&[usize]` slices that `whir_queries` reads with `get(..)?.get(..).copied()`, `novel_basis`' `break` out of a loop that extends its own vector, `novel_eval`'s `zip` with a `Vec` by value and `sum`, and `induced_weight`'s nested zips - Aeneas does not translate the table (a constant holding references to other constants) nor the index into it, hits an internal error on `novel_basis` and on `induced_weight`, and Lean has no `IntoIterator` for the `Vec` with its allocator nor the excluded `Sum`
+`WHIR_QUERIES` and `whir_queries`: the table is a `static` of arrays, each shape's counts padded
+with zeros to `MAX_LEVELS`, the longest row. No count is zero, so the counts of a shape are the
+entries before the first zero, or all of them: `whir_queries` counts those and returns that prefix
+of the row, the slice the source's table held. Outside the table it returns `None`, as the two
+`get`s did; the subtractions are the source's. `derive_config` is untouched.
+`novel_basis`: the loop goes on while a value is left and the basis is shorter than `count`, which
+is the `break`; a round pushes `basis[c] * what[i]` for every `c` below the length the basis had
+when the round began (a range is evaluated once), the row `doubled` held.
+`novel_eval`: a sum, from zero, of `coefficients[c] * basis[c]`; `novel_basis` returns exactly
+`coefficients.len()` values, so the zip ran that far, and `Sum for E` is that fold.
+`induced_weight`: both zips go by index, up to the shorter length, as a zip does.
+`ext_row` is untouched: `as_chunks` is modelled in `CoreModelsExt`.
+Tests, added here, each against the source's code copied into the test module
+(`WHIR_QUERIES_SOURCE`, `whir_queries_source`, `novel_basis_source`, `novel_eval_source`,
+`induced_weight_source`): whir::tests::whir_queries_from_the_padded_table_match_the_source (every
+admitted shape, and sizes and rates below and above them);
+whir::tests::novel_basis_and_eval_by_index_match_the_source (every count a point's values reach,
+from none, with values to spare); whir::tests::induced_weight_by_index_matches_the_zips (no query
+and several, queries and weights of unequal lengths, points shorter and longer than the
+subspace's values).
+mutation: `whir_queries` reading one level less than the row holds -> its test fails, NOT caught
+by the real-proof suite (`-p stable_lean_vm_core --test verifiers`), which opens no stack of the
+largest shapes; `novel_basis`' round from index 1 -> its test fails, and the real-proof suite;
+`novel_eval` without its first term -> its test fails, and the real-proof suite; `induced_weight`
+without its point's first coordinate -> its test fails, and the real-proof suite;
+`induced_weight` over every weight rather than the shorter length -> its test fails, NOT caught by
+the real-proof suite, where the two lengths are equal.
+
+diff --git a/crates/verifier/src/whir.rs b/crates/verifier/src/whir.rs
+index e3bff21205..577dc21ad5 100644
+--- a/crates/verifier/src/whir.rs
++++ b/crates/verifier/src/whir.rs
+@@ -32,12 +32,16 @@ pub const _ASSERT_B0D94317: () = assert!(RS_DOMAIN_SUBSEQUENT_REDUCTION_FACTOR <
+ // (`aggregation`'s placeholder emitter re-checks this per derived candidate).
+ pub const _ASSERT_03CD32CF: () = assert!(RESIDUAL_MAX_LOG <= INITIAL_FOLDING_FACTOR);
+ 
++/// The most levels an opening has, the length of a row of [`WHIR_QUERIES`].
++const MAX_LEVELS: usize = 6;
++
++/// Each shape's query counts, a level each, then zeros: no level takes no query.
+ #[rustfmt::skip]
+-const WHIR_QUERIES: [[&[usize]; MAX_STACKED_LOG - MIN_STACKED_LOG + 1]; MAX_LOG_INV_RATE - MIN_LOG_INV_RATE + 1] = [
+-    [&[223,56,30], &[223,56,31], &[223,56,32], &[223,56,32], &[223,56,32,22], &[223,56,32,22], &[224,56,32,23], &[224,56,32,23], &[224,56,32,23,17], &[224,56,32,23,17], &[224,56,32,23,18], &[225,56,32,23,18], &[225,56,32,23,18,14], &[225,56,32,23,18,14], &[226,56,32,23,18,14]],
+-    [&[112,45,27], &[112,45,28], &[112,45,28], &[112,45,28], &[112,45,28,20], &[112,45,28,20], &[112,45,28,21], &[112,45,28,21], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16,13], &[113,45,28,21,16,14], &[113,45,28,21,17,14]],
+-    [&[75,37,24], &[75,37,25], &[75,38,25], &[75,38,25], &[75,38,25,18], &[75,38,25,19], &[75,38,25,19], &[75,38,25,19], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15,13], &[75,38,25,19,15,13], &[75,38,25,19,16,13]],
+-    [&[56,32,22], &[56,32,22], &[56,32,23], &[56,32,23], &[56,32,23,17], &[56,32,23,17], &[56,32,23,18], &[56,32,23,18], &[56,32,23,18,14], &[56,32,23,18,14], &[56,32,23,18,14], &[56,32,23,18,15], &[56,32,23,18,15,12], &[57,32,23,18,15,12], &[57,33,23,18,15,12]],
++static WHIR_QUERIES: [[[usize; MAX_LEVELS]; MAX_STACKED_LOG - MIN_STACKED_LOG + 1]; MAX_LOG_INV_RATE - MIN_LOG_INV_RATE + 1] = [
++    [[223,56,30,0,0,0], [223,56,31,0,0,0], [223,56,32,0,0,0], [223,56,32,0,0,0], [223,56,32,22,0,0], [223,56,32,22,0,0], [224,56,32,23,0,0], [224,56,32,23,0,0], [224,56,32,23,17,0], [224,56,32,23,17,0], [224,56,32,23,18,0], [225,56,32,23,18,0], [225,56,32,23,18,14], [225,56,32,23,18,14], [226,56,32,23,18,14]],
++    [[112,45,27,0,0,0], [112,45,28,0,0,0], [112,45,28,0,0,0], [112,45,28,0,0,0], [112,45,28,20,0,0], [112,45,28,20,0,0], [112,45,28,21,0,0], [112,45,28,21,0,0], [112,45,28,21,16,0], [112,45,28,21,16,0], [112,45,28,21,16,0], [112,45,28,21,16,0], [112,45,28,21,16,13], [113,45,28,21,16,14], [113,45,28,21,17,14]],
++    [[75,37,24,0,0,0], [75,37,25,0,0,0], [75,38,25,0,0,0], [75,38,25,0,0,0], [75,38,25,18,0,0], [75,38,25,19,0,0], [75,38,25,19,0,0], [75,38,25,19,0,0], [75,38,25,19,15,0], [75,38,25,19,15,0], [75,38,25,19,15,0], [75,38,25,19,15,0], [75,38,25,19,15,13], [75,38,25,19,15,13], [75,38,25,19,16,13]],
++    [[56,32,22,0,0,0], [56,32,22,0,0,0], [56,32,23,0,0,0], [56,32,23,0,0,0], [56,32,23,17,0,0], [56,32,23,17,0,0], [56,32,23,18,0,0], [56,32,23,18,0,0], [56,32,23,18,14,0], [56,32,23,18,14,0], [56,32,23,18,14,0], [56,32,23,18,15,0], [56,32,23,18,15,12], [57,32,23,18,15,12], [57,33,23,18,15,12]],
+ ];
+ 
+ pub struct WhirConfig {
+@@ -49,10 +53,17 @@ pub struct WhirConfig {
+ /// The tabulated query counts at stacked size `log_n` and rate, `None` outside the admitted shapes.
+ #[doc(hidden)]
+ pub fn whir_queries(log_n: usize, log_inv_rate: usize) -> Option<&'static [usize]> {
+-    WHIR_QUERIES
+-        .get(log_inv_rate.checked_sub(MIN_LOG_INV_RATE)?)?
+-        .get(log_n.checked_sub(MIN_STACKED_LOG)?)
+-        .copied()
++    let rate = log_inv_rate.checked_sub(MIN_LOG_INV_RATE)?;
++    let size = log_n.checked_sub(MIN_STACKED_LOG)?;
++    if rate >= WHIR_QUERIES.len() || size >= WHIR_QUERIES[rate].len() {
++        return None;
++    }
++    let row: &'static [usize; MAX_LEVELS] = &WHIR_QUERIES[rate][size];
++    let mut levels = 0;
++    while levels < MAX_LEVELS && row[levels] != 0 {
++        levels += 1;
++    }
++    Some(&row[..levels])
+ }
+ 
+ /// The opening shape at this size and rate: the ladder geometry, then the tabulated query counts.
+@@ -149,12 +160,12 @@ impl Subspace {
+ /// `X_c(x) = prod_{i: c_i = 1} What_i(x)` for every `c < count`, from `What_i(x)` (Annex D's novel basis).
+ fn novel_basis(what: &[K], count: usize) -> Vec<K> {
+     let mut basis = vec![K::ONE];
+-    for &value in what {
+-        if basis.len() >= count {
+-            break;
++    let mut i = 0;
++    while i < what.len() && basis.len() < count {
++        for c in 0..basis.len() {
++            basis.push(basis[c] * what[i]);
+         }
+-        let doubled: Vec<K> = basis.iter().map(|&b| b * value).collect();
+-        basis.extend(doubled);
++        i += 1;
+     }
+     assert!(
+         basis.len() >= count,
+@@ -167,7 +178,11 @@ fn novel_basis(what: &[K], count: usize) -> Vec<K> {
+ /// `P(x) = sum_c p_c X_c(x)`, `p` the coefficients in the novel basis.
+ fn novel_eval(coefficients: &[E], what: &[K]) -> E {
+     let basis = novel_basis(what, coefficients.len());
+-    coefficients.iter().zip(basis).map(|(&p, b)| p * b).sum()
++    let mut sum = E::ZERO;
++    for c in 0..coefficients.len() {
++        sum += coefficients[c] * basis[c];
++    }
++    sum
+ }
+ 
+ /// One opened row, its lanes in eq_kernel order, folded round by round as the prover folds the lanes: round `j`
+@@ -190,11 +205,11 @@ fn fold_row(mut values: Vec<E>, alphas: &[E]) -> E {
+ fn induced_weight(message_log: usize, queries: &[u64], query_weights: &[E], point: &[E]) -> E {
+     let subspace = Subspace::new(message_log);
+     let mut total = E::ZERO;
+-    for (&weight, &query) in query_weights.iter().zip(queries) {
+-        let what = subspace.at(K(query));
+-        let mut product = weight;
+-        for (&challenge, &value) in point.iter().zip(&what) {
+-            product *= E::ONE + challenge * (K::ONE + value);
++    for q in 0..query_weights.len().min(queries.len()) {
++        let what = subspace.at(K(queries[q]));
++        let mut product = query_weights[q];
++        for k in 0..point.len().min(what.len()) {
++            product *= E::ONE + point[k] * (K::ONE + what[k]);
+         }
+         total += product;
+     }
+@@ -385,4 +400,117 @@ mod tests {
+             assert_eq!(fold_row(row, &alphas), novel_eval(&lanes[0], &subspace.at(x)));
+         }
+     }
++
++    /// The table of query counts as the source has it: each shape's counts, a slice as long as its levels.
++    #[rustfmt::skip]
++    const WHIR_QUERIES_SOURCE: [[&[usize]; MAX_STACKED_LOG - MIN_STACKED_LOG + 1]; MAX_LOG_INV_RATE - MIN_LOG_INV_RATE + 1] = [
++        [&[223,56,30], &[223,56,31], &[223,56,32], &[223,56,32], &[223,56,32,22], &[223,56,32,22], &[224,56,32,23], &[224,56,32,23], &[224,56,32,23,17], &[224,56,32,23,17], &[224,56,32,23,18], &[225,56,32,23,18], &[225,56,32,23,18,14], &[225,56,32,23,18,14], &[226,56,32,23,18,14]],
++        [&[112,45,27], &[112,45,28], &[112,45,28], &[112,45,28], &[112,45,28,20], &[112,45,28,20], &[112,45,28,21], &[112,45,28,21], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16], &[112,45,28,21,16,13], &[113,45,28,21,16,14], &[113,45,28,21,17,14]],
++        [&[75,37,24], &[75,37,25], &[75,38,25], &[75,38,25], &[75,38,25,18], &[75,38,25,19], &[75,38,25,19], &[75,38,25,19], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15], &[75,38,25,19,15,13], &[75,38,25,19,15,13], &[75,38,25,19,16,13]],
++        [&[56,32,22], &[56,32,22], &[56,32,23], &[56,32,23], &[56,32,23,17], &[56,32,23,17], &[56,32,23,18], &[56,32,23,18], &[56,32,23,18,14], &[56,32,23,18,14], &[56,32,23,18,14], &[56,32,23,18,15], &[56,32,23,18,15,12], &[57,32,23,18,15,12], &[57,33,23,18,15,12]],
++    ];
++
++    /// `whir_queries` as the source has it.
++    fn whir_queries_source(log_n: usize, log_inv_rate: usize) -> Option<&'static [usize]> {
++        WHIR_QUERIES_SOURCE
++            .get(log_inv_rate.checked_sub(MIN_LOG_INV_RATE)?)?
++            .get(log_n.checked_sub(MIN_STACKED_LOG)?)
++            .copied()
++    }
++
++    /// The padded table read up to its first zero against the source's table of slices: every admitted shape, and
++    /// sizes and rates below and above them.
++    #[test]
++    fn whir_queries_from_the_padded_table_match_the_source() {
++        for log_inv_rate in 0..MAX_LOG_INV_RATE + 3 {
++            for log_n in 0..MAX_STACKED_LOG + 3 {
++                assert_eq!(
++                    whir_queries(log_n, log_inv_rate),
++                    whir_queries_source(log_n, log_inv_rate),
++                    "{log_n} {log_inv_rate}"
++                );
++            }
++        }
++        assert!(whir_queries(MIN_STACKED_LOG, MIN_LOG_INV_RATE).is_some());
++        assert!(whir_queries(MAX_STACKED_LOG, MAX_LOG_INV_RATE).is_some_and(|row| row.len() == MAX_LEVELS));
++    }
++
++    /// `novel_basis` as the source has it.
++    fn novel_basis_source(what: &[K], count: usize) -> Vec<K> {
++        let mut basis = vec![K::ONE];
++        for &value in what {
++            if basis.len() >= count {
++                break;
++            }
++            let doubled: Vec<K> = basis.iter().map(|&b| b * value).collect();
++            basis.extend(doubled);
++        }
++        assert!(
++            basis.len() >= count,
++            "the novel basis needs What_i for every bit of its indices"
++        );
++        basis.truncate(count);
++        basis
++    }
++
++    /// `novel_eval` as the source has it.
++    fn novel_eval_source(coefficients: &[E], what: &[K]) -> E {
++        let basis = novel_basis_source(what, coefficients.len());
++        coefficients.iter().zip(basis).map(|(&p, b)| p * b).sum()
++    }
++
++    /// The basis and the evaluation by index against the source's: every count a point's values reach, from none,
++    /// whether or not it is a power of two, and with values to spare.
++    #[test]
++    fn novel_basis_and_eval_by_index_match_the_source() {
++        let mut next = random_e(0x9E37_79B9_7F4A_7C15);
++        for length in 0..6 {
++            let what: Vec<K> = (0..length).map(|_| K(next().c0)).collect();
++            for count in 0..(1 << length) + 1 {
++                assert_eq!(novel_basis(&what, count), novel_basis_source(&what, count), "{length} {count}");
++                let coefficients: Vec<E> = (0..count).map(|_| next()).collect();
++                assert_eq!(
++                    novel_eval(&coefficients, &what),
++                    novel_eval_source(&coefficients, &what),
++                    "{length} {count}"
++                );
++            }
++        }
++    }
++
++    /// `induced_weight` as the source has it.
++    fn induced_weight_source(message_log: usize, queries: &[u64], query_weights: &[E], point: &[E]) -> E {
++        let subspace = Subspace::new(message_log);
++        let mut total = E::ZERO;
++        for (&weight, &query) in query_weights.iter().zip(queries) {
++            let what = subspace.at(K(query));
++            let mut product = weight;
++            for (&challenge, &value) in point.iter().zip(&what) {
++                product *= E::ONE + challenge * (K::ONE + value);
++            }
++            total += product;
++        }
++        total
++    }
++
++    /// The weight by index against the source's zips: no query and several, more queries than weights and fewer, and
++    /// points shorter than the subspace's values, as long, and longer.
++    #[test]
++    fn induced_weight_by_index_matches_the_zips() {
++        let mut next = random_e(0xD1B5_4A32_D192_ED03);
++        for message_log in 0..5 {
++            for (n_queries, n_weights) in [(0, 0), (1, 1), (4, 4), (5, 3), (2, 6), (0, 2)] {
++                let queries: Vec<u64> = (0..n_queries).map(|_| next().c0).collect();
++                let weights: Vec<E> = (0..n_weights).map(|_| next()).collect();
++                for length in [0, message_log, message_log + 1, message_log + 3] {
++                    let point: Vec<E> = (0..length).map(|_| next()).collect();
++                    assert_eq!(
++                        induced_weight(message_log, &queries, &weights, &point),
++                        induced_weight_source(message_log, &queries, &weights, &point),
++                        "{message_log} {n_queries} {n_weights} {length}"
++                    );
++                }
++            }
++        }
++    }
+ }
