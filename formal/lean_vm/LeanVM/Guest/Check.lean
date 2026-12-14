@@ -23,7 +23,7 @@ valuation the soundness proof uses reads every value from its cell.
 
 * An atom (`atomOk`) must be implied by atoms in the book: a `SET` of its constant, an `XOR` of
   its three cells in any order (characteristic two), a `MUL`, a `DEREF`, the three instructions of
-  a range check, a `JUMP` reading the two words of an `assert_in_k`, a `KECCAK` (its thirteen
+  a range check, a `JUMP` reading the two words of an `assert_in_k`, a `KECCAK` (its seventeen
   read and thirteen written cells, filed under its first written cell), copies and
   `assert ==` by sharing a cell or by a copy fact, and `addr` by the product of a cell holding the
   frame pointer and a known power of `g`. The walk passes items into the book until the atom is
@@ -171,7 +171,7 @@ abbrev Book := Trie (List Exec.Atom)
 def keys : Exec.Atom → List ℕ
   | .instr _ (.xor _ _ c) => [c]
   | .instr _ (.mul _ _ c) => [c]
-  | .instr _ (.set o _ _) => [o]
+  | .instr _ (.set o _ _ _) => [o]
   | .instr _ (.deref _ _ o3 .cell) => [o3]
   | .instr _ (.deref o1 _ _ .fp) => [o1]
   | .instr _ (.keccak _ _ _ _ _ _ _ out _ _ _) => [out]
@@ -211,16 +211,17 @@ section Atoms
 variable (F : Exec.Facts) (B : Book) (ψ : Trie Sym)
 
 /-- The bits of a limb. -/
-def limbNat (x : E) (i : Fin 2) : ℕ := (x.limb i).toBitVec.toNat
+def limbNat (x : E) (i : Fin 3) : ℕ := (x.limb i).toBitVec.toNat
 
-/-- `fp[c]` is the word of limbs `l0, l1`, by a `SET`. -/
-noncomputable def setImm (c l0 l1 : ℕ) : Bool :=
+/-- `fp[c]` is the word of limbs `l0, l1, l2`, by a `SET`. -/
+noncomputable def setImm (c l0 l1 l2 : ℕ) : Bool :=
   (look B c).any fun a ↦ match a with
-    | .instr _ (.set o k0 k1) => o == c && l0 == k0 && l1 == k1
+    | .instr _ (.set o k0 k1 k2) => o == c && l0 == k0 && l1 == k1 && l2 == k2
     | _ => false
 
 /-- `fp[c]` is the constant `x`, by a `SET` of its limbs. -/
-noncomputable def setIs (c : ℕ) (x : E) : Bool := setImm B c (limbNat x 0) (limbNat x 1)
+noncomputable def setIs (c : ℕ) (x : E) : Bool :=
+  setImm B c (limbNat x 0) (limbNat x 1) (limbNat x 2)
 
 /-- `(x, y, z)` is a permutation of `(p, q, r)`. -/
 def perm3 (x y z p q r : ℕ) : Bool :=
@@ -258,12 +259,12 @@ noncomputable def loadOk (d p off : ℕ) : Bool :=
 
 /-- The `!=` gadget: `fp[p] = fp[x] · fp[i]` and `fp[p] = 1` (its limbs, since a module's
 kernel does not reduce `1 : E`). -/
-noncomputable def neOk (x i p : ℕ) : Bool := mulOk B p x i && setImm B p 1 0
+noncomputable def neOk (x i p : ℕ) : Bool := mulOk B p x i && setImm B p 1 0 0
 
 /-- `fp[p] = fp[q]`: one cell, or two cells `SET` to one immediate. -/
 noncomputable def setSame (p q : ℕ) : Bool :=
   p == q || (look B p).any fun a ↦ match a with
-    | .instr _ (.set o k0 k1) => o == p && setImm B q k0 k1
+    | .instr _ (.set o k0 k1 k2) => o == p && setImm B q k0 k1 k2
     | _ => false
 
 /-- `fp[a] = fp[b]` by construction: `sameOk`, `setSame`, or products `fp[x]·fp[y]`,
@@ -294,16 +295,16 @@ noncomputable def inKOk (a b : ℕ) : Bool :=
     | .jump _ od of => od == a && of == b
     | _ => false
 
-/-- A `KECCAK` reading the cells `ins` in the layout `inOdd` and writing the cells `outs` in the
-layout `outOdd`: found under its first written cell, its read cells `keccakIns` and its written
-cells `keccakOuts` of its offsets, as many as its `out_cells`. -/
-noncomputable def keccakOk (ins outs : List ℕ) (inOdd outOdd : Bool) : Bool :=
+/-- A `KECCAK` with the flags `flags` reading the cells `ins` and writing its output run `outs`
+(`Emit.keccakCount flags` cells): found under its first written cell, its read cells `keccakIns` and
+its written cells `keccakOuts` of its offsets. -/
+noncomputable def keccakOk (ins outs : List ℕ) (flags : LeanVM.Semantics.KeccakFlags) : Bool :=
   match outs with
   | [] => false
   | o :: _ => (look B o).any fun x ↦ match x with
-    | .instr _ (.keccak m0 m1 m2 m3 tail b8 cap out iO oO oC) =>
-        out == o && iO == inOdd && oO == outOdd && ins == keccakIns m0 m1 m2 m3 tail b8 cap &&
-          outs == keccakOuts out oC.cellCount
+    | .instr _ (.keccak m0 m1 m2 m3 tail b8 cap out x0 x1 fl) =>
+        out == o && fl == flags && ins == keccakIns m0 m1 m2 m3 tail b8 cap x0 x1 &&
+          outs == keccakOuts out (Core.keccakOutCount flags)
     | _ => false
 
 /-- `fp[x]` holds the frame pointer through a hinted cell: `DEREF *(fp[h]) = fp` and
@@ -326,7 +327,7 @@ noncomputable def gpAt (y : ℕ) : Option ℕ :=
   match ψ.get y with
   | some (.gp e) => some e
   | _ => ((look B y).findSome? fun a ↦ match a with
-      | .instr _ (.set o k0 0) => bif o == y then F.pows.find k0 else none
+      | .instr _ (.set o k0 0 0) => bif o == y then F.pows.find k0 else none
       | _ => none)
 
 /-- `fp[x] = fp · g^e` through at most `n` products by known powers of `g` from a cell `fpgAt`
@@ -370,7 +371,7 @@ noncomputable def atomOk (loc : Trie ℕ) : Core.Atom → Bool
   | .rangeCheck x y t1 t2 k =>
       rangeOk B (cellOf loc x) (cellOf loc y) (cellOf loc t1) (cellOf loc t2) (cellOf loc k)
   | .assertInK a b => inKOk B (cellOf loc a) (cellOf loc b)
-  | .keccak ins outs inOdd outOdd => keccakOk B (cellsOf loc ins) (cellsOf loc outs) inOdd outOdd
+  | .keccak ins outs flags => keccakOk B (cellsOf loc ins) (cellsOf loc outs) flags
   | .frameAddr p run => addrOk F B ψ loc (cellOf loc p) run
   | .hint _ => true
   | .touch t p => loadOk B (cellOf loc t) (cellOf loc p) 0
@@ -392,7 +393,7 @@ inductive LAtom where
   | ne (x i p : ℕ)
   | range (x y t1 t2 k : ℕ)
   | inK (a b : ℕ)
-  | keccak (ins outs : List ℕ) (inOdd outOdd : Bool)
+  | keccak (ins outs : List ℕ) (flags : LeanVM.Semantics.KeccakFlags)
   | addr (p : ℕ) (run : List ℕ)
   | none
 
@@ -408,7 +409,7 @@ noncomputable def locate (loc : Trie ℕ) : Core.Atom → LAtom
   | .rangeCheck x y t1 t2 k =>
       .range (cellOf loc x) (cellOf loc y) (cellOf loc t1) (cellOf loc t2) (cellOf loc k)
   | .assertInK a b => .inK (cellOf loc a) (cellOf loc b)
-  | .keccak ins outs inOdd outOdd => .keccak (cellsOf loc ins) (cellsOf loc outs) inOdd outOdd
+  | .keccak ins outs flags => .keccak (cellsOf loc ins) (cellsOf loc outs) flags
   | .frameAddr p run => .addr (cellOf loc p) (cellsOf loc run)
   | .hint _ => .none
   | .touch t p => .load (cellOf loc t) (cellOf loc p) 0
@@ -436,8 +437,8 @@ def LAtom.seq {β : Type} (a : LAtom) (k : LAtom → β) : β :=
       k (.range (listElementOrDefault l 0 0) (listElementOrDefault l 1 0) (listElementOrDefault l 2
           0) (listElementOrDefault l 3 0) (listElementOrDefault l 4 0))
   | .inK a b => natSeq a fun a ↦ natSeq b fun b ↦ k (.inK a b)
-  | .keccak ins outs inOdd outOdd =>
-      natsSeq ins fun ins ↦ natsSeq outs fun outs ↦ k (.keccak ins outs inOdd outOdd)
+  | .keccak ins outs flags =>
+      natsSeq ins fun ins ↦ natsSeq outs fun outs ↦ k (.keccak ins outs flags)
   | .addr p run => natSeq p fun p ↦ natsSeq run fun run ↦ k (.addr p run)
   | .none => k .none
 
@@ -471,7 +472,7 @@ noncomputable def atomOkL : LAtom → Bool
   | .ne x i p => neOk B x i p
   | .range x y t1 t2 k => rangeOk B x y t1 t2 k
   | .inK a b => inKOk B a b
-  | .keccak ins outs inOdd outOdd => keccakOk B ins outs inOdd outOdd
+  | .keccak ins outs flags => keccakOk B ins outs flags
   | .addr p run => addrOkC F B ψ p run
   | .none => true
 
@@ -737,7 +738,7 @@ variable (B : Book)
 /-- `fp[q] = 1 + g^k`, by a `SET`: `k`. -/
 noncomputable def selConst (q : ℕ) : Option ℕ :=
   (look B q).findSome? fun a ↦ match a with
-    | .instr _ (.set o k0 k1) => optIf (o == q && k1 == 0) (onePlusPow k0)
+    | .instr _ (.set o k0 k1 k2) => optIf (o == q && k1 == 0 && k2 == 0) (onePlusPow k0)
     | _ => none
 
 /-- `fp[u] = fp[b] · (1 + g^k)` with `fp[b]·fp[b] = fp[b]`, by a `MUL`: `k`. -/
@@ -752,8 +753,8 @@ noncomputable def boolScaled (u : ℕ) : Option ℕ :=
 noncomputable def boolSel (c : ℕ) : Option ℕ :=
   (look B c).findSome? fun a ↦ match a with
     | .instr _ (.xor x y z) =>
-        optIf (z == c) ((orOpt (optIf (setImm B x 1 0) (boolScaled B y))
-          (optIf (setImm B y 1 0) (boolScaled B x))).map (· + 1))
+        optIf (z == c) ((orOpt (optIf (setImm B x 1 0 0) (boolScaled B y))
+          (optIf (setImm B y 1 0 0) (boolScaled B x))).map (· + 1))
     | _ => none
 
 /-- **A bound on a selector from booleanity**: `boolSel`, or a `MUL` of two such, `fuel` deep. -/
@@ -918,7 +919,7 @@ noncomputable def semOk (B : Book) (ne : ℕ → ℕ → Bool) (sel : Option (�
     (sems.any (fun q ↦ q.2 == s.2.map (frameCell args) &&
       (q.1 == s.1 || (Nat.ble (2 ^ 32) q.1 && impBase q.1 == s.1 && Nat.blt s.1 (2 ^ 31) &&
         Nat.blt (impPos q.1) s.2.length &&
-        setImm B (listElementOrDefault q.2 (impPos q.1) 0) (impImm q.1) 0))) ||
+        setImm B (listElementOrDefault q.2 (impPos q.1) 0) (impImm q.1) 0 0))) ||
       (s.1 == tagNe && match s.2 with
         | [a, b] => ne (frameCell args a) (frameCell args b)
         | _ => false) || selOk sel sems args s)
@@ -1389,7 +1390,7 @@ def atomVals : Core.Atom → List Core.V
   | .load d q _ => [d, q]
   | .assertNe x i q => [x, i, q]
   | .rangeCheck x y t1 t2 k => [x, y, t1, t2, k]
-  | .keccak ins outs _ _ => ins ++ outs
+  | .keccak ins outs _ => ins ++ outs
   | .frameAddr q run => q :: run
   | .hint _ => []
   | .touch t q => [t, q]

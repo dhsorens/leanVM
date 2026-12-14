@@ -8,6 +8,7 @@ module
 
 public import LeanVM.Guest.B1.Place.ArmCalls
 public import LeanVM.Guest.B1.Place.OsPlace
+public import LeanVM.Guest.B1.Place.OsMean
 public import LeanVM.Guest.B1.Whir.HelperTables
 public import LeanVM.Guest.B1.Whir.OqKey
 import LeanVM.Guest.B1.Whir.TableKeys
@@ -75,29 +76,61 @@ def isLrCall : Stmt → Bool
 def osBodyPre (c : OsCfg) : List Stmt :=
   (osLevels c 0 c.levels (osHead c).2).1 ⧺ osTlA c
 
+/-- A block's `frameAddr`s at its top level: their pointers and runs. -/
+def frAt : List Stmt → List (V × List V)
+  | [] => []
+  | .atom (.frameAddr p run) :: ss => (p, run) :: frAt ss
+  | _ :: ss => frAt ss
+
+/-- **The body's frame runs**: `3 · yrLevel` of them (level `0`'s commitment and positions, each later
+non-final level's first round, commitment and positions, the final level's first round), each `13`
+long, no value in two of them or twice in one. -/
+def FrOk (c : OsCfg) : Prop :=
+  (frAt (osBodyA c)).length = 3 * c.yrLevel ∧ (∀ q ∈ frAt (osBodyA c), q.2.length = 13) ∧
+    ((frAt (osBodyA c)).map Prod.snd).flatten.Nodup
+
+/-- No two equal numbers, by raw comparisons. -/
+def natNodupB : List ℕ → Bool
+  | [] => true
+  | x :: xs => !xs.any (Nat.beq x) && natNodupB xs
+
+theorem nodup_of_natNodupB : ∀ {l : List ℕ}, natNodupB l = true → l.Nodup
+  | [], _ => List.nodup_nil
+  | x :: xs, h => by
+    simp only [natNodupB, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false] at h
+    refine List.nodup_cons.mpr ⟨fun hx ↦ ?_, nodup_of_natNodupB h.2⟩
+    have := h.1 x hx
+    simp at this
+
+/-- `FrOk`'s facts of the frame runs `fa`, by raw comparisons of the values' indices. -/
+def frOkB (y : ℕ) (fa : List (V × List V)) : Bool :=
+  Nat.beq fa.length (3 * y) && fa.all (fun q ↦ Nat.beq q.2.length 13) &&
+    natNodupB (((fa.map Prod.snd).flatten).map V.idx)
+
+theorem frOk_of {c : OsCfg} (h : frOkB c.yrLevel (frAt (osBodyA c)) = true) : FrOk c := by
+  simp only [frOkB, Bool.and_eq_true, Nat.beq_eq, List.all_eq_true] at h
+  exact ⟨h.1.1, fun q hq ↦ h.1.2 q hq, (nodup_of_natNodupB h.2).of_map _⟩
+
 /-- **The body's decided facts**: every statement placed (a call into `level_residual` or `level_residual_slow`
 aside, which only the finish makes, and the head's of `assert_small_g_power`), the levels and the closing rounds
-placed, `fold_final_msg` named, no frame address, the final level a level. -/
+placed, `fold_final_msg` named, its frame runs (`FrOk`), the final level a level. -/
 def BodyOk (c : OsCfg) : Prop :=
   (osBodyA c).all (fun s ↦ bodyOkS s || isLrCall s) = true ∧ (osBodyPre c).all bodyOkS = true ∧
-    (osKindOf (foldFinalMsgName c.yrLog)).isSome = true ∧
-    (osBodyA c).filterMap Main.Stmt.addrS = [] ∧ c.yrLevel < c.levels.length
-
-instance (c : OsCfg) : Decidable (BodyOk c) := by unfold BodyOk; infer_instance
+    (osKindOf (foldFinalMsgName c.yrLog)).isSome = true ∧ FrOk c ∧ c.yrLevel < c.levels.length
 
 /-- `s` calls `fold_final_msg` at `L`: the finish's first statement. -/
 def isFfm (L : ℕ) : Stmt → Bool
   | .call f _ _ => f == foldFinalMsgName L
   | _ => false
 
-/-- **`BodyOk c` read off a body `b`**: each statement but the return placed (or a `level_residual` call) and
-without a frame address; past the head, `fold_final_msg` called once, and the statements before that call (the
+/-- **`BodyOk c` read off a body `b`**: each statement but the return placed (or a `level_residual` call), its frame
+runs (`frOkB`); past the head, `fold_final_msg` called once, and the statements before that call (the
 levels and the closing rounds, `osBodyPre`) placed; that callee named; the final level a level. One walk of `b` for
 the first, one for the rest: with `b` the function's body (`bodyOk_of`), the kernel reads it as data and never
 evaluates the template. -/
 def bodyOkB (c : OsCfg) (b : List Stmt) : Bool :=
   let r := b.drop (osHead c).1.length
-  b.dropLast.all (fun s ↦ (bodyOkS s || isLrCall s) && (Main.Stmt.addrS s).isNone) &&
+  b.dropLast.all (fun s ↦ bodyOkS s || isLrCall s) && frOkB c.yrLevel (frAt b.dropLast) &&
     Nat.beq (r.countP (isFfm c.yrLog)) 1 && (r.takeWhile fun s ↦ !isFfm c.yrLog s).all bodyOkS &&
     (osKindOf (foldFinalMsgName c.yrLog)).isSome && decide (c.yrLevel < c.levels.length)
 
@@ -123,17 +156,10 @@ theorem bodyOk_of {c : OsCfg} {b : List Stmt} (hb : b = osBody c) (h : bodyOkB c
     ⟨_, _, by simp only [osBody, osBodyPre, osTlA, osFinish, List.append_assoc, List.cons_append, List.nil_append]; rfl,
       by simp [isFfm]⟩
   simp only [bodyOkB, Bool.and_eq_true, hA] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h6⟩ := h
+  obtain ⟨⟨⟨⟨⟨h1, h5⟩, h2⟩, h3⟩, h4⟩, h6⟩ := h
   rw [hb, hf, List.drop_left] at h2 h3
   rw [takeWhile_of_countP hx _ _ (Nat.eq_of_beq_eq_true h2)] at h3
-  refine ⟨List.all_eq_true.mpr fun s hs ↦ ?_, h3, h4, List.filterMap_eq_nil_iff.mpr fun s hs ↦ ?_,
-    of_decide_eq_true h6⟩
-  · have := List.all_eq_true.mp h1 s hs
-    simp only [Bool.and_eq_true] at this
-    exact this.1
-  · have := List.all_eq_true.mp h1 s hs
-    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at this
-    exact this.2
+  exact ⟨h1, h3, h4, frOk_of h5, of_decide_eq_true h6⟩
 
 /-- Level `l`'s `level_positions` loop, from `lpTable`'s entry of its depths (`LvFacts` checks the
 entry's name). -/
@@ -141,29 +167,26 @@ def lpLoopA (c : OsCfg) (l : ℕ) : FnId :=
   let lv := osLvA c l
   ((lpTable.find? fun e ↦ e.2.2.1 == lv.depth && e.2.2.2 == lv.capDepth).map (·.2.1)).getD 0
 
-/-- Level `l`'s `level_residual` loops, from `lrTable`'s entry of its columns and high part. -/
+/-- Level `l`'s `level_residual` loops, from `lrTable`'s entry of its columns. -/
 def lrLoopsA (c : OsCfg) (l : ℕ) : FnId × FnId :=
   let lv := osLvA c l
-  ((lrTable.find? fun e ↦ e.2.1 == lv.logCols && e.2.2.1 == lv.folds && e.2.2.2.1 == lv.highBits).map
-    (·.2.2.2.2)).getD (0, 0)
+  ((lrTable.find? fun e ↦ e.2.1 == lv.logCols).map (·.2.2)).getD (0, 0)
 
 /-- **Level `l`'s decided facts.** -/
 def LvFacts (c : OsCfg) (l : ℕ) : Prop :=
   (osPositionsName (osLvA c l), lpLoopA c l, (osLvA c l).depth, (osLvA c l).capDepth) ∈ lpTable ∧
   (osQueriesName c l (osLvA c l), (osLvA c l).queries, lvBase l, (osLvA c l).folds,
     (osLvA c l).leafCells, (osLvA c l).depth, (osLvA c l).capDepth,
-    (if l = c.yrLevel then (osLvA c l).logCols else 0),
-    (if l = c.yrLevel then c.yrLen + (osLvA c l).folds else 0),
-    (if l = c.yrLevel then c.yrLog + 1 else 0), (if l = c.yrLevel then 1 else 0)) ∈ lqTable ∧
-  (l < c.yrLevel → (osResidualName (osLvA c l), (osLvA c l).logCols, (osLvA c l).folds,
-    (osLvA c l).highBits, (lrLoopsA c l).1, (lrLoopsA c l).2) ∈ lrTable ∧
+    (if l = c.yrLevel then (osLvA c l).logCols else 0), (if l = c.yrLevel then 1 else 0)) ∈ lqTable ∧
+  (l < c.yrLevel → (osResidualName (osLvA c l), (osLvA c l).logCols, (lrLoopsA c l).1, (lrLoopsA c l).2) ∈
+    lrTable ∧
     resBatch ≤ (osLvA c l).queries ∧ (osLvA c l).queries ≤ 2 ^ 20) ∧
-  (osLvA c l).posOff = ((c.levels.take l).map fun lv ↦ lv.squeezes * (128 / lv.depth)).sum ∧
-  (osLvA c l).queries ≤ (osLvA c l).squeezes * (128 / (osLvA c l).depth) ∧
-  0 < 128 / (osLvA c l).depth ∧ 1 ≤ (osLvA c l).squeezes ∧ (osLvA c l).squeezes ≤ 64 ∧
-  (oqSA c l).pd + (osLvA c l).capDepth = (osLvA c l).depth ∧
-  2 * (osLvA c l).foldsOff + 2 * (oqSA c l).folds ≤ 2 * c.nFolds ∧
-  (osLvA c l).logCols ≤ ligColsCap ∧ (osLvA c l).folds ≤ hsStride
+  (osLvA c l).posOff = ((c.levels.take l).map fun lv ↦ lv.squeezes * (192 / lv.depth)).sum ∧
+  (osLvA c l).queries ≤ (osLvA c l).squeezes * (192 / (osLvA c l).depth) ∧
+  0 < 192 / (osLvA c l).depth ∧ 1 ≤ (osLvA c l).squeezes ∧ (osLvA c l).squeezes ≤ 64 ∧
+  (oqShapeOf (osOqName l (osLvA c l))).oq.pd + (osLvA c l).capDepth = (osLvA c l).depth ∧
+  (osLvA c l).foldsOff + (oqShapeOf (osOqName l (osLvA c l))).oq.folds ≤ c.nFolds ∧
+  (osLvA c l).logCols ≤ ligColsCap
 
 /-- `LvFacts` by numbers, at the `opening_queries` shape `S`: `LvFacts c l` is it at the shape of
 level `l`'s name (`lvFacts_iff`: the tables' names are their numbers, `Whir/TableKeys`), which
@@ -172,17 +195,15 @@ def LvFactsS (S : OqShape) (c : OsCfg) (l : ℕ) : Prop :=
   (lpLoopA c l, (osLvA c l).depth, (osLvA c l).capDepth) ∈ lpTable.map (·.2) ∧
   ((osLvA c l).queries, lvBase l, (osLvA c l).folds, (osLvA c l).leafCells, (osLvA c l).depth,
     (osLvA c l).capDepth, (if l = c.yrLevel then (osLvA c l).logCols else 0),
-    (if l = c.yrLevel then c.yrLen + (osLvA c l).folds else 0),
-    (if l = c.yrLevel then c.yrLog + 1 else 0), (if l = c.yrLevel then 1 else 0)) ∈ lqTable.map (·.2) ∧
-  (l < c.yrLevel → ((osLvA c l).logCols, (osLvA c l).folds, (osLvA c l).highBits, (lrLoopsA c l).1,
-    (lrLoopsA c l).2) ∈ lrTable.map (·.2) ∧
+    (if l = c.yrLevel then 1 else 0)) ∈ lqTable.map (·.2) ∧
+  (l < c.yrLevel → ((osLvA c l).logCols, (lrLoopsA c l).1, (lrLoopsA c l).2) ∈ lrTable.map (·.2) ∧
     resBatch ≤ (osLvA c l).queries ∧ (osLvA c l).queries ≤ 2 ^ 20) ∧
-  (osLvA c l).posOff = ((c.levels.take l).map fun lv ↦ lv.squeezes * (128 / lv.depth)).sum ∧
-  (osLvA c l).queries ≤ (osLvA c l).squeezes * (128 / (osLvA c l).depth) ∧
-  0 < 128 / (osLvA c l).depth ∧ 1 ≤ (osLvA c l).squeezes ∧ (osLvA c l).squeezes ≤ 64 ∧
+  (osLvA c l).posOff = ((c.levels.take l).map fun lv ↦ lv.squeezes * (192 / lv.depth)).sum ∧
+  (osLvA c l).queries ≤ (osLvA c l).squeezes * (192 / (osLvA c l).depth) ∧
+  0 < 192 / (osLvA c l).depth ∧ 1 ≤ (osLvA c l).squeezes ∧ (osLvA c l).squeezes ≤ 64 ∧
   S.pd + (osLvA c l).capDepth = (osLvA c l).depth ∧
-  2 * (osLvA c l).foldsOff + 2 * S.folds ≤ 2 * c.nFolds ∧
-  (osLvA c l).logCols ≤ ligColsCap ∧ (osLvA c l).folds ≤ hsStride
+  (osLvA c l).foldsOff + S.folds ≤ c.nFolds ∧
+  (osLvA c l).logCols ≤ ligColsCap
 
 theorem lvFacts_iff (c : OsCfg) (l : ℕ) :
     LvFacts c l ↔ LvFactsS (oqShapeOf (osOqName l (osLvA c l))) c l := by
@@ -201,8 +222,8 @@ instance (c : OsCfg) (l : ℕ) : Decidable (LvFacts c l) :=
 
 theorem osBodyPre_wl (c : OsCfg) (L : List OsLv) :
     osBodyPre (c.withLevels L) = osBodyPre (c.withLevels (L.map OsLv.rf)) := by
-  simp only [osBodyPre, osTlA, osHead, osTail, osLevels_wl, List.length_map, getD_rf, OsLv.rf_folds,
-    List.map_map, osPadV, osB_wl]
+  simp only [osBodyPre, osTlA, osHead, osTail, osLevels_wl, List.length_map,
+    List.map_map, osHeadK, osB_wl]
   simp only [Function.comp_def, OsLv.rf_rf]
 
 theorem osBodyPre_rate (m ri : ℕ) : osBodyPre (osCfgR m ri) = osBodyPre (osCfg m) := by
@@ -221,7 +242,7 @@ columns alone. -/
 theorem bodyOk_rate (m ri : ℕ) : BodyOk (osCfgR m ri) ↔ BodyOk (osCfg m) := by
   have hl : (osCfgR m ri).levels.length = (osCfg m).levels.length :=
     (osCfgR_levels_length m ri).trans (osCfgR_levels_length m 0).symm
-  unfold BodyOk
+  unfold BodyOk FrOk
   rw [osBodyA_rate, osBodyPre_rate, hl]
   exact Iff.rfl
 

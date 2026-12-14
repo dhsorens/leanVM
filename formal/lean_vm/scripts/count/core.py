@@ -9,7 +9,7 @@ Every loader takes the data directory, `lean_vm/LeanVM/Guest/Data/`. A function 
 (`coreProgram[j]`, compiled index `j + 1`)."""
 import re, glob, os, sys, pickle, hashlib
 sys.setrecursionlimit(1000000)
-TOK = re.compile(r'\s*(::|\+\+|[()\[\],⟨⟩]|"[^"]*"|\.?[A-Za-z_][A-Za-z_0-9.]*|\d+)')
+TOK = re.compile(r'\s*(::|:=|\+\+|[()\[\],⟨⟩{}]|"[^"]*"|\.?[A-Za-z_][A-Za-z_0-9.]*|\d+)')
 
 
 def tokenize(s):
@@ -40,7 +40,7 @@ class P:
     def app(self):
         h = self.atom()
         args = []
-        while self.peek() is not None and self.peek() not in ('::', '++', ')', ']', ',', '⟩'):
+        while self.peek() is not None and self.peek() not in ('::', '++', ')', ']', ',', '⟩', '}', ':='):
             args.append(self.atom())
         if args:
             return ('app', h, args)
@@ -55,6 +55,13 @@ class P:
             items.append(self.expr())
             while self.peek() == ',': self.take(); items.append(self.expr())
             self.take(']'); return ('list', items)
+        if x == '{':
+            # a structure instance `{ f := e, ... }` (a `KECCAK`'s flags)
+            self.take(); fields = []
+            while self.peek() != '}':
+                f = self.take(); self.take(':='); fields.append((f, self.expr()))
+                if self.peek() == ',': self.take()
+            self.take('}'); return ('struct', fields)
         if x.startswith('"'): self.take(); return ('str', x[1:-1])
         if x.isdigit(): self.take(); return ('num', int(x))
         self.take(); return ('id', x)
@@ -82,8 +89,10 @@ def vals(e, defs): return [val(x) for x in tolist(e, defs)]
 
 
 def word(e):
+    """A word as `(c0, c1 + 2^64·c2)` (`bridge-cert/data.py`'s `_word`)."""
     assert e[0] == 'app' and e[1] == ('id', 'word'), e
-    return tuple(a[1] for a in e[2])
+    a = [x[1] for x in e[2]]
+    return (a[0], a[1] | (a[2] << 64 if len(a) > 2 else 0))
 
 
 def stmt(e, defs):

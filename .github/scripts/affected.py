@@ -8,8 +8,8 @@
 selects every group on any event but a pull request, when the diff cannot be computed, for a file that no rule below
 recognizes, and for a change to itself, its test or `changes.yml`. A workflow, a local action or a script of `.github`
 selects the groups of the jobs that it holds or that use it, through reusable workflows, composite actions and scripts
-(`github_groups`), and every group if no workflow reaches it. A push to `main` runs everything: a run
-replaced in the queue (`concurrency`) may have held a change that the next push's diff does not show.
+(`github_groups`), and every group if no workflow reaches it. A push to `main` runs everything: a run cancelled by
+hand may have held a change that the next push's diff does not show.
 """
 
 import os
@@ -57,7 +57,6 @@ RULES = [
     (r"\.github/.*", NONE, None),
     # Read by `crates/verifier`'s test `whir_table`.
     (r"formal/(?P<project>Statement)/LeanVmVerifier\.lean", RUST, "project"),
-    (r"formal/(?P<project>lean_vm)/LeanVM/Protocol/ToArkLib/Whir/AffineCombinerDeployedTable\.lean", RUST, "project"),
     # `sig_asm` checks the stack budget's copy in it (`formal/lean_sig_asm/run/check-stack-budget.py`).
     (r"formal/lean_sig_asm/TCB\.md", {"sig_asm"}, None),
     (r"formal/.*\.md", NONE, None),
@@ -71,6 +70,11 @@ RULES = [
     (r"formal/(?P<project>[^/]+)/.*", NONE, "project"),
     # `formal/lean_sig_asm/rustc/build.sh` compiles them into the assembly that `lean_sig_asm` proves.
     (r"crates/(keccak256|lean_xmss|lean_sphincs)/src/.*", RUST_READERS | {"sig_asm"}, None),
+    # `lean_sig_asm`'s empirical check runs the proved verifier on them, and `lean_sphincs`'s `signature-kat` the
+    # statement's schemes on the known answers.
+    (r"crates/lean_sphincs/tests/lean_sphincs/known_answer_rejects\.hex", RUST_READERS | {"sig_asm"}, None),
+    (r"crates/lean_sphincs/tests/lean_sphincs/known_answer\.hex", RUST_READERS | {"sig_asm", "lean_sphincs"}, None),
+    (r"crates/lean_xmss/tests/lean_xmss/known_answer\.hex", RUST_READERS | {"lean_sphincs"}, None),
     (r"(crates|guests)/.*|Cargo\.(toml|lock)|\.cargo/config\.toml", RUST_READERS, None),
     (r"bench/.*|scripts/.*|rustfmt\.toml", RUST, None),
     # `rust.yml` and `lean_vm` check that their generators wrote only ignored files.

@@ -42,12 +42,14 @@ def offsetOf (x : K) : Except String Nat :=
 def toOffset : LeanIsaInstruction → Except String OffsetInstruction
   | .xor a b c => return .xor (← offsetOf a) (← offsetOf b) (← offsetOf c)
   | .mulNative a b c => return .mul (← offsetOf a) (← offsetOf b) (← offsetOf c)
-  | .setConstant o k => return .set (← offsetOf o) (k.limb 0).lane.toNat (k.limb 1).lane.toNat
+  | .setConstant o k =>
+      return .set (← offsetOf o) (k.limb 0).lane.toNat (k.limb 1).lane.toNat (k.limb 2).lane.toNat
   | .deref a b c mode => return .deref (← offsetOf a) (← offsetOf b) (← offsetOf c) mode
   | .jump a b c => return .jump (← offsetOf a) (← offsetOf b) (← offsetOf c)
-  | .keccak m tail b8 cap out inOdd outOdd outCells =>
+  | .keccak m tail b8 cap out x flags =>
       return .keccak (← offsetOf (m 0)) (← offsetOf (m 1)) (← offsetOf (m 2)) (← offsetOf (m 3))
-        (← offsetOf tail) (← offsetOf b8) (← offsetOf cap) (← offsetOf out) inOdd outOdd outCells
+        (← offsetOf tail) (← offsetOf b8) (← offsetOf cap) (← offsetOf out) (← offsetOf (x 0))
+        (← offsetOf (x 1)) flags
 
 /-- The function table: each header given its chunks, the next blocks of the statement's. -/
 def guestFunctions? : Except String (List CompiledFunction) := do

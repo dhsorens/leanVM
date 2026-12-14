@@ -23,11 +23,13 @@ public import LeanVM.Guest.B1.Da.DaPops
 public import LeanVM.Guest.B1.Main.MainGoalsHL5T
 public import LeanVM.Guest.B1.Main.MainPops
 import LeanVM.Guest.B1.Main.MainNoWit
-import LeanVM.Guest.B1.Digest.ClaimListPops
+import LeanVM.Guest.B1.Digest.ClaimPops
 import LeanVM.Guest.Budget.BoundedR
 import LeanVM.Guest.B1.Digest.Range
 import LeanVM.Guest.Value.FieldBits
+import LeanVM.Guest.Value.Bits
 import Clean.Circuit.Explicit
+import LeanVM.Guest.B1.Main.Loop4
 
 /-!
 # The children loop's pops
@@ -136,7 +138,7 @@ theorem da_verify_completeAtTBP (hrf : Lift.RunsFit fs cert) {w : LeanVM.Da.Matr
   have hL : 2 ^ wLog w = LeanDa.maxRows := rfl
   have hsl := wSyms_len hw
   rw [opens_eq hw]
-  refine (dv_completeAtB_z fs cert hrf hS hr1 hw.2.1 hL hsl (wDot hw) hbt hbr).mono le_rfl
+  refine (dv_completeAtB_z fs cert hrf hS hr1 hw.2.1 hL hsl (wSyms_top w) (wDot hw) hbt hbr).mono le_rfl
     fun t ht => ⟨dvNH_of_zC ht, fun rd args rets hv => ?_⟩
   obtain ⟨k3, args3, v3, t3, e⟩ := dv_pops hr1 hr ht hv
   rw [e, blobL_pops (fun j tc args' rets' _ htc hv' => blob_pops (hsl j) htc hv') _ 0 k3 args3 [] (by omega) t3 v3,
@@ -172,7 +174,7 @@ variable (fs : FnId → ℕ) (cert : FnId → V → ℕ) (fp : ℕ) {iv : Digest
 `hDvB`.** -/
 theorem mainGoalDvTBP (hn : NodeRelation bytecode iv s w) (hrf : Lift.RunsFit fs cert)
     {SB SK : FnId → ℕ} (hS : Da.DvStaticB fs SB SK) : (hm fs fp iv s w).nd = 1 →
-    CompleteAtDTB fs cert 20 fn_idx% «da_verify» (hLmain fs fp iv s w) [(hm fs fp iv s w).a119]
+    CompleteAtDTB fs cert 20 fn_idx% «da_verify» (hLmain fs fp iv s w) [(hm fs fp iv s w).tabsW]
       (Returns (hm fs fp iv s w).daR)
       (fun t => hDvNH w t ∧ ∀ (rd : Reader) (args rets : List E), t.Valid coreProgram rd args rets →
         t.pops coreProgram rd = daPopsH w) (hDvB fs SB SK w) := by
@@ -181,65 +183,61 @@ theorem mainGoalDvTBP (hn : NodeRelation bytecode iv s w) (hrf : Lift.RunsFit fs
   rw [hR, hDvNH, hDvB, daPopsH, hp]
   simp only [Option.map_some, Option.getD_some]
   have hN : LeanDa.maxRows = 32 := rfl
+  rw [hm_tabsW]
   exact (Da.da_verify_completeAtTBP cert hrf hw hS (Lin := hLmain fs fp iv s w)
-    (tb := hPos iv s w fs fp 3) (fun _ hM v hv => bytes_hold hM v (by omega))
+    (tb := hTab fs fp iv s w) (fun _ hM v hv => bytes_hold hM v (by omega))
     (fun v hv => bytes_region (by omega))).lowMono (by norm_num)
 
 /-- **`MainGoalsRR.dv`**, `q` popping `da_verify`'s honest entries. -/
 theorem mainGoalsRR_dv (hn : NodeRelation bytecode iv s w) (hrf : Lift.RunsFit fs cert) {SB SK : FnId → ℕ}
     {Bv : ℕ → ℕ} {Pvs : ℕ → Tree → Prop} {q : MainPops} (hS : MainStatics fs SB SK)
     (hq : ∀ rd, q.pd rd = daPopsH w) : (hm fs fp iv s w).nd = 1 →
-    CompleteAtDTBR fs cert 20 fn_idx% «da_verify» (hLmain fs fp iv s w) [(hm fs fp iv s w).a119]
-      (Returns (hm fs fp iv s w).daR) (mainPredsHP fs SB SK Bv Pvs s w q).Pd (mainBsH fs SB SK Bv s w).Bd :=
+    CompleteAtDTBR fs cert 20 fn_idx% «da_verify» (hLmain fs fp iv s w) [(hm fs fp iv s w).tabsW]
+      (Returns (hm fs fp iv s w).daR) (mainPredsHP fs SB SK Bv Pvs iv s w q).Pd (mainBsH fs SB SK Bv s w).Bd :=
   fun h1 => ((mainGoalDvTBP fs cert fp hn hrf hS.dv h1).with_total.withPops (ps := fun _ => daPopsH w)
     fun rd _ _ _ _ hv hT => hT.1.2 rd _ _ hv).mono le_rfl fun rd _ h => ⟨⟨h.1.1.1, h.1.2⟩, h.2.trans (hq rd).symm⟩
 
 /-- **`main`'s honest `aggregate_claims` call within `aggB`, by a tree of honest shape popping the batching's
 hints.** -/
-theorem mainGoalAgTBR (SB SK : FnId → ℕ)
-    (h25 : TotalLeOn coreProgram fs fn_idx% «aggregate_claims_loop0» LoopPre
-      (fun a => logG (a.getD 1 0) * iterK fs SK fn_idx% «aggregate_claims_loop0» + fs
-          fn_idx% «aggregate_claims_loop0»))
+theorem mainGoalAgTBR (SB SK : FnId → ℕ) (hrf : Lift.RunsFit fs cert) (hri : RunsInj cert)
     (h26 : TotalLeOn coreProgram fs fn_idx% «aggregate_claims_loop1» LoopPre
       (fun a => logG (a.getD 1 0) * iterK fs SK fn_idx% «aggregate_claims_loop1» + fs
           fn_idx% «aggregate_claims_loop1»))
     (h27 : TotalLeOn coreProgram fs fn_idx% «aggregate_claims_loop2» LoopPre
       (fun a => logG (a.getD 1 0) * iterK fs SK fn_idx% «aggregate_claims_loop2» + fs
           fn_idx% «aggregate_claims_loop2»))
-    (hbs : TotalLe coreProgram fs fn_idx% «batch_sumcheck__L23» (fun _ => SB fn_idx% «batch_sumcheck__L23»))
+    (hbs : fs fn_idx% «batch_sumcheck__L23» ≤ SB fn_idx% «batch_sumcheck__L23»)
     (hbl : bytecode.length = 2 ^ bytecodeVars) (hrel : NodeRelation bytecode iv s w)
     (hl : GuestLimits s w) : (hm fs fp iv s w).nc ≠ 0 →
       CompleteAtDTBR fs cert 20 fn_idx% «aggregate_claims» (hLmain fs fp iv s w)
         [gen ^ (hm fs fp iv s w).nc, (hm fs fp iv s w).a394, (hm fs fp iv s w).a400,
-          (hm fs fp iv s w).a406, (hm fs fp iv s w).a417,
-          (hm fs fp iv s w).et * word 133823759239872512 0] (Returns [])
-        (fun rd t => aggHonest (hm fs fp iv s w).nc t ∧ t.pops coreProgram rd = Hints.batchPushes w.batchingHints)
+          (hm fs fp iv s w).a406, (hm fs fp iv s w).a417] (Returns [])
+        (fun rd t => aggHonest (hm fs fp iv s w).nc w.batchingHints t ∧
+          t.pops coreProgram rd = Hints.batchPushes w.batchingHints)
         (aggB fs SB SK (hm fs fp iv s w).nc) := fun h0 =>
-  (mainGoalAgTBRE fs fp cert SB SK h25 h26 h27 hbs hbl hrel hl h0).mono le_rfl fun _ _ h => h.1
+  (mainGoalAgTBRE fs fp cert SB SK hrf hri h26 h27 hbs hbl hrel hl h0).mono le_rfl fun _ _ h => h.1
 
 /-- **`MainGoalsRR.ag`**, `q` popping the batching's hints. -/
 theorem mainGoalsRR_ag (hbl : bytecode.length = 2 ^ 23) (hn : NodeRelation bytecode iv s w) (hl : GuestLimits s w)
-    {SB SK : FnId → ℕ} {Bv : ℕ → ℕ} {Pvs : ℕ → Tree → Prop} {q : MainPops} (hS : MainStatics fs SB SK)
+    (hrf : Lift.RunsFit fs cert) (hri : RunsInj cert) {SB SK : FnId → ℕ} {Bv : ℕ → ℕ} {Pvs : ℕ → Tree → Prop} {q : MainPops} (hS : MainStatics fs SB SK)
     (hq : ∀ rd, q.pa rd = Hints.batchPushes w.batchingHints) : (hm fs fp iv s w).nc ≠ 0 →
     CompleteAtDTBR fs cert 20 fn_idx% «aggregate_claims» (hLmain fs fp iv s w)
       [gen ^ (hm fs fp iv s w).nc, (hm fs fp iv s w).a394, (hm fs fp iv s w).a400,
-        (hm fs fp iv s w).a406, (hm fs fp iv s w).a417,
-          (hm fs fp iv s w).et * word 133823759239872512 0] (Returns [])
-      (mainPredsHP fs SB SK Bv Pvs s w q).Pa (mainBsH fs SB SK Bv s w).Ba := fun h0 =>
-  (mainGoalAgTBR fs cert fp SB SK hS.l25 hS.l26 hS.l27 hS.bs hbl hn hl h0).with_total.mono le_rfl
+        (hm fs fp iv s w).a406, (hm fs fp iv s w).a417] (Returns [])
+      (mainPredsHP fs SB SK Bv Pvs iv s w q).Pa (mainBsH fs SB SK Bv s w).Ba := fun h0 =>
+  (mainGoalAgTBR fs cert fp SB SK hrf hri hS.l26 hS.l27 hS.bs hbl hn hl h0).with_total.mono le_rfl
     fun rd _ h => ⟨⟨h.1.1, h.2⟩, h.1.2.trans (hq rd).symm⟩
 
 /-- **`MainGoalsRR.ag`, every node exact**, `q` popping the batching's hints. -/
 theorem mainGoalsRR_agE (hbl : bytecode.length = 2 ^ 23) (hn : NodeRelation bytecode iv s w) (hl : GuestLimits s w)
-    {SB SK : FnId → ℕ} {Bv : ℕ → ℕ} {Pvs : ℕ → Tree → Prop} {q : MainPops} (hS : MainStatics fs SB SK)
+    (hrf : Lift.RunsFit fs cert) (hri : RunsInj cert) {SB SK : FnId → ℕ} {Bv : ℕ → ℕ} {Pvs : ℕ → Tree → Prop} {q : MainPops} (hS : MainStatics fs SB SK)
     (hq : ∀ rd, q.pa rd = Hints.batchPushes w.batchingHints) : (hm fs fp iv s w).nc ≠ 0 →
     CompleteAtDTBR fs cert 20 fn_idx% «aggregate_claims» (hLmain fs fp iv s w)
       [gen ^ (hm fs fp iv s w).nc, (hm fs fp iv s w).a394, (hm fs fp iv s w).a400,
-        (hm fs fp iv s w).a406, (hm fs fp iv s w).a417,
-          (hm fs fp iv s w).et * word 133823759239872512 0] (Returns [])
-      (fun rd t => (mainPredsHP fs SB SK Bv Pvs s w q).Pa rd t ∧ t.Every (ExactAt coreProgram rd))
+        (hm fs fp iv s w).a406, (hm fs fp iv s w).a417] (Returns [])
+      (fun rd t => (mainPredsHP fs SB SK Bv Pvs iv s w q).Pa rd t ∧ t.Every (ExactAt coreProgram rd))
       (mainBsH fs SB SK Bv s w).Ba := fun h0 =>
-  (mainGoalAgTBRE fs fp cert SB SK hS.l25 hS.l26 hS.l27 hS.bs hbl hn hl h0).with_total.mono le_rfl
+  (mainGoalAgTBRE fs fp cert SB SK hrf hri hS.l26 hS.l27 hS.bs hbl hn hl h0).with_total.mono le_rfl
     fun rd _ h => ⟨⟨⟨h.1.1.1, h.2⟩, h.1.1.2.trans (hq rd).symm⟩, h.1.2⟩
 
 end
@@ -365,10 +363,10 @@ theorem l5From_popsS {ex es : ℕ → ℕ} {Pxs Pss Pvs : ℕ → Tree → Prop}
   intro c t rets hcm hv hL
   obtain ⟨σ, bufs, ks, rfl, h18, h19, hcl, hK⟩ := hL
   obtain ⟨fn0, hf0, hp0, hb⟩ := valid_holds hv
-  rw [find_l5] at hf0
+  rw [l5_idx] at hf0
   obtain rfl := Option.some.inj hf0
   obtain ⟨fn', hf', -, es', vs, hw, -, -, hkv⟩ := hv
-  rw [find_l5] at hf'
+  rw [l5_idx] at hf'
   obtain rfl := Option.some.inj hf'
   have hw' : walk σ (coreProgram.getD idx% «main_loop4» default).body = .ret (l5Evs σ) [] := by
     rw [l5_body, ← l5Body, l5Body_split]
@@ -437,7 +435,7 @@ theorem l5From_popsS {ex es : ℕ → ℕ} {Pxs Pss Pvs : ℕ → Tree → Prop}
       simp only [ht, ↓reduceIte] at hvt
       rw [l5_tail_args, h55, hrest] at hvt
       exact ih (c + 1) kt [] (by omega) hvt (hTt ht)
-  rw [Tree.pops_node (find_l5) hw', l5Evs, splice_straight _ l5Pre_straight, l5_popS]
+  rw [Tree.pops_node (l5_idx) hw', l5Evs, splice_straight _ l5Pre_straight, l5_popS]
   refine (spliceS_sameStreams _ (ks' := [px c, ps c, [], pv c, (List.range' (c + 1) m).flatMap fun c =>
     l5Seg (ex c) (es c) (px c) (ps c) (defer c) (da c) (pv c)]) ?_).trans (SameStreams.of_eq ?_)
   · simp only [Tree.popsKids]

@@ -29,10 +29,9 @@ namespace LeanVM.Prover
 open LeanVM.Parameters LeanVM.Semantics LeanVM.Protocol LeanVM.Protocol.Compile
 open LeanVM.Protocol.Verifier
 
-/-- **The honest prover of the commitment's out-of-domain sample** (`readOod`): a grind, the point
-`z` of the stack's `μ` variables, then the stack's multilinear at `z`; the point and the value. -/
+/-- **The honest prover of the commitment's out-of-domain sample** (`readOod`): the point `z` of the
+stack's `μ` variables, then the stack's multilinear at `z`; the point and the value. -/
 def oodFast (μ : Nat) (stack : Array K) : Script (List E × E) :=
-  (Script.grindBits Whir.oodGrindingBits).bind fun _ ↦
   (Script.sampleN μ).bind fun z ↦
   let value := mleK stack z
   (Script.sendE value).bind fun _ ↦ .ret (z, value)
@@ -40,9 +39,9 @@ def oodFast (μ : Nat) (stack : Array K) : Script (List E × E) :=
 /-- **The honest script** of an execution's witness `W` at the rate `ρ` and the public input
 `publicInput`: the moves of `verifyExecution`, each phase's executable prover beside the
 verifier's phase (`Script.alongside`), which hands the next phase its result. The public-input
-phase sends nothing; the output lanes' claims, on no committed column, do not reach the stack
-(`ColumnClaim.onStack`); the commitment's out-of-domain claim joins the stacked opening's claims
-last. -/
+phase sends nothing; the `KECCAK` virtual columns' claims, on no committed column, do not reach
+the stack (`ColumnClaim.onStack`); the commitment's out-of-domain claim joins the stacked opening's
+claims last. -/
 def honestScript (W : Witness) (ρ : Nat) (publicInput : Digest256) : Script Unit :=
   let layout := W.layout
   (Script.sendList (W.announce ρ)).bind fun _ ↦
@@ -55,9 +54,9 @@ def honestScript (W : Witness) (ρ : Nat) (publicInput : Digest256) : Script Uni
   (Script.alongside (publicInputPhase layout publicInput) Script.sampleE).bind fun publicClaims ↦
   (Script.alongside (keccakPhase layout evaluations) (KeccakGkr.keccakPhaseProve
     (layout.tableLogHeights.getD opKeccak 0) W.cols evaluations)).bind fun keccak ↦
-  (ringFast keccak.2.1 keccak.2.2).bind fun r ↦
+  (ringFast keccak.1 keccak.2).bind fun r ↦
   let claims := (bus.claims ++ tableColumnClaims evaluations ++ publicClaims).filter
-    (fun c ↦ c.column ∉ keccakOutputColumns) ++ keccak.1
+    (fun c ↦ c.column ∉ keccakVirtualColumns)
   openingFast layout.stackLog ρ W.stack
     (r.claim layout :: claims.map (ClaimDesc.column layout) ++ [.ood ood.1 ood.2])
 

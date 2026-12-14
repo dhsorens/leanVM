@@ -42,8 +42,8 @@ open LeanVM.Guest.B1.Whir
 /-- The decode's numbers the records `0 .. n` at depth `d` and cap depth `cd` need of `sq`
 squeezes. -/
 def lpCovers (sq n d cd : ℕ) : Bool :=
-  Nat.ble (n + 1) (sq * (128 / d)) && Nat.ble 1 (128 / d) &&
-    digitsVal (osPowDigits (128 / d)) 1 == 128 / d && Nat.blt 0 sq && Nat.blt sq ordG &&
+  Nat.ble (n + 1) (sq * (192 / d)) && Nat.ble 1 (192 / d) &&
+    digitsVal (osPowDigits (192 / d)) 1 == 192 / d && Nat.blt 0 sq && Nat.blt sq ordG &&
     queryWindowsShapes.contains (dqwName d cd, d, cd)
 
 /-- An arm of a match sets value `sv` to `g^S`: a constant `g^S` copied into it. -/
@@ -70,9 +70,9 @@ def osTupOk (C : Cert) (body : List Stmt) (start : ℕ) (w : ℕ × ℕ × ℕ �
     t.2 == [C.locs.getD w.2.1 0, C.locs.getD 0 0] && Nat.blt w.1 start && Nat.blt w.2.2.1 w.1 &&
     match stmtAt body w.1, stmtAt body w.2.2.1 with
     | .dispatch x names args _, .match_ y arms =>
-        x == .n 0 && y == .n 0 && Nat.ble names.length 4 && Nat.ble arms.length 4 && args.length == 9 &&
-          args.getD 7 (.n 0) == .n B1.Whir.osTabs && args.getD 6 (.n 0) == .n w.2.1 &&
-          sqArmOk (arms.getD r []) (args.getD 8 (.n 0)) S &&
+        x == .n 0 && y == .n 0 && Nat.ble names.length 4 && Nat.ble arms.length 4 && args.length == 5 &&
+          args.getD 3 (.n 0) == .n B1.Whir.osTabs && args.getD 2 (.n 0) == .n w.2.1 &&
+          sqArmOk (arms.getD r []) (args.getD 4 (.n 0)) S &&
           lpTable.any fun e ↦ e.1 == names.getD r 0 && e.2.2.1 - e.2.2.2 == pd &&
             lpCovers S n e.2.2.1 e.2.2.2
     | _, _ => false

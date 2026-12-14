@@ -35,33 +35,50 @@ ram_enc LeanVM.Protocol.Verifier.BusBlock
 ram_enc LeanVM.Protocol.Verifier.Layout
 ram_enc LeanVM.Parameters.Whir.Level
 ram_enc LeanVM.Semantics.Registers
+ram_enc LeanVM.Semantics.KeccakFlagBits
+ram_enc LeanVM.Semantics.KeccakFlags
 ram_enc LeanVM.Parameters.Opcode
 ram_enc LeanVM.Protocol.EndToEnd.Sound.Op
 ram_enc LeanVM.Extraction.Fast.LayoutLite
-ram_enc LeanVM.Protocol.Verifier.FoldRound
 ram_enc LeanVM.Extraction.AS.Direct.Node
 ram_enc LeanVM.Extraction.AS.Direct.KConsts
+ram_enc LeanVM.Protocol.Whir.Params.Cert
 
 /-- A trace's encoding, constructor by constructor. -/
 def encTrace : WhirTrace → MachineValue
   | .final rounds folded => .constructor 0 [encodeValue rounds, encodeValue folded]
-  | .mid rounds high rest => .constructor 1 [encodeValue rounds, encodeValue high, encTrace rest]
+  | .mid rounds rest => .constructor 1 [encodeValue rounds, encTrace rest]
 
 @[instance_reducible] instance : MachineEncoding WhirTrace := ⟨encTrace⟩
 
 ram_rewrite LeanVM.Ram.Extractor.decideEqRegisters
 ram_rewrite LeanVM.Ram.Extractor.decideIsInK
-ram_rewrite LeanVM.Ram.Extractor.decideKeccakCells
-ram_rewrite LeanVM.Ram.Extractor.keccakOutputFlagsCases
+ram_rewrite LeanVM.Ram.Extractor.decideEqSome
+ram_rewrite LeanVM.Ram.Extractor.keccakFlagWordBits
+ram_rewrite LeanVM.Ram.Extractor.keccakFlagsWritten
 ram_rewrite LeanVM.Ram.Extractor.kToNatLane
 ram_rewrite LeanVM.Ram.Extractor.takeBytes_eq_walk
 ram_rewrite LeanVM.Ram.Extractor.tablesLength
 ram_rewrite LeanVM.Ram.Extractor.tableWidthsLit
 ram_rewrite LeanVM.Ram.Extractor.globalColumnBasesLit
-ram_rewrite LeanVM.Ram.Extractor.keccakOutputColumnsLit
+ram_rewrite LeanVM.Ram.Extractor.keccakVirtualColumnsLit
 ram_rewrite LeanVM.Ram.Extractor.columnKappasLit
 ram_rewrite LeanVM.Ram.Extractor.keccakSlotOfLit
+ram_rewrite LeanVM.Ram.Extractor.keccakInLit
 ram_rewrite LeanVM.Ram.Extractor.opcodeCodeLit
+
+/-- A level's shape `(κ, R, ℓ, A)` from its certificate and folds, as `mkCode` builds its code. -/
+def lvCC (μ R i : ℕ) : ℕ × ℕ × ℕ × ℕ :=
+  let c := Whir.Params.certOf μ R i
+  let ℓ := Whir.Params.foldOf μ R i
+  if c.κ + c.R ≤ 64 then if 1 ≤ c.R then (c.κ, c.R, ℓ, c.thrHi) else (0, 1, ℓ, 1) else (0, 1, ℓ, 1)
+
+theorem lvC_eq_lvCC (μ R i : ℕ) : lvC μ R i = lvCC μ R i := by
+  unfold lvC lvCC Whir.Params.codesOf Whir.Params.mkCode
+  by_cases h1 : (Whir.Params.certOf μ R i).κ + (Whir.Params.certOf μ R i).R ≤ 64 <;>
+    by_cases h2 : 1 ≤ (Whir.Params.certOf μ R i).R <;> simp [h1, h2]
+
+ram_rewrite lvC_eq_lvCC
 
 /-- A column's stack index, the default placement's `0` where none is placed. -/
 def placementIndexLite (layout : LayoutLite) (column : ℕ) : ℕ :=

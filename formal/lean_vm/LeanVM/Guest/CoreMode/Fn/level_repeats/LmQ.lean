@@ -13,13 +13,16 @@ import LeanVM.Guest.CoreMode.Fam.MonoChain
 import LeanVM.Guest.CoreMode.Fam.RefAll
 import LeanVM.Guest.EndExecW
 import LeanVM.Guest.B1.Whir.LqMarks
+public import LeanVM.Guest.CoreMode.Fn.level_queries.Sem
 public import LeanVM.Guest.B1.Whir.Facts
 public import LeanVM.Guest.Data.NameStrings
 public import LeanVM.Guest.CoreMode.Fn.verify_bus_gkr.ResGkrS
+import LeanVM.Guest.CoreMode.Fn.verify_bus_gkr.GlCaller
 import LeanVM.Guest.EndExecDefs
 import LeanVM.Guest.B1.Whir.HelperAll
 import Clean.Circuit.Basic
 import Std.Tactic.BVDecide.Normalize.Prop
+import LeanVM.Guest.B1.Whir.SlowSound
 
 /-!
 # The level's marks at `level_repeats`' instances
@@ -59,9 +62,9 @@ theorem lrpLoop_eq : Whir.lrpLoop = fn_idx% «level_repeats_loop0» := by decide
 /-- **`level_queries` calls `level_repeats` on its queries and the two values after `g^q`.** -/
 theorem lq_lrp_sites : ∀ e ∈ Whir.lqTable,
     Res.sitesB (fun f args _ ↦ f != fn_idx% «level_repeats» ||
-        args == [.n 3, .n (Whir.lqAll e.2.2.1 + 1), .n (Whir.lqAll e.2.2.1 + 2)])
+        args == CoreMode.Own.level_queries.lqLrpArgs e.2.1 e.2.2.1 e.2.2.2.1 e.2.2.2.2.2.2.1)
       (Whir.lqBody e.2.1 e.2.2.1 e.2.2.2.1 e.2.2.2.2.1 e.2.2.2.2.2.1 e.2.2.2.2.2.2.1 e.2.2.2.2.2.2.2.1
-        e.2.2.2.2.2.2.2.2.1 e.2.2.2.2.2.2.2.2.2.1 e.2.2.2.2.2.2.2.2.2.2) = true := by
+        e.2.2.2.2.2.2.2.2) = true := by
   decide +kernel
 
 /-- **`level_repeats` enters its loop on `repeats_g`, `n_last`, `queries`.** -/
@@ -69,8 +72,6 @@ theorem lrp_loop_sites :
     Res.sitesB (fun f args _ ↦ f != fn_idx% «level_repeats_loop0» || args == [.n 5, .n 1, .n 2, .n 0])
       (Whir.lrpBody Whir.lrpLoop) = true := by
   decide +kernel
-
-theorem osParams3_eq : Whir.osParams 3 = [.n 0, .n 1, .n 2] := rfl
 
 theorem osParams4_eq : Whir.osParams 4 = [.n 0, .n 1, .n 2, .n 3] := rfl
 
@@ -98,9 +99,9 @@ theorem lmQ_step (hr : r.Ok) :
     obtain ⟨e, he, rfl⟩ := List.mem_map.mp h
     -- the caller's records and tables, its body: the level's marks
     obtain ⟨hrec, hst⟩ := lqQ_all hr I hI e.1 σI bufsI kidsI hIt e he rfl
-    obtain ⟨args, rets, hv⟩ := inst_valid' hr hI hIt
+    obtain ⟨args, rets, hv⟩ := hr.instValid hI hIt
     obtain ⟨-, hb⟩ := Res.holds_of_valid Res.fs_pos hv hfI
-    obtain ⟨R, hRn, hR, hlast, hM⟩ := Whir.lq_marks (by omega) (le_trans (by decide) h23) r.img
+    obtain ⟨R, hRn, hR, hlast, hM⟩ := Whir.lq_marks (by omega) (le_trans (by decide) h23) r.img rfl
       (fun _ _ _ h ↦ Res.KidRel.rel h) he hfI hb hrec hst
     obtain ⟨hq1, hq11⟩ := Whir.lq_queries he
     -- the call's arguments, the callee's parameters
@@ -110,10 +111,11 @@ theorem lmQ_step (hr : r.Ok) :
     simp only [hcf, bne_self_eq_false, Bool.false_or, beq_iff_eq] at hs
     obtain ⟨fnL, hfL, hpsL, -⟩ := Whir.lrp_fn.1
     obtain rfl : fn = fnL := Option.some.inj (hfn.symm.trans hfL)
-    rw [hpsL, osParams3_eq, hs] at hpar
-    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hpar
+    rw [hpsL, B1.Whir.osParams_three, hs] at hpar
+    simp only [CoreMode.Own.level_queries.lqLrpArgs, List.map_cons, List.map_nil, List.cons.injEq,
+      and_true] at hpar
     obtain ⟨p0, p1, p2⟩ := hpar
-    exact ⟨e.2.1, R, hq1, hq11, hRn, by rw [p1, hR], by rw [p2, hlast], by rw [p0]; exact hM⟩
+    exact ⟨e.2.1, R, hq1, hq11, hRn, by rw [p1]; exact hR, by rw [p2]; exact hlast, by rw [p0]; exact hM⟩
   · -- the loop
     obtain ⟨fn, hfn, hpar⟩ := kid_fn hJt hval hph
     have hcf : c.f = fn_idx% «level_repeats_loop0» := by rw [← hname, hJt]; rfl

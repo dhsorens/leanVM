@@ -16,8 +16,9 @@ import LeanVM.Protocol.Whir.Sound.Descent
 # The opening's interface
 
 `openingIface` fills `EndToEnd.Sound.OpeningIface` with the deployed WHIR opening: level 0's
-threshold `thr0Of`, its list bound `listMax₀`, the
-shape `ShapeOK₀` of the stack's commitment (`shape_commitStack`), and `deployedStackedSpec`.
+threshold `thr0Of`, its list bound `listMax₀` (at most `2^12`, with the batching row
+`lambda_row`), the shape `ShapeOK₀` of the stack's commitment (`shape_commitStack`), and
+`deployedStackedSpec`.
 -/
 
 namespace LeanVM.Protocol.Whir.Params
@@ -43,7 +44,7 @@ theorem isMultiaffine_of_multilinear {μ : ℕ} {w : List E → E} (hw : IsMulti
 theorem shape_word {μ R : ℕ} {cs : List (ℕ × ℕ × Word)} (h : ShapeOK₀ μ R cs) :
     firstWordC cs = some (wordOf cs 0) := by
   obtain ⟨-, W, hW, -⟩ := h
-  rw [firstWordC, wordOf, List.head?_eq_getElem?, hW]
+  rw [firstWordC, Sound.wordOf, List.head?_eq_getElem?, hW]
   rfl
 
 /-- The stack's root, as `commitStack` reads it, has level 0's shape. -/
@@ -73,8 +74,8 @@ noncomputable def openingIface : EndToEnd.Sound.OpeningIface where
   shape_commitStack h := shape_commitStack h
   candidates_finite W h := (candidates_facts h W).1
   card_candidates_le W h := (candidates_facts h W).2
-  ood_row h := countBits_eq Whir.oodGrindingBits ▸ ood_row h
-  lambda_row h := countBits_eq Whir.batchGrindingBits ▸ lambda_row h
+  listMax₀_le h := listMax₀_le h
+  lambda_row h := lambda_row h
   multiaffine_eqEval := isMultiaffine_eqEval
   multiaffine_of_multilinear hw := isMultiaffine_of_multilinear hw
   TraceGood μ R Bad tr cs := traceGood (codesOf μ R) 0 (lvl0Pred μ Bad) tr cs

@@ -45,7 +45,8 @@ def busOut (layout : Verifier.Layout) (weights : List E) (beta : E)
   let memoryLow := point.take layout.logMemory
   let bytecodeLow := point.take layout.logBytecode
   let claims : List Verifier.ColumnClaim :=
-    (List.zipWith (fun column value ↦ ⟨column, memoryLow, value⟩) [memory0, memory1] memory) ++
+    (List.zipWith (fun column value ↦ ⟨column, memoryLow, value⟩) [memory0, memory1, memory2]
+      memory) ++
     [⟨memoryFinalCounters, memoryLow, memoryFinal⟩, ⟨bytecodeFinalCounters, bytecodeLow,
       bytecodeFinal⟩]
   let fp := fingerprints weights memory memoryLow bytecodeLow share
@@ -61,16 +62,12 @@ def busOut (layout : Verifier.Layout) (weights : List E) (beta : E)
 /-- `verify_bus_balance` reads, then computes `busOut`. -/
 theorem verifyBusBalance_eq (layout : Verifier.Layout) :
     verifyBusBalance layout = (do
-      VerifierProgram.require
-        ((busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth < 64)
-      VerifierProgram.grindProofOfWork
-        (busGrindingBits (busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth)
       let weights ← VerifierProgram.sampleChallenges (2 ^ busBits)
       let beta ← VerifierProgram.sampleChallenge
       let g ← verifyGkrGrandProducts
         (busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth
       VerifierProgram.require (g.1 ≠ 0)
-      let memory ← VerifierProgram.readScalars 2
+      let memory ← VerifierProgram.readScalars 3
       let memoryFinal ← VerifierProgram.readScalar
       let bytecodeFinal ← VerifierProgram.readScalar
       let (share, bytecodePoint, value) ← bytecodeShare weights (g.2.1.take layout.logBytecode)
@@ -81,16 +78,12 @@ theorem verifyBusBalance_eq (layout : Verifier.Layout) :
 /-- `verify_bus_balance` reads, checks the bytecode's value, then computes `busOut`. -/
 theorem verifyBusBalanceEv_eq (layout : Verifier.Layout) :
     verifyBusBalanceEv computedBytecodeValue layout = (do
-      VerifierProgram.require
-        ((busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth < 64)
-      VerifierProgram.grindProofOfWork
-        (busGrindingBits (busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth)
       let weights ← VerifierProgram.sampleChallenges (2 ^ busBits)
       let beta ← VerifierProgram.sampleChallenge
       let g ← verifyGkrGrandProducts
         (busLayout [0, layout.logMemory, layout.logBytecode] layout.push).depth
       VerifierProgram.require (g.1 ≠ 0)
-      let memory ← VerifierProgram.readScalars 2
+      let memory ← VerifierProgram.readScalars 3
       let memoryFinal ← VerifierProgram.readScalar
       let bytecodeFinal ← VerifierProgram.readScalar
       let (share, bytecodePoint, value) ← bytecodeShare weights (g.2.1.take layout.logBytecode)
@@ -205,7 +198,7 @@ theorem logSize_le_busDepth (prog : LeanIsaProgram) (s : Sizes) : prog.logSize �
   refine le_busDepth prog s ?_
   rw [blockTotal_sideSizes, fwLogs]
   simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, pow_zero]
-  exact le_add_right (le_add_left (le_add_left (le_add_right le_rfl)))
+  exact le_add_right (le_add_left (le_add_left le_rfl))
 
 theorem tau_le_busDepth (prog : LeanIsaProgram) (s : Sizes) (t : Fin 6) : s.τ t ≤ busDepth prog
     s := by

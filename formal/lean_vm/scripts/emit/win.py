@@ -31,7 +31,7 @@ CHUNK = 2048
 # a module checks its windows one after another, so its memory is its largest window's
 PER_MODULE = 12000
 # the functions longer than `packs.MAX_FN` that are checked by windows
-WINDOWED = ('sp_wots', 'main_loop2')
+WINDOWED = ('sp_layer', 'main_loop2', 'main_loop3', 'verify_tables')
 
 
 def windowed(prog, k, max_fn):
@@ -45,7 +45,7 @@ def nat(n):
 
 def imm(m):
     if m[0] == 'lit':
-        return '(.lit %d %d)' % (m[1], m[2])
+        return '(.lit %d %d %d)' % (m[1], m[2] & (2 ** 64 - 1), m[2] >> 64)
     if m[0] in ('gp', 'pc'):
         return '(.%s %d)' % (m[0], m[1])
     if m[0] == 'entry':
@@ -55,7 +55,6 @@ def imm(m):
     raise ValueError(m)
 
 
-OUTS = {1: '.one', 2: '.two', 13: '.all'}
 
 
 def instr(i):
@@ -69,7 +68,7 @@ def instr(i):
     if k == 'slot':
         return '(.slot %d %d %d)' % i[1:]
     if k == 'keccak':
-        return '(.keccak %s %s %s %s)' % (' '.join(str(x) for x in i[1:9]), bool_(i[9]), bool_(i[10]), OUTS[i[11]])
+        return '(.keccak %s %s)' % (' '.join(str(x) for x in i[1:11]), G.BD.keccak_flags_text(i[11]))
     if k == 'fail':
         return '(.fail %d)' % i[1]
     raise ValueError(i)

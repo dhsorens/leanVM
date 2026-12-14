@@ -8,6 +8,7 @@ module
 
 import LeanVM.Cli.FastBytecode
 public import Statement.LeanIsa
+public import Statement.LeanSphincs
 
 /-!
 # What the drivers share
@@ -42,12 +43,13 @@ def wordsOfBytes (bytes : ByteArray) : Option (Array K) :=
     some ((Array.range (bytes.size / 8)).map fun i ↦ K.ofLane (laneAt bytes (8 * i)))
   else none
 
-/-- An `E` element per sixteen bytes, its limbs `c0, c1`, `none` unless the bytes are whole
-elements. -/
+/-- An `E` element per twenty-four bytes, its limbs `c0, c1, c2`, `none` unless the bytes are
+whole elements. -/
 def scalarsOfBytes (bytes : ByteArray) : Option (Array E) :=
-  if bytes.size % 16 = 0 then
-    some ((Array.range (bytes.size / 16)).map fun i ↦
-      E.ofLimbs (K.ofLane (laneAt bytes (16 * i))) (K.ofLane (laneAt bytes (16 * i + 8))))
+  if bytes.size % 24 = 0 then
+    some ((Array.range (bytes.size / 24)).map fun i ↦
+      E.ofLimbs (K.ofLane (laneAt bytes (24 * i))) (K.ofLane (laneAt bytes (24 * i + 8)))
+        (K.ofLane (laneAt bytes (24 * i + 16))))
   else none
 
 /-! ## Test cases -/
@@ -61,6 +63,14 @@ def hexDigit? (c : Char) : Option Nat :=
 /-- The little-endian number of `n` bits of some bytes. -/
 def bitsLE (n : Nat) (bytes : List Nat) : BitVec n :=
   BitVec.ofNat n (bytes.foldr (fun b acc ↦ b + 256 * acc) 0)
+
+/-- A leanSPHINCS public key of exactly its `36` bytes. -/
+def sphincsPublicKey? (bytes : List UInt8) : Option Sphincs.PublicKey :=
+  if bytes.length = 36 then some (Sphincs.PublicKey.ofBytes bytes) else none
+
+/-- A leanSPHINCS signature of exactly its `signatureByteCount` bytes. -/
+def sphincsSignature? (bytes : List UInt8) : Option Sphincs.Signature :=
+  if bytes.length = Sphincs.signatureByteCount then some (Sphincs.Signature.ofBytes bytes) else none
 
 /-! ## Programs -/
 
@@ -82,12 +92,17 @@ def derefModeOf? (fpc ffp : K) : Option DerefMode :=
   else if fpc = 0 ∧ ffp = 1 then some .fp
   else none
 
-/-- The `KECCAK` output cells of its two flags `(out_two, out_all)`. -/
-def outCellsOf? (two all : K) : Option KeccakOutputCells :=
-  if two = 0 ∧ all = 0 then some .one
-  else if two = 1 ∧ all = 0 then some .two
-  else if two = 1 ∧ all = 1 then some .all
-  else none
+/-- The `KECCAK` flags of a flag word, `keccakFlagWord`'s inverse: none for a word with a bit
+past the thirteen flags, two `place` bits, or flags that are no valid combination. -/
+def keccakFlagsOf? (word : K) : Option KeccakFlags :=
+  let bit (k : Nat) : Bool := (word.lane >>> k.toUInt64) &&& 1 == 1
+  let places := (List.finRange 8).filter fun c ↦ bit (5 + c.val)
+  if 2 ^ 13 ≤ word.lane.toNat ∨ 1 < places.length then none
+  else
+    let f : KeccakFlagBits :=
+      { odd := bit 0, outOdd := bit 1, outTwo := bit 2, outAll := bit 3, val := bit 4,
+        place := places.head? }
+    if h : f.valid = true then some ⟨f, h⟩ else none
 
 /-- The instruction of a bus entry (the inverse of `entry`, where it is one). -/
 def instrOf? (e : Array K) : Option LeanIsaInstruction := do
@@ -96,16 +111,14 @@ def instrOf? (e : Array K) : Option LeanIsaInstruction := do
   match op with
   | .xor => some (.xor (x 1) (x 2) (x 3))
   | .mulNative => some (.mulNative (x 1) (x 2) (x 3))
-  | .setConstant => some (.setConstant (x 1) (E.ofLimbs (x 2) (x 3)))
+  | .setConstant => some (.setConstant (x 1) (E.ofLimbs (x 2) (x 3) (x 4)))
   | .deref => do
     let mode ← derefModeOf? (x 4) (x 5)
     some (.deref (x 1) (x 2) (x 3) mode)
   | .jump => some (.jump (x 1) (x 2) (x 3))
   | .keccak => do
-    let inOdd ← flagOf? (x 9)
-    let outOdd ← flagOf? (x 10)
-    let outCells ← outCellsOf? (x 11) (x 12)
-    some (.keccak (quad (x 1) (x 2) (x 3) (x 4)) (x 5) (x 6) (x 7) (x 8) inOdd outOdd outCells)
+    let flags ← keccakFlagsOf? (x 11)
+    some (.keccak (quad (x 1) (x 2) (x 3) (x 4)) (x 5) (x 6) (x 7) (x 8) (pair (x 9) (x 10)) flags)
 
 /-- The program a bytecode table encodes: `16 · 2^logSize` words, word `i + 2^logSize · s` slot
 `s` of instruction `i`; checked to re-encode to the same words. -/

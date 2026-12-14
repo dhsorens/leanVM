@@ -26,7 +26,7 @@ open LeanVM.Semantics LeanVM.Protocol.KeccakHash
 exponent. -/
 def readAnnouncedSizes (bytecode : List K) : VerifierProgram (Layout × Nat) := do
   let announced ← VerifierProgram.readScalars (2 + tables.length)
-  VerifierProgram.require (announced.all fun value ↦ value.limb 1 = 0)
+  VerifierProgram.require (announced.all fun value ↦ value.limb 1 = 0 ∧ value.limb 2 = 0)
   let logMemory := kToNat ((announced.headD 0).limb 0)
   let tableRows := ((announced.drop 1).take tables.length).map fun value ↦ kToNat (value.limb 0)
   let logInverseRate := kToNat ((announced.getLastD 0).limb 0)
@@ -35,12 +35,20 @@ def readAnnouncedSizes (bytecode : List K) : VerifierProgram (Layout × Nat) := 
   VerifierProgram.require (Whir.minLogStack ≤ layout.stackLog ∧ layout.stackLog ≤ Whir.maxLogStack)
   return (layout, logInverseRate)
 
-/-- Step 4, the table sumcheck at the bus point: a grind for the batch's degree in `xi`, its
-`nConstraints + nTrees` powers less one, then `xi`; each table's point and evaluations. -/
+/-- Step 2's out-of-domain sample, read right after the stack's root, which makes the opening
+binding (Annex B, `lem:ood`): a point `z` of the stack's variables, then the stack's multilinear at
+`z`; its claim `eq(z, ·)` is the last of the stacked opening's. Two candidates of the list agree at
+a random `z` with probability at most `stackLog / |E|`, so it takes no grind. -/
+def readOod (stackLog : Nat) : VerifierProgram StackClaim := do
+  let z ← VerifierProgram.sampleChallenges stackLog
+  let value ← VerifierProgram.readScalar
+  return (fun x ↦ eqEval z x, value)
+
+/-- Step 4, the table sumcheck at the bus point: `xi`, whose `nConstraints + nTrees` powers batch
+the constraints and the bus trees; each table's point and evaluations. -/
 def tablePhase (layout : Layout) (bus : BusResult) : VerifierProgram (List (List E × List E)) := do
   let nConstraints := (tables.map Table.nConstraints).sum
   let nPowers := nConstraints + nTrees
-  VerifierProgram.grindProofOfWork (grindingBits (nPowers - 1))
   let xi ← VerifierProgram.sampleChallenge
   let xiPowers := powers xi nPowers
   let constraintPowers := xiPowers.take nConstraints
@@ -52,30 +60,45 @@ def tableColumnClaims (evaluations : List (List E × List E)) : List ColumnClaim
   (globalColumnBases.zip evaluations).flatMap fun (base, point, values) ↦
     values.zipIdx.map fun (value, column) ↦ ⟨base + column, point, value⟩
 
-/-- Step 5, binding the public input: a challenge, with no grind (a line has error `1/|E|`), and
-claims on the two memory columns at `(challenge, 0, …, 0)`, each limb's claim the line through that
-limb of the public input's two halves, evaluated at the challenge by the verifier itself. The
-prover sends nothing. -/
+/-- Step 5, binding the public input: a challenge, and claims on the three memory columns at
+`(challenge, 0, …, 0)`, each limb's claim the line through that limb of the public input's two
+halves, evaluated at the challenge by the verifier itself (zero for limb `2`). The prover sends
+nothing. -/
 def publicInputPhase (layout : Layout) (publicInput : Digest256) : VerifierProgram
     (List ColumnClaim) := do
   let publicChallenge ← VerifierProgram.sampleChallenge
   let halves := digestHalves publicInput
-  let publicLimbs := ([0, 1] : List (Fin 2)).map fun limb ↦
+  let publicLimbs := ([0, 1, 2] : List (Fin 3)).map fun limb ↦
     multilinearEval [ofK (halves.1.limb limb), ofK (halves.2.limb limb)] [publicChallenge]
   let publicPoint := publicChallenge ::
     List.replicate ((layout.placement memory0).variableCount - 1) 0
   return List.zipWith (fun column value ↦ ⟨column, publicPoint, value⟩)
-    [memory0, memory1] publicLimbs
+    [memory0, memory1, memory2] publicLimbs
 
-/-- Step 6, `KECCAK`'s validity: the `KECCAK` table's point and its output lanes' evaluations,
-`values[keccakOut..keccakOut + 25]`, are the Keccak reduction's claim on the permutation's output.
-The reduction's column claims, and the point and slices of `q_keccak` it leaves for ring
-switching. -/
-def keccakPhase (layout : Layout) (evaluations : List (List E × List E)) : VerifierProgram
-    (List ColumnClaim × List E × List E) :=
+/-- The variables of the word index the `KECCAK` table's claims are batched by: the output words
+from `0`, the input words from `keccakInputBase`. -/
+def keccakWordBits : Nat := 7
+def keccakInputBase : Nat := 48
+
+/-- **The `KECCAK` table's claims** on its output words `out` and its input words `input`, at the
+table's point, as one claim on the output's bits and one on the input words, batched by an equality
+table `e` over `keccakWordBits` challenges: what the Keccak reduction takes. Each is its weights, per bit and per word, and its value. -/
+def keccakClaims (out input : List E) : VerifierProgram ((List E × E) × (List E × E)) := do
+  let weights := eqKernel (← VerifierProgram.sampleChallenges keccakWordBits)
+  let outputWeights := weights.take keccakOutputWords
+  let inputWeights := (weights.drop keccakInputBase).take keccakInputWords
+  return ((keccakOutputWeights outputWeights, dot outputWeights out),
+    (inputWeights, dot inputWeights input))
+
+/-- Step 6, `KECCAK`'s validity: the table's claims on its output and input words (`keccakClaims`)
+go to the Keccak reduction, which leaves `q_keccak`'s `64` slices at a point, for ring switching. -/
+def keccakPhase (layout : Layout) (evaluations : List (List E × List E)) :
+    VerifierProgram (List E × List E) := do
   let (point, values) := evaluations.getD opKeccak ([], [])
-  verifyKeccak (layout.tableLogHeights.getD opKeccak 0) point
-    ((List.range 25).map fun lane ↦ values.getD (keccakOut + lane) 0)
+  let (output, inputs) ← keccakClaims
+    ((List.range keccakOutputWords).map fun w ↦ values.getD (keccakOut + w) 0)
+    ((List.range keccakInputWords).map fun v ↦ values.getD (keccakInw + v) 0)
+  verifyKeccak (layout.tableLogHeights.getD opKeccak 0) point output inputs
 
 /-- Step 7's ring-switching claim on the stack: supported on `q_keccak`'s region, its weight
 carries the placement's selector. -/
@@ -102,13 +125,12 @@ def verifyExecution (bytecodeValue : List K → List E → E → VerifierProgram
   -- 5] the public input
   let publicClaims ← publicInputPhase layout publicInput
   let claims := claims ++ publicClaims
-  -- 6] KECCAK validity, by GKR over the rounds
-  let (outputs, keccakPoint, keccakSlices) ← keccakPhase layout evaluations
-  let claims := claims ++ outputs
+  -- 6] KECCAK validity: the table's claims, then GKR over the rounds
+  let (opening, slices) ← keccakPhase layout evaluations
   -- 7] ring switching, then one opening of the stack for every claim with a placement
-  let (ringTarget, ringWeight) ← ringSwitch keccakPoint keccakSlices
+  let (target, weight) ← ringSwitch opening slices
   verifyStackedOpening layout.stackLog logInverseRate
-    (ringSwitchClaim layout ringTarget ringWeight :: claims.filterMap (·.onStack layout) ++ [ood])
+    (ringSwitchClaim layout target weight :: claims.filterMap (·.onStack layout) ++ [ood])
   -- 8] the bus's bytecode claim
   bytecodeValue layout.bytecode bus.bytecodePoint bus.bytecodeValue
 

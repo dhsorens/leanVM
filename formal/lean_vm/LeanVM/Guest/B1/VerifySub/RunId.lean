@@ -116,7 +116,11 @@ theorem queryStepsOf_bind (f : α → VerifierProgram β) : ∀ (p : VerifierPro
     | [], _, h => exact absurd h (by rintro ⟨⟩)
     | [_], _, h => exact absurd h (by rintro ⟨⟩)
     | _ :: _ :: _, some _, h => exact absurd h (by rintro ⟨⟩)
-    | x0 :: x1 :: xs, none, h => exact queryStepsOf_bind f k _ a st' h
+    | x0 :: x1 :: xs, none, h =>
+      simp only [runId, runTyped] at h
+      split at h
+      · exact queryStepsOf_bind f k _ a st' h
+      · exact absurd h (by rintro ⟨⟩)
   | .query i ps k, ⟨sp, stream, os, R⟩, a, st', h => by
     cases hR : R[i]? with
     | none =>
@@ -172,7 +176,9 @@ theorem returns_of_runTyped (H : Bytes → Id Digest256) (F : KeccakState → Id
     intro s a s' h
     simp only [runTyped] at h
     split at h
-    · exact .commit height width row (ih h)
+    · split at h
+      · exact .commit height width row (ih h)
+      · cases h
     · cases h
   | query i ps k ih =>
     intro s a s' h
@@ -191,7 +197,7 @@ theorem runsWith_of_runId {p : VerifierProgram α} {s : Fs} {sp : Sponge} (hs : 
     {t : TypedState} (h : runId p ⟨sp, xs, os, R⟩ = some (a, t))
     (hst : t.stream = []) (hos : t.openings = []) (hg : t.sponge.ground = none) :
     Whir.RunsWith p s xs os R a (Tables.fsOfT t.sponge) t.roots := by
-  have hT := Tables.runT_of_runId p ⟨s, none, xs, os, R⟩ sp hs a t h
+  obtain ⟨s', hT, hcar⟩ := Tables.runT_of_runId p ⟨s, none, xs, os, R⟩ sp hs a t h
   obtain ⟨pre, opre, hs1, ho1, hf⟩ := Tables.runT_frame p _ a _ hT
   simp only [hst, hos, List.append_nil] at hs1 ho1
   subst hs1 ho1
@@ -200,7 +206,7 @@ theorem runsWith_of_runId {p : VerifierProgram α} {s : Fs} {sp : Sponge} (hs : 
   obtain ⟨sp', hc, hr⟩ := Tables.runId_of_runT p ⟨s, none, xs ++ rest, os ++ orest, R⟩ sp2 hs2 a _ e
   refine ⟨sp', ?_, hr⟩
   obtain ⟨h1, h2, h3⟩ := hc
-  exact ⟨h1, h2, h3.trans hg⟩
+  exact ⟨h1.trans hcar.1.symm, h2.trans hcar.2.1.symm, h3.trans hg⟩
 
 end
 end LeanVM.Guest.B1.VerifySub

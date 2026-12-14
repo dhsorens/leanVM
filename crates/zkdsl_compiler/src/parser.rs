@@ -20,7 +20,7 @@ mod expr;
 mod subst;
 pub(crate) use consts::const_int_expr;
 use consts::{apply_replacements, eval_const_int, gpow_bound, is_int_arith, parse_gpow_bound};
-pub use consts::{f128_literal, parse_const};
+pub use consts::{parse_const, word_literal};
 use expr::{
     binding_name, call_args, is_ident, non_ascii_code, not_reserved, parse_expr, python_string_mismatch, split_assign,
     split_aug, split_once_top, split_top, string_lit, strip_comment, strip_const_wrapper, top_level_cmp,
@@ -148,7 +148,7 @@ pub fn parse_with_constants(
     // _ < _`).
     let mut consts: BTreeMap<String, String> = BTreeMap::new();
     let mut const_order: Vec<String> = Vec::new();
-    let mut const_arrays: Vec<(String, Vec<F128>)> = Vec::new();
+    let mut const_arrays: Vec<(String, Vec<F192>)> = Vec::new();
     let mut start = 0;
     while start < lines.len() {
         let Line {
@@ -231,7 +231,7 @@ pub fn parse_with_constants(
                 // constant still works in the positions that demand a literal rather
                 // than only as a value.
                 let v = parse_const(rhs).map_err(|e| at(format!("global constant `{name}`: {e}")))?;
-                consts.insert(name, f128_literal(v));
+                consts.insert(name, word_literal(v));
             }
         }
         start += 1;
@@ -313,12 +313,13 @@ const BUILTINS: &[&str] = &[
     "assert_gpow",
     "keccak",
     "keccak_cells",
+    "keccak_row",
     "const",
     "hint_decompose_bits",
     "hint_decompose_bits_exponent",
     "hint_decompose_digits_exponent",
     "hint_windows_exponent",
-    "hint_f128_limbs",
+    "hint_limbs",
     "hint_log2_ceil",
     "hint_witness",
     "len",
@@ -932,11 +933,9 @@ type Aug<'a> = Option<(&'a str, &'static str, &'a str)>;
 /// A `hint_witness` stream name: a string literal, not empty and with no whitespace, since the
 /// hints' text form ([`isa::CompiledProgram::export_hints`]) separates its fields with spaces.
 fn stream_name(s: &str) -> Result<String, String> {
-    let name = string_lit(s).ok_or("hint_witness's stream name is a string literal: \"name\"")?;
+    let name = string_lit(s).ok_or("a stream name is a string literal: \"name\"")?;
     if name.is_empty() || name.contains(char::is_whitespace) {
-        return Err(format!(
-            "hint_witness's stream name {s} must be non-empty, with no whitespace"
-        ));
+        return Err(format!("the stream name {s} must be non-empty, with no whitespace"));
     }
     Ok(name.to_string())
 }

@@ -39,6 +39,8 @@ theorem encode_fun {n : ℕ} (f : Fin n → α) : encode f = (List.ofFn f).flatM
 
 @[simp] theorem encode_fin_val {n : ℕ} (i : Fin n) : encode i = [i.val] := rfl
 
+@[simp] theorem encode_uint8 (x : UInt8) : encode x = [x.toNat] := rfl
+
 @[simp] theorem encode_uint64 (x : UInt64) : encode x = [x.toNat] := rfl
 
 @[simp] theorem encode_bitVec {w : ℕ} (v : BitVec w) : encode v = [v.toNat] := rfl
@@ -48,7 +50,8 @@ theorem encode_fun {n : ℕ} (f : Fin n → α) : encode f = (List.ofFn f).flatM
 
 @[simp] theorem encode_K (a : K) : encode a = [a.lane.toNat] := rfl
 
-theorem encode_E (x : E) : encode x = encode (x.limb 0) ++ encode (x.limb 1) := rfl
+theorem encode_E (x : E) :
+    encode x = encode (x.limb 0) ++ encode (x.limb 1) ++ encode (x.limb 2) := rfl
 
 theorem encode_vector {n : ℕ} (v : Vector α n) : encode v = v.toList.flatMap encode := by
   rw [show encode v = encode v.get from rfl, encode_fun]
@@ -67,7 +70,8 @@ theorem encode_vector {n : ℕ} (v : Vector α n) : encode v = v.toList.flatMap 
 
 theorem encode_derefMode (m : DerefMode) : encode m = [m.ctorIdx] := rfl
 
-theorem encode_keccakOutputCells (c : KeccakOutputCells) : encode c = [c.ctorIdx] := rfl
+theorem encode_keccakFlags (f : KeccakFlags) :
+    encode f = [(LeanVM.Arithmetization.keccakFlagWord f).lane.toNat] := rfl
 
 /-! The instructions: the tag, then the tuple of the operands. -/
 
@@ -86,8 +90,9 @@ theorem encode_keccakOutputCells (c : KeccakOutputCells) : encode c = [c.ctorIdx
 @[simp] theorem encode_jump (c d f : K) :
     encode (LeanIsaInstruction.jump c d f) = 4 :: encode (c, d, f) := rfl
 
-@[simp] theorem encode_keccak (om : Fin 4 → K) (t b c o : K) (i j : Bool) (n : KeccakOutputCells) :
-    encode (LeanIsaInstruction.keccak om t b c o i j n) = 5 :: encode (om, t, b, c, o, i, j, n) :=
+@[simp] theorem encode_keccak (om : Fin 4 → K) (t b c o : K) (x : Fin 2 → K)
+    (f : KeccakFlags) :
+    encode (LeanIsaInstruction.keccak om t b c o x f) = 5 :: encode (om, t, b, c, o, x, f) :=
   rfl
 
 /-! ## The proof -/
@@ -117,8 +122,7 @@ theorem encode_child (c : Child) :
     encode c = encode c.statement ++ (encode c.freshClaim ++ encode c.proof) := rfl
 
 theorem encode_batchingHints (h : BatchingHints) :
-    encode h = encode h.lambdaGrindNonce ++
-      (encode h.sumcheckMessages ++ encode h.finalBytecodeValue) := rfl
+    encode h = encode h.sumcheckMessages ++ encode h.finalBytecodeValue := rfl
 
 theorem encode_nodeWitness (w : NodeWitness) :
     encode w = encode w.children ++ (encode w.xmssSignatures ++ (encode w.sphincsSignatures ++

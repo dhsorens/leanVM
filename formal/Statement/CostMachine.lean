@@ -174,7 +174,8 @@ instance : Encode E := .via (·.limb)
 instance {n : Nat} : Encode (Vector α n) := .via (·.get)
 instance : Encode (Option α) := .via (·.toList)
 instance : Encode DerefMode := .via (·.ctorIdx)
-instance : Encode KeccakOutputCells := .via (·.ctorIdx)
+/-- A `KECCAK`'s flags as their flag word (`keccakFlagWord`). -/
+instance : Encode KeccakFlags := .via fun f ↦ (LeanVM.Arithmetization.keccakFlagWord f).lane
 /-- A call of the permutation: `π x` as `0` then `x`, `π⁻¹ y` as `1` then `y`. -/
 instance : Encode Rpm.PermutationQuery where
   encode
@@ -188,7 +189,7 @@ instance : Encode LeanIsaInstruction where
     | .setConstant o k => 2 :: encode (o, k)
     | .deref a b c m => 3 :: encode (a, b, c, m)
     | .jump c d f => 4 :: encode (c, d, f)
-    | .keccak om t b c o i j n => 5 :: encode (om, t, b, c, o, i, j, n)
+    | .keccak om t b c o x f => 5 :: encode (om, t, b, c, o, x, f)
 
 instance : Encode PublicInput := .via (·.lanes)
 /-- A program: its log-size, then its instructions (their number depends on the log-size). -/
@@ -200,13 +201,14 @@ def encodeLeanVmKnowledgeExtractorInput (program : Semantics.LeanIsaProgram) (in
     (transcript : Rpm.Log) (proof : Proof) : List Nat :=
   encode program ++ encode input ++ encode (permutationQueries transcript) ++ encode proof
 
-/-- **An execution from its encoding**: the memory's log-size `κ`, its `2^κ` words' limbs (each
-modulo `2^64`), the steps; `none` on any other length. -/
+/-- **An execution from its encoding**: the memory's log-size `κ`, its `2^κ` words' three limbs
+(each modulo `2^64`), the steps; `none` on any other length. -/
 def decodeExecution (program : Semantics.LeanIsaProgram) : List Nat → Option (Execution program)
   | κ :: rest =>
-    if h : rest.length = 2 * 2 ^ κ + 1 then
-      some ⟨κ, fun i ↦ E.ofLimbs (K.ofLane (rest[2 * i.val]'(by omega)).toUInt64)
-        (K.ofLane (rest[2 * i.val + 1]'(by omega)).toUInt64), rest[2 * 2 ^ κ]'(by omega)⟩
+    if h : rest.length = 3 * 2 ^ κ + 1 then
+      some ⟨κ, fun i ↦ E.ofLimbs (K.ofLane (rest[3 * i.val]'(by omega)).toUInt64)
+        (K.ofLane (rest[3 * i.val + 1]'(by omega)).toUInt64)
+        (K.ofLane (rest[3 * i.val + 2]'(by omega)).toUInt64), rest[3 * 2 ^ κ]'(by omega)⟩
     else none
   | [] => none
 

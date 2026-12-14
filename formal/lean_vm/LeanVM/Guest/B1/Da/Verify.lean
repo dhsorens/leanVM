@@ -9,8 +9,7 @@ module
 import LeanVM.Guest.B1.Da.Weights
 import LeanVM.Guest.B1.Da.Padding
 public import LeanVM.Guest.B1.Da.VerifyMath
-import LeanVM.Guest.B1.Main.LoopsC
-import LeanVM.Guest.B1.Main.Facts
+import LeanVM.Guest.B1.Main.Unfolds
 public import LeanVM.Guest.Data.NameStrings
 public import LeanVM.Guest.GuestConst
 import LeanVM.Guest.B1.Digest.Loops
@@ -37,8 +36,7 @@ import LeanVM.Guest.Value.Bits
 
 `da_verify_sound_w`: under a call relation that unfolds at a frame map `Vm` and lies below
 `coreProgram.Rel`, on the count table at its argument, a run of `da_verify` returns the cells of a
-root and a challenge `z` that the witness `dvWit σ Vm` opens (`opens_of`); with `coreProgram.Rel`
-and a frame map by choice, `MeaningDaVerify` holds. `da_weights` makes the weights
+root and a challenge `z` that the witness `dvWit σ Vm` opens (`opens_of`). `da_weights` makes the weights
 the dual codeword of `z` (`ws_sound`, `weightsAt_of`); the witness's row `i` is the symbols of blob
 `i`'s cell checks' frames (`blobSyms`, at the blob loop's iteration `i`, `dvBlobV`), orthogonal to
 the dual codeword, its root at `roots·g^(2i)` (`blob_stepW`); it mentions no hash. The tree is over
@@ -217,7 +215,7 @@ variable {C : CallRel} {Vm : FrameMap}
 lies below `coreProgram.Rel`, on a memory image holding the count table at its argument, the
 returned words are the cells of a root and a challenge `z` that `dvWit σ Vm` opens. -/
 theorem da_verify_sound_w (hVm : UnfoldsV rd C Vm) (hle : CallRel.Le C (coreProgram.Rel rd))
-    (hm : MemOk rd) {σ : Val} {rets : List E} (hcw : CountWords rd (σ (.n (val% «da_verify» "byte_bits"))))
+    (hm : MemOk rd) {σ : Val} {rets : List E} (hcw : CountWords rd (σ (.n (val% «da_verify» "tabs"))))
     (hb : Stmt.HoldsList C rd σ (Fn.body fn% «da_verify») False (fun rs => rs = rets)) :
     ∃ (root : Digest256) (z : E), (dvWit σ Vm).Opens root z ∧ rets = digestCells root ++ [z] := by
   have hok := dv_ok
@@ -269,16 +267,16 @@ theorem da_verify_sound_w (hVm : UnfoldsV rd C Vm) (hle : CallRel.Le C (coreProg
   have hdot : ∀ i < r, ∑ h ∈ Finset.range 128, ∑ e ∈ Finset.range 128,
       dualAt z (128 * h + e) * (symsP i h).getD e 0 = 0 := by
     intro i hi
-    refine Eq.trans ?_ (blob i hi).2.1
+    refine Eq.trans ?_ (blob i hi).2.2.1
     refine Finset.sum_congr rfl fun h hh => ?_
     rw [hsP i h hi (Finset.mem_range.mp hh), dvSyms]
   have hblob : ∀ i < r, LoadHolds rd (σ (.n (val% «da_verify» "roots"))) (2 * i) (digestHalves (blobLeaf r symsP i)).1 ∧
       LoadHolds rd (σ (.n (val% «da_verify» "roots"))) (2 * i + 1) (digestHalves (blobLeaf r symsP i)).2 := by
     intro i hi
     obtain ⟨-, k0, k1⟩ := L1 i hi
-    have hroot := (blob i hi).2.2
-    have hc : mRoot 7 (fun h => keccak256 ((blobSyms Vm (σ (.n (val% «da_verify» "weights"))) (dvBlobV σ Vm i (.n (val% «da_verify_loop0» "b0")))
-        (dvBlobV σ Vm i (.n (val% «da_verify_loop0» "b1"))) h).flatMap E.toBytes)) = mRoot 7 (cellD symsP i) :=
+    have hroot := (blob i hi).2.2.2
+    have hc : mRoot 7 (fun h => keccak256 (Value.Keccak.cellsBytes (blobSyms Vm (σ (.n (val% «da_verify» "weights"))) (dvBlobV σ Vm i (.n (val% «da_verify_loop0» "b0")))
+        (dvBlobV σ Vm i (.n (val% «da_verify_loop0» "b1"))) h))) = mRoot 7 (cellD symsP i) :=
       mRoot_congr 7 fun h hh => by simp only [cellD, hsP i h hi (by norm_num at hh; omega)]; rfl
     rw [hc] at hroot
     rw [shift2] at k0 k1
@@ -317,7 +315,10 @@ theorem da_verify_sound_w (hVm : UnfoldsV rd C Vm) (hle : CallRel.Le C (coreProg
       daRoot_cells (by rw [maxRows_eq]; exact hr)]
   refine ⟨daRoot r (guest_const% DA_LOG_MAX_ROWS) symsP, z, ?_, ?_⟩
   · rw [dvWit, hrows]
-    exact opens_of hr1 (by rw [maxRows_eq]; exact hr) (by rw [maxRows_eq]; norm_num) hsL hdot
+    refine opens_of hr1 (by rw [maxRows_eq]; exact hr) (by rw [maxRows_eq]; norm_num) hsL
+      (fun i hi h hh => ?_) hdot
+    rw [hsP i h hi hh]
+    exact (blob i hi).2.1 h hh
   rw [← hret, copy_sound hcp26 hat, copy_sound hcp27 hat, copy_sound hcp28 hat]
   simp only [Prod.ext_iff] at hroot
   simp [digestCells, ← hroot.1, ← hroot.2, z]

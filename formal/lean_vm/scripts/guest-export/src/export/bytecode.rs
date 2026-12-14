@@ -1,7 +1,7 @@
 //! The compiled aggregation guest as Lean data (paths here are relative to `lean_vm/`). The
 //! statement's `Statement/Data/Bytecode*.lean`: the guest's code from pc `0` as blocks of at most
 //! `CHUNK` instructions (`Data.blocks`), written with the ISA's constructors (`lean_op`), an operand `i` as `a i`
-//! and a `SET` immediate as `k k0 k1` (its limbs), which `LeanVM.Guest.guestProgram`
+//! and a `SET` immediate as `k k0 k1 k2` (its limbs), which `LeanVM.Guest.guestProgram`
 //! (`Statement/LeanVmGuest.lean`) joins. The proofs' `LeanVM/Guest/Data/Offsets*.lean`: the same
 //! blocks in offset form, read off the statement's by `offset_blocks`, so that no proof evaluates a
 //! power of `g`; and `LeanVM/Guest/Data/Functions.lean`: each compiled function as a definition
@@ -11,7 +11,7 @@
 //! functions' names, entry pcs and lengths (`headers`) and the statement's blocks.
 
 use super::*;
-use isa::{DerefMode, Op, OutCells};
+use isa::{DerefMode, Op};
 use std::fmt::Write as _;
 
 /// Where the data modules go, relative to `lean_vm/`: the statement's generated data.
@@ -58,7 +58,7 @@ pub fn lean_op(op: &Op) -> String {
     match *op {
         Op::Xor { a, b, c } => format!("LeanIsaInstruction.xor (a {a}) (a {b}) (a {c})"),
         Op::Mul { a, b, c } => format!("LeanIsaInstruction.mulNative (a {a}) (a {b}) (a {c})"),
-        Op::Set { o, k } => format!("LeanIsaInstruction.setConstant (a {o}) (k {} {})", k.c0, k.c1),
+        Op::Set { o, k } => format!("LeanIsaInstruction.setConstant (a {o}) (k {} {} {})", k.c0, k.c1, k.c2),
         Op::Deref { o1, o2, o3, mode } => {
             let mode = match mode {
                 DerefMode::Cell => "cell",
@@ -74,17 +74,27 @@ pub fn lean_op(op: &Op) -> String {
             b8,
             cap,
             out,
-            in_odd,
-            out_odd,
-            out_cells,
+            x: [x0, x1],
+            flags,
         } => {
-            let out_cells = match out_cells {
-                OutCells::One => "one",
-                OutCells::Two => "two",
-                OutCells::All => "all",
-            };
+            // The flags set, by their `KeccakFlagBits` names; a placed write at byte `o` is `place := some (o / 2)`.
+            // Their validity is `rfl`, which the kernel checks.
+            let bits = [
+                (flags.in_odd, "odd"),
+                (flags.out_odd, "outOdd"),
+                (flags.out_two, "outTwo"),
+                (flags.out_all, "outAll"),
+                (flags.val, "val"),
+            ];
+            let mut fields: Vec<String> =
+                bits.iter().filter(|(b, _)| *b).map(|(_, n)| format!("{n} := true")).collect();
+            if let Some(o) = flags.place {
+                assert!(o % 2 == 0 && o < 16, "a placed write at byte {o}");
+                fields.push(format!("place := some {}", o / 2));
+            }
             format!(
-                "LeanIsaInstruction.keccak (quad (a {m0}) (a {m1}) (a {m2}) (a {m3})) (a {tail}) (a {b8}) (a {cap}) (a {out}) {in_odd} {out_odd} KeccakOutputCells.{out_cells}"
+                "LeanIsaInstruction.keccak (quad (a {m0}) (a {m1}) (a {m2}) (a {m3})) (a {tail}) (a {b8}) (a {cap}) (a {out}) (pair (a {x0}) (a {x1})) (KeccakFlags.mk {{ {} }} rfl)",
+                fields.join(", ")
             )
         }
     }
@@ -127,7 +137,7 @@ pub fn files(guest: &isa::CompiledProgram) -> Vec<File> {
     assert!(code_len < prog.len());
     for op in &prog[code_len..] {
         assert!(
-            matches!(*op, Op::Set { o: 0, k } if k == verifier::E::new(0, 0)),
+            matches!(*op, Op::Set { o: 0, k } if k == verifier::E::new(0, 0, 0)),
             "the padding is not `SET fp[0] = 0`"
         );
     }

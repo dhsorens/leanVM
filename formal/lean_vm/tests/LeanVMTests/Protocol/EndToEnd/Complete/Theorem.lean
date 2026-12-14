@@ -66,7 +66,7 @@ example : ∀ (prog : LeanIsaProgram) {s : Sizes}, s.Admissible prog → ∀ {ρ
 example : ∀ {prog : LeanIsaProgram} {s : Sizes} {input : PublicInput} {q : Column (leanIsaμ
     prog s)},
     M3Holds (inst prog s) input q → ∀ (cs : Commits),
-    Follows (fun cs' a b ↦ cs' = cs ∧ a = b ∧ TrueClaims prog s q b ∧ b.length = 2) (hPub prog s q)
+    Follows (fun cs' a b ↦ cs' = cs ∧ a = b ∧ TrueClaims prog s q b ∧ b.length = 3) (hPub prog s q)
       (Verifier.publicInputPhase (verifierLayout prog s) (publicInputDigest input)) cs :=
   follows_publicInputPhase
 
@@ -88,8 +88,8 @@ def feed {α : Type} : VerifierProgram α → List E → Option α
   | .read k, x :: xs => feed (k x) xs
   | _, _ => none
 
-/-- A field element from three words (the last two summed into the upper limb). -/
-def eK (a b c : ℕ) : E := E.ofLimbs (K.ofBits a) (K.ofBits (b + c))
+/-- A field element from three words, one a limb. -/
+def eK (a b c : ℕ) : E := E.ofLimbs (K.ofBits a) (K.ofBits b) (K.ofBits c)
 
 /-- A pseudo-random coefficient list of `n` entries. -/
 def coeffs (seed n : ℕ) : List E :=
@@ -119,11 +119,11 @@ def claimFor (mode : Option E) (c : List E) : E :=
 /-- Four `XOR` instructions. -/
 def prog4 : LeanIsaProgram := ⟨2, by decide, fun _ ↦ .xor 0 0 0⟩
 
-/-- Row counts with a table as tall as the memory, and others not powers of two: heights
+/-- Row counts with tables as tall as the memory, and others not powers of two: heights
 `2^16, 2^3, 2^16, 2^4, 2^16, 2^16`. -/
 def s₁ : Sizes := ⟨16, by decide, ![65536, 5, 40000, 9, 65536, 50000]⟩
 
-/-- The sizes are admissible for the program (their stacked size is `24 ≤ 28`). -/
+/-- The sizes are admissible for the program (their stacked size is `24 ≤ 30`). -/
 theorem admissible_s₁ : s₁.Admissible prog4 := by
   refine ⟨by decide, by decide, by decide, max_le ?_ (by decide)⟩
   refine Nat.clog_le_of_le_pow ?_
@@ -185,8 +185,8 @@ example : ∀ (D : ℕ) (L₀ L₁ L₂ : List E), L₀.length = 2 ^ D → L₁.
 
 /-! ### Small trees -/
 
-/-- A field element from three words. -/
-def eK (a b : ℕ) : E := E.ofLimbs (K.ofBits a) (K.ofBits b)
+/-- A field element from two words, the top limb zero. -/
+def eK (a b : ℕ) : E := E.ofLimbs (K.ofBits a) (K.ofBits b) 0
 
 /-- A pseudo-random list of `n` entries. -/
 def tbl (seed n : ℕ) : List E :=
@@ -263,7 +263,7 @@ attribute [local irreducible] Follows
 
 example : ∀ {prog : LeanIsaProgram} {s : Sizes} {input : PublicInput} {q : Column (leanIsaμ
     prog s)},
-    busDepth prog s < 64 → M3Honest (inst prog s) input q → ∀ (cs : Commits),
+    M3Honest (inst prog s) input q → ∀ (cs : Commits),
     Follows (fun cs' a b ↦ cs' = cs ∧ a = b ∧ BusGood prog s q b) (hBus prog s q)
       (verifyBusBalance (verifierLayout prog s)) cs :=
   follows_verifyBusBalance
@@ -272,18 +272,17 @@ example : ∀ {prog : LeanIsaProgram} {s : Sizes} {q : Column (leanIsaμ prog s)
     PublicInput},
     M3Holds (inst prog s) input q → ∀ (bus : BusResult), BusGood prog s q bus → ∀ (cs : Commits),
     Follows (fun cs' a b ↦ cs' = cs ∧ a = b ∧ TrueClaims prog s q b ∧
-        ∃ tc, b = bus.claims ++ tc ∧ tc.length = 153 ∧ ∃ z : Vector E (s.τ 5),
-          tc.filter (fun c ↦ c.column ∈ keccakOutputColumns) = honestLanes prog s q z)
+        ∃ tc, b = bus.claims ++ tc ∧ tc.length = 195 ∧ ∃ z : Vector E (s.τ 5),
+          tc.filter (fun c ↦ c.column ∈ keccakVirtualColumns) = honestVirt prog s q z)
       (hTable prog s q bus) (tablePhaseClaims (verifierLayout prog s) bus) cs :=
   follows_tablePhase
 
-example : ∀ (prog : LeanIsaProgram) (s : Sizes) (q : Column (leanIsaμ prog s)) {input :
-    PublicInput},
+example : ∀ (prog : LeanIsaProgram) (s : Sizes) (q : Column (leanIsaμ prog s)) {input : PublicInput},
     M3Holds (inst prog s) input q → ∀ {claims : List ColumnClaim}, TrueClaims prog s q claims →
-    ∀ (z : Vector E (s.τ 5)), lanesOf claims = honestLanes prog s q z → ∀ (cs : Commits),
+    ∀ (z : Vector E (s.τ 5)), virtOf claims = honestVirt prog s q z → ∀ (cs : Commits),
     Follows (fun cs' a b ↦ cs' = cs ∧ a = b ∧
-        (∀ c ∈ b.1, TrueClaim prog s q c ∧ c.column ∉ keccakOutputColumns) ∧
-        KeccakGkr.slicesTrue (s.τ 5) (qkH prog s q) b.2.1 b.2.2 ∧ b.1.length ≤ claims.length + 1)
+        (∀ c ∈ b.1, TrueClaim prog s q c ∧ c.column ∉ keccakVirtualColumns) ∧
+        KeccakGkr.slicesTrue (s.τ 5) (qkH prog s q) b.2.1 b.2.2 ∧ b.1.length ≤ claims.length)
       (hKeccakPhase prog s q claims) (keccakPhaseClaims (verifierLayout prog s) claims) cs :=
   follows_keccakPhase
 
@@ -314,8 +313,8 @@ example : tables.map Table.nConstraints = [0, 0, 0, 0, 2, 0] := refNConstraints
 
 /-! ### The assembled theorems -/
 
-example : ∀ {prog : LeanIsaProgram} {input : PublicInput} {κ : ℕ} {w : EnsembleWitness
-    (leanIsaEnsemble prog κ)}
+example : ∀ {prog : LeanIsaProgram} {input : PublicInput}
+    {κ : ℕ} {w : EnsembleWitness (leanIsaEnsemble prog κ)}
     {s : Sizes} {ρ : ℕ}, SatisfiedBy prog input w → Sizes.ofWitness w = some s →
     s.Admissible prog → validRate ρ →
     ∃ S : Strategy, ∀ chal : List Ev → E,
@@ -324,15 +323,16 @@ example : ∀ {prog : LeanIsaProgram} {input : PublicInput} {κ : ℕ} {w : Ense
         shapedI (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)) S chal :=
   leanVm_complete
 
-example : ∀ (H : Bytes → Digest256) (F : LeanVM.Semantics.KeccakState → LeanVM.Semantics.KeccakState)
+example : ∀ (H : Bytes → Digest256)
+    (F : LeanVM.Semantics.KeccakState → LeanVM.Semantics.KeccakState)
     {prog : LeanIsaProgram} {input : PublicInput}
     {κ : ℕ} {w : EnsembleWitness (leanIsaEnsemble prog κ)} {s : Sizes} {ρ : ℕ},
     SatisfiedBy prog input w → Sizes.ofWitness w = some s → s.Admissible prog → validRate ρ →
     ∀ (fuel : ℕ),
-    (∀ hist bits k sp o,
+    (∀ hist bits k sp,
       (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)).after hist = some
           (.grind bits k) →
-        findNonce F bits o sp fuel ≠ none) →
+        findNonce F bits sp fuel ≠ none) →
     ∃ S π, prove H F (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)) S
         (Id.run (seedWithHash (m := Id) H F (bytecodeWords prog) (publicInputDigest input))) fuel =
           some π ∧
@@ -340,14 +340,14 @@ example : ∀ (H : Bytes → Digest256) (F : LeanVM.Semantics.KeccakState → Le
           true :=
   exists_prove_verifyWith
 
-example : ∀ {prog : LeanIsaProgram} {input : PublicInput} {κ : ℕ} {w : EnsembleWitness
-    (leanIsaEnsemble prog κ)}
+example : ∀ {prog : LeanIsaProgram} {input : PublicInput}
+    {κ : ℕ} {w : EnsembleWitness (leanIsaEnsemble prog κ)}
     {s : Sizes} {ρ : ℕ}, SatisfiedBy prog input w → Sizes.ofWitness w = some s →
     s.Admissible prog → validRate ρ → ∀ (fuel : ℕ),
-    (∀ hist bits k sp o,
+    (∀ hist bits k sp,
       (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)).after hist = some
           (.grind bits k) →
-        findNonce keccakF1600 bits o sp fuel ≠ none) →
+        findNonce keccakF1600 bits sp fuel ≠ none) →
     ∃ S π, prove keccak256 keccakF1600 (leanVmVerifierProgram (bytecodeWords prog)
         (publicInputDigest input)) S
         (seed (bytecodeWords prog) (publicInputDigest input)) fuel = some π ∧
@@ -387,17 +387,17 @@ open LeanVM.Protocol.EndToEnd.Sound
 
 /-! ### Statement locks -/
 
-example (bytecode : List K) (publicInput : Digest256) {h : List Ev}
-    (hh : (leanVmVerifierProgram bytecode publicInput).Reachable h) : grindBits h ≤ 64 :=
-  grindBits_le_of_reachable bytecode publicInput hh
+example : ∀ (bytecode : List K) (publicInput : Digest256) {h : List Ev},
+    (leanVmVerifierProgram bytecode publicInput).Reachable h → grindBits h ≤ 64 :=
+  @grindBits_le_of_reachable
 
 example (bytecode : List K) (publicInput : Digest256) :
     GrindThenSample (leanVmVerifierProgram bytecode publicInput) :=
   grindThenSample_leanVmProgram bytecode publicInput
 
-example (point s : List E) :
-    Moves G64 False (fun _ ↦ True) (fun _ ↦ False) (ringSwitch point s) :=
-  moves_ringSwitch point s
+example : ∀ {g : ℕ → Prop} (point s : List E),
+    Moves g False (fun _ ↦ True) (fun _ ↦ False) (ringSwitch point s) :=
+  @moves_ringSwitch
 
 /-! ### The trust audit -/
 
@@ -467,13 +467,13 @@ open LeanVM.Protocol.EndToEnd.Sound
 /-! ### Statement locks -/
 
 example (layout : LeanVM.Protocol.Verifier.Layout) :
-    RetOK (fun claims : List LeanVM.Protocol.Verifier.ColumnClaim ↦ claims.length ≤ 157)
+    RetOK (fun claims : List LeanVM.Protocol.Verifier.ColumnClaim ↦ claims.length ≤ 200)
       ((LeanVM.Protocol.Verifier.verifyBusBalanceEv LeanVM.Protocol.Verifier.computedBytecodeValue layout).bind
         (LeanVM.Protocol.Verifier.tablePhaseClaims layout)) :=
   retOK_busTable _ layout
 
 example (layout : LeanVM.Protocol.Verifier.Layout) (publicInput : Digest256) :
-    RetOK (fun claims : List LeanVM.Protocol.Verifier.ColumnClaim ↦ claims.length ≤ 2)
+    RetOK (fun claims : List LeanVM.Protocol.Verifier.ColumnClaim ↦ claims.length ≤ 3)
       (LeanVM.Protocol.Verifier.publicInputPhase layout publicInput) :=
   retOK_publicInputPhase layout publicInput
 
@@ -521,7 +521,8 @@ end LeanVMTests.Protocol.EndToEnd.Sound.Returns
   are prefix-free; the bytecode and the digest name the program and the public input). The
   stacked opening enters as the interface `O : OpeningIface`.
 * **The trust audit**: the theorems depend on `propext`, `Classical.choice` and `Quot.sound` only.
-* **What is load-bearing.** The error arithmetic: `8/|E|` is within `2^-125`, `9/|E|` is not.
+* **What is load-bearing.** The error arithmetic: `2^64/|E|` is within `2^-128`, `(2^64 + 1)/|E|`
+  is not.
 -/
 
 namespace LeanVMTests.Protocol.EndToEnd.Sound.Theorem
@@ -538,7 +539,8 @@ open scoped ENNReal
 
 noncomputable example (O : OpeningIface) (prog : LeanIsaProgram) (input : PublicInput) :
     Spec (leanVmVerifierProgram (bytecodeWords prog) (publicInputDigest input)) (fun _ ↦ False)
-      (fun b h ↦ b = false ∨ stmtG O prog input h) ((2 : ℝ≥0∞)⁻¹ ^ 125) 0 0 :=
+      (fun b h ↦ b = false ∨ @GoodRun O prog input (bytecodeWords prog) (publicInputDigest input) h)
+      εmsg 0 0 :=
   leanVmSpec O (frontIface prog input) (bytecodeWords prog)
 
 noncomputable example (prog : LeanIsaProgram) (input : PublicInput) :
@@ -549,7 +551,7 @@ example (O : OpeningIface) (A : OracleComp KeccakCalls (Statement × Proof)) (QA
     (hA : IsTotalQueryBound A QA) :
     Pr{let z ← romExperiment A (verifierFam leanVmSeeds anyProgram)}[z.1.2 = true ∧
       ¬ Extracted O z.1.1.1.1 z.1.1.1.2 z.2 z.1.1.2] ≤
-      ((QA + 13708 : ℕ) : ℝ≥0∞) * ((2 : ℝ≥0∞)⁻¹ ^ 125 + failBound leanVmSeeds (QA + 13708)) :=
+      ((QA + 12767 : ℕ) : ℝ≥0∞) * (2 : ℝ≥0∞)⁻¹ ^ 128 + failBound leanVmSeeds (QA + 12767) :=
   leanVm_knowledge O A QA hA
 
 example (O : OpeningIface) (A : OracleComp KeccakCalls (Statement × Proof)) (QA : ℕ)
@@ -560,11 +562,11 @@ example (O : OpeningIface) (A : OracleComp KeccakCalls (Statement × Proof)) (QA
           some (⟨s, q⟩ : Σ s : Sizes, Column (leanIsaμ z.1.1.1.1 s)) ∧
         ∃ t, AssignmentRepresents (witnessOf z.1.1.1.1 s q) t ∧
           ValidExecution z.1.1.1.1 z.1.1.1.2 t] ≤
-      ((QA + 13708 : ℕ) : ℝ≥0∞) * ((2 : ℝ≥0∞)⁻¹ ^ 125 + failBound leanVmSeeds (QA + 13708)) :=
+      ((QA + 12767 : ℕ) : ℝ≥0∞) * (2 : ℝ≥0∞)⁻¹ ^ 128 + failBound leanVmSeeds (QA + 12767) :=
   leanVm_execution O A QA hA
 
 example (QA : ℕ) (hQ : QA ≤ 2 ^ 64) :
-    ((QA + 13708 : ℕ) : ℝ≥0∞) * ((2 : ℝ≥0∞)⁻¹ ^ 125 + failBound leanVmSeeds (QA + 13708)) ≤
+    ((QA + 12767 : ℕ) : ℝ≥0∞) * (2 : ℝ≥0∞)⁻¹ ^ 128 + failBound leanVmSeeds (QA + 12767) ≤
       (2 : ℝ≥0∞)⁻¹ ^ 60 :=
   leanVm_bound_le hQ
 
@@ -582,7 +584,7 @@ example {x x' : Statement} {h : List Ev} (hx : stmtHistory x <+: h)
 example : Function.Injective bytecodeWords := bytecodeWords_injective
 
 example : Function.Injective publicInputDigest :=
-  LeanVM.Protocol.EndToEnd.Complete.publicDigest_injective
+  LeanVM.Protocol.EndToEnd.Sound.publicInputDigest_injective
 
 /-! ### The trust audit -/
 
@@ -616,16 +618,15 @@ info: 'LeanVM.Protocol.EndToEnd.Sound.leanVm_bound_le' depends on axioms:
 
 /-! ### What is load-bearing -/
 
-/-- `8` over `|E|` is within `2^-125`. -/
-example : ((8 : ℕ) : ℝ≥0∞) / Fintype.card E ≤ εmsg := le_εmsg rfl le_rfl
+/-- `2^64` over `|E|` is within `2^-128`. -/
+example : ((2 ^ 64 : ℕ) : ℝ≥0∞) / Fintype.card E ≤ εmsg := le_εmsg rfl le_rfl
 
-/-- `9` over `|E|` is not. -/
-example : ¬ ((9 : ℕ) : ℝ≥0∞) / Fintype.card E ≤ εmsg := by
+/-- `2^64 + 1` over `|E|` is not. -/
+example : ¬ ((2 ^ 64 + 1 : ℕ) : ℝ≥0∞) / Fintype.card E ≤ εmsg := by
   rw [not_le]
-  calc εmsg = ((8 : ℕ) : ℝ≥0∞) / Fintype.card E := by
-        rw [LeanVM.Protocol.card_E, εmsg, securityBits, inv_pow_eq_div 125 128 (by norm_num)]
-        norm_num
-    _ < ((9 : ℕ) : ℝ≥0∞) / Fintype.card E :=
+  calc εmsg = ((2 ^ 64 : ℕ) : ℝ≥0∞) / Fintype.card E := by
+        rw [LeanVM.Protocol.card_E, εmsg, securityBits, inv_pow_eq_div 128 192 (by norm_num)]
+    _ < ((2 ^ 64 + 1 : ℕ) : ℝ≥0∞) / Fintype.card E :=
         ENNReal.div_lt_div_right (by simp) (by simp) (by norm_num)
 
 end LeanVMTests.Protocol.EndToEnd.Sound.Theorem

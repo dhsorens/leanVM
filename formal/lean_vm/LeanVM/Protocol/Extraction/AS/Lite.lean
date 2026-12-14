@@ -37,10 +37,10 @@ open LeanVM.Protocol.EndToEnd.Complete (publicInputDigest refNConstraints)
 attribute [local instance] lexOrd
 
 /-- The tables' widths. -/
-def tableWidthsL : List ℕ := [13, 13, 7, 14, 14, 92]
+def tableWidthsL : List ℕ := [15, 15, 8, 15, 14, 128]
 
 /-- The tables' push counts. -/
-def pushCountsL : List ℕ := [5, 5, 3, 5, 5, 28]
+def pushCountsL : List ℕ := [5, 5, 3, 5, 5, 32]
 
 theorem tableWidthsL_eq : tables.map Table.width = tableWidthsL := by decide +kernel
 
@@ -56,17 +56,18 @@ theorem skTables_take (k : ℕ) : skTables (tables.take k) = skTablesL k := by
 
 /-- The table phase's skeleton. -/
 def skTablePhaseL (heights : List ℕ) : List Op :=
-  skGrind (grindingBits (2 + nTrees - 1)) ++ [.sample] ++
+  [.sample] ++
     (skSum 4 (List.replicate (heights.foldl max 0) false) ++ skTablesL (min heights.length 6))
 
 theorem skTablePhase_eq (heights : List ℕ) : skTablePhase heights = skTablePhaseL heights := by
   unfold skTablePhase skTablePhaseL skTableSumcheck
-  rw [refNConstraints, skTables_take]
+  rw [skTables_take]
   rfl
 
 /-- The push side's depth. -/
 def pushDepthL (lm lb : ℕ) (heights : List ℕ) : ℕ :=
-  (stackOffsets ([0, lm, lb] ++ (heights.zip pushCountsL).flatMap fun x ↦ List.replicate x.2 x.1)).2
+  (stackOffsets ([0, lm, lb] ++
+    (heights.zip pushCountsL).flatMap fun x ↦ List.replicate x.2 x.1)).2
 
 theorem logRows_pushBlocks : ∀ (ts : List Table) (hs ns : List ℕ), hs.length ≤ ns.length →
     ((ts.zip (hs.zip ns)).flatMap fun x ↦ x.1.flushes.push.map fun c ↦
@@ -117,7 +118,7 @@ theorem skFront_built {bytecode : List K} {lm : ℕ} {rows : List ℕ} {layout :
 
 /-- `sizesOfL`, from the bytecode's length. -/
 def sizesOfN (length : ℕ) (announced : List E) : Option (LayoutLite × ℕ) :=
-  if (announced.all fun value ↦ value.limb 1 = 0) then
+  if (announced.all fun value ↦ value.limb 1 = 0 ∧ value.limb 2 = 0) then
     let logMemory := kToNat ((announced.headD 0).limb 0)
     let tableRows := ((announced.drop 1).take tables.length).map fun value ↦ kToNat (value.limb 0)
     let logInverseRate := kToNat ((announced.getLastD 0).limb 0)

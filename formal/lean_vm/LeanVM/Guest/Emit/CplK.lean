@@ -145,14 +145,14 @@ def vsOk (vs : List Core.V) : Bool :=
   List.rec (motive := fun _ ↦ Bool) true (fun v _ r ↦ vOk cl q v && r) vs
 noncomputable def statImm (c : ℕ) (k : Imm) : Bool :=
   inF q c && (match getF q.stat c with
-    | some (.k k0 k1) => immOk X k0 k1 k
+    | some (.k k0 k1 k2) => immOk X k0 k1 k2 k
     | _ => false)
 noncomputable def statFpg (c e : ℕ) : Bool :=
   inF q c && (match getF q.stat c with
     | some (.fpg e') => Nat.beq e e'
     | _ => false)
 noncomputable def plumbOk1 : Plumb → Bool
-  | .const c k0 k1 => statImm X q c (.lit k0 k1)
+  | .const c k0 k1 k2 => statImm X q c (.lit k0 k1 k2)
   | .gp c e => statImm X q c (.gp e)
   | .selfFp a o => statFpg q a o && statFpg q o 0
   | .fa _ _ _ => true
@@ -168,7 +168,7 @@ def atomOk (s : Site) : Core.Atom → Bool
   | .assertNe x i p => vsOk cl q [x, i, p]
   | .rangeCheck x y t1 t2 k => vsOk cl q [x, y, k] && inF q (cl t1) && inF q (cl t2)
   | .assertInK a b => vsOk cl q [a, b]
-  | .keccak ins outs _ _ => vsOk cl q ins && vsOk cl q outs
+  | .keccak ins outs _ => vsOk cl q ins && vsOk cl q outs
   | .frameAddr p _ => vOk cl q p
   | .hint _ => true
   | .touch t p => vOk cl q p && inF q (cl t)
@@ -222,7 +222,7 @@ def atomStep (s : Site) (nm : ℕ) (a : Core.Atom) : Bool × ℕ :=
     (fun x i y ↦ (vsOk cl q [x, i, y], addN q nm [x, i, y]))
     (fun x y t1 t2 k ↦ (vsOk cl q [x, y, k] && inF q (cl t1) && inF q (cl t2), addN q nm [x, y, k]))
     (fun x y ↦ (vsOk cl q [x, y], addN q nm [x, y]))
-    (fun ins outs _ _ ↦ (vsOk cl q ins && vsOk cl q outs, addN q (addN q nm ins) outs))
+    (fun ins outs _ ↦ (vsOk cl q ins && vsOk cl q outs, addN q (addN q nm ins) outs))
     (fun x run ↦ (vOk cl q x, addN q nm (x :: run)))
     (fun h ↦ (true, addN q nm (hintUses h)))
     (fun t x ↦ (vOk cl q x && inF q (cl t), addN q nm [x]))

@@ -66,7 +66,7 @@ def oqQuery1W (s : Oq) (rd : Reader) (query : E) (row : List K) (A : ℕ) (σ : 
 /-- The frame of a level-0 iteration's rows: the call of `rows`' arm `log zeros` on the challenges
 and the pair's records. -/
 def oqRowsFrame (rows : List FnId) (V : FrameMap) (σ : Val) : Val :=
-  V (rows.getD (gLog7 (σ (.n oqZeros))) 1) [σ (.n oqCoefs), σ (.n 17), σ (.n 24)]
+  V (rows.getD (gLog7 (σ (.n oqZeros))) 1) [σ (.n oqEqw), σ (.n 17), σ (.n 24)]
     [σ (.n 26), σ (.n 27), σ (.n 28), σ (.n 29)]
 
 /-- A loop iteration's positions, from its frame: two at level 0 (`base = 1`), their rows in their
@@ -84,18 +84,18 @@ arm `log zeros` on the challenges and its record. -/
 def oqFirstW (s : Oq) (row : List FnId) (rd : Reader) (V : FrameMap) (σ : Val) : QW :=
   oqQuery1W s rd (σ (.n 13))
     (l0Row (gLog7 (σ (.n oqFZeros))) 2
-      (V (row.getD (gLog7 (σ (.n oqFZeros))) 1) [σ (.n oqFCoefs), σ (.n 13)]
+      (V (row.getD (gLog7 (σ (.n oqFZeros))) 1) [σ (.n oqFEqw), σ (.n 13)]
         [σ (.n 15), σ (.n 16)])) oqAf σ
 
 /-- `opening_first`'s arguments in the function's frame (`oqMainA`'s call). -/
 def oqFirstArgs (σ : Val) : List E :=
-  [σ (.n oqMCap), σ (.n oqMFlags), σ (.n oqMCoefs), σ (.n oqMQueries), σ (.n 14), σ (.n oqMTabs),
+  [σ (.n oqMCap), σ (.n oqMFlags), σ (.n oqMEqw), σ (.n oqMQueries), σ (.n 14), σ (.n oqMTabs),
     σ (.n oqMNLast), σ (.n oqMZeros)]
 
 /-- The loop's arguments after its counter (`oqMainT`'s call). -/
 def oqLoopArgs (s : Oq) (σ : Val) : List E :=
   [σ (.n oqMN), σ (.n (oqMLoopLinks s)), σ (.n oqMQueries), σ (.n oqMNLast), σ (.n oqMZeros),
-    σ (.n oqMCoefs), σ (.n oqMTabs), σ (.n oqMCap), σ (.n oqMFlags)]
+    σ (.n oqMEqw), σ (.n oqMTabs), σ (.n oqMCap), σ (.n oqMFlags)]
 
 /-- **The opened positions of `opening_queries`**, in opening order, from its frame `σ`: the odd
 first position's off `first`'s frame (level 0, `odd = 1`), then its `N` iterations', the level-0
@@ -109,22 +109,21 @@ def oqsOf (s : Oq) (odd : ℕ) (row rows : List FnId) (first loop : FnId) (N : �
 /-- **`opening_queries` is sound with its opened positions named**, in the program `P`, at the
 specialization `name` (loop helper `loop`, first position's function `first`, shape `sh`, the
 level-0 rows' functions `row` and `rows`) at a cap depth `2 ≤ cd ≤ 8` and a level of `n ≥ 1`
-queries: on a memory image of at most `2^32` words, under a call relation `C ≤ Rel` unfolding at
-`V`, a valuation `σ` holding its body on `args` returning `rets`, with `n_last = g^(n - 1)`, the
-records naming positions of depth `pd + cd` and the split tables at `tabs`, its meaning holds for
-some iterations `N` and odd count `odd`, with the positions
+queries: on the memory `rd` of a memory image of at most `2^32` words, under a call relation
+`C ≤ Rel` unfolding at `V`, a valuation `σ` holding its body on `args` returning `rets`, with
+`n_last = g^(n - 1)`, the records naming positions of depth `pd + cd` and the split tables at
+`tabs`, its meaning holds for some iterations `N` and odd count `odd`, with the positions
 `oqsOf sh.oq odd row rows first loop N rd σ V`. -/
 def opening_queries_sound_SpecP (P : Program) (row rows : List FnId) (name loop first : FnId)
     (sh : OqShape) : Prop :=
   ∀ (cd n : ℕ), 2 ≤ cd → cd ≤ 8 → 1 ≤ n → n < 2 ^ 32 → ∀ {κ : ℕ}, κ ≤ 32 →
-    ∀ (L : MemoryImage κ) (C : CallRel) (V : FrameMap),
-    UnfoldsVP P L.read C V → CallRel.Le C (P.Rel L.read) →
+    ∀ (L : MemoryImage κ) (rd : Reader), rd = L.read → ∀ (C : CallRel) (V : FrameMap), UnfoldsVP P rd C V → CallRel.Le C (P.Rel rd) →
     ∀ (fm : Fn) (σ : Val) (args rets : List E), P.find? name = some fm →
-      fm.params.map σ = args → Stmt.HoldsList C L.read σ fm.body False (fun rs ↦ rs = rets) →
-      args.getD 7 0 = gen ^ (n - 1) → QueryRecsOk L.read (args.getD 3 0) n (sh.pd + cd) cd →
-      SplitTabs L.read (args.getD 4 0) →
-      ∃ N odd, MeaningOpeningQueries sh cd n N odd L.read
-        (oqsOf sh.oq odd row rows first loop N L.read σ V) args rets
+      fm.params.map σ = args → Stmt.HoldsList C rd σ fm.body False (fun rs ↦ rs = rets) →
+      args.getD 7 0 = gen ^ (n - 1) → QueryRecsOk rd (args.getD 3 0) n (sh.pd + cd) cd →
+      SplitTabs rd (args.getD 4 0) →
+      ∃ N odd, MeaningOpeningQueries sh cd n N odd rd
+        (oqsOf sh.oq odd row rows first loop N rd σ V) args rets
 
 /-- Every deployed specialization of `opening_queries` is sound with its opened positions
 named. -/

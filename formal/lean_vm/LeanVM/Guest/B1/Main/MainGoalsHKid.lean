@@ -18,6 +18,7 @@ import LeanVM.Guest.StmtsAppend
 import LeanVM.Guest.Batch.Def
 public import LeanVM.Guest.B1.Main.MainGoals
 public import LeanVM.Guest.B1.Main.Interface
+import LeanVM.Guest.B1.Main.Loop4
 import LeanVM.Guest.B1.Main.Basic
 import LeanVM.Guest.Value.Tower
 import Mathlib.Data.List.GetD
@@ -51,14 +52,14 @@ theorem mem_bufL {b : ℕ} {sizes : List ℕ} {cs : List (List E)} {i : ℕ} (h1
 variable (fs : FnId → ℕ) (fp : ℕ) (iv : Digest256) (s : NodeStatement) (w : NodeWitness)
 
 /-- **Buffer `i` of `main`'s honest words** sits at its base. -/
-theorem mem_hLmain {i : ℕ} (hi : i < 10) :
+theorem mem_hLmain {i : ℕ} (hi : i < 9) :
     ((mPos (hData iv s w) (fp + fs fn_idx% «main»)).getD i 0, (hOwn iv s w).getD i []) ∈
       hLmain fs fp iv s w :=
   List.mem_append_left _ (mem_bufL (by simp [mSizes]; omega) (by simp [hOwn]; omega))
 
 /-- `main`'s words read buffer `i` at `g` to its base. -/
 theorem reads_hLmain {rd : Reader} (hM : B1.Main.MemL rd (hLmain fs fp iv s w)) {i : ℕ}
-    (hi : i < 10) : ReadsAt rd (gen ^ (mPos (hData iv s w) (fp + fs fn_idx% «main»)).getD i 0)
+    (hi : i < 9) : ReadsAt rd (gen ^ (mPos (hData iv s w) (fp + fs fn_idx% «main»)).getD i 0)
       ((hOwn iv s w).getD i []) :=
   B1.Da.reads_of_memL hM (mem_hLmain fs fp iv s w hi)
 
@@ -151,6 +152,8 @@ structure KidOkC (Lin : Layout) (W D Pi Cr : ℕ) (lxt cover lxs lst spc lss s0 
     [lst, spc, k.base * gen ^ k.ex, lss, gen ^ k.es] (Returns [k.cs.1, k.cs.2])
   hV : CompleteAtD fs cert 20 fn_idx% «verify_sub» Lin
     [(k.pi s0 s1).1, (k.pi s0 s1).2, s0, s1, gsq, cfresh * gen ^ (24 * c)] (Returns [])
+  /-- The statement header's cells are `KECCAK` cells (digest halves). -/
+  tops : ∀ x ∈ [s0, s1, k.cx.1, k.cx.2, k.cs.1, k.cs.2, k.da.1, k.da.2], x.limb 2 = 0
 
 theorem gen_sq' (j : ℕ) : gen ^ j * gen ^ j = gen ^ (2 * j) := by rw [← pow_add, two_mul]
 
@@ -167,12 +170,8 @@ theorem l5Pre_straight : (l5Pre ++ [l5Tail]).all Main.Stmt.straight = true := by
 theorem l5Body_split : l5Body = (l5Pre ++ [l5Tail]) ⧺ [.ret []] := by
   simp [l5Body]
 
-theorem find_l5 : coreProgram.find? fn_idx% «main_loop4» = some (coreProgram.getD idx% «main_loop4»
-    default) :=
-  l5_idx
-
 theorem l5_loop : coreProgram.loop fn_idx% «main_loop4» = true := by
-  rw [Program.loop_of_find? find_l5, Fn.loop, l5_body, Program.id_of_find? find_l5]
+  rw [Program.loop_of_find? l5_idx, Fn.loop, l5_body, Program.id_of_find? l5_idx]
   simp [l5Tail]
 
 end
@@ -244,9 +243,9 @@ def hKid (c : ℕ) : KidH where
   es := hEs w c
   base := gen ^ hW s w c
   cx := (w.children.map fun ch =>
-    digestHalves (claimListDigest LeanXmss.PublicKey.bytes ch.statement.claims.xmss)).getD c (0, 0)
+    digestHalves (claimListDigest LeanXmssClaim.bytes ch.statement.claims.xmss)).getD c (0, 0)
   cs := (w.children.map fun ch =>
-    digestHalves (claimListDigest Sphincs.PublicKey.bytes ch.statement.claims.sphincs)).getD c
+    digestHalves (claimListDigest LeanSphincsClaim.bytes ch.statement.claims.sphincs)).getD c
     (0, 0)
   da := (w.children.map fun ch => digestHalves ch.statement.claims.daDigest).getD c (0, 0)
   defer := (w.children.map fun ch => ch.statement.deferredClaim.toWords).getD c []
@@ -265,12 +264,12 @@ theorem hKid_es {c : ℕ} (hc : c < w.children.length) :
 
 theorem hKid_cx {c : ℕ} (hc : c < w.children.length) :
     (hKid s w c).cx =
-      digestHalves (claimListDigest LeanXmss.PublicKey.bytes w.children[c].statement.claims.xmss) :=
+      digestHalves (claimListDigest LeanXmssClaim.bytes w.children[c].statement.claims.xmss) :=
   getD_map_lt _ _ _ hc
 
 theorem hKid_cs {c : ℕ} (hc : c < w.children.length) :
     (hKid s w c).cs = digestHalves
-      (claimListDigest Sphincs.PublicKey.bytes w.children[c].statement.claims.sphincs) :=
+      (claimListDigest LeanSphincsClaim.bytes w.children[c].statement.claims.sphincs) :=
   getD_map_lt _ _ _ hc
 
 theorem hKid_da {c : ℕ} (hc : c < w.children.length) :

@@ -34,7 +34,7 @@ import Mathlib.Tactic.NormNum
 # `assert_small_g_power` and `log2_ceil_in_the_exponent`, placed
 
 * `assert_small_g_power` is a leaf: on `g^e`, `e < 2^36`, and the exponent
-  table (`log2Lin sqE`, the `236` words of `exponent_tables`) it returns, within its frame. Its
+  table (`log2Lin sqE`, the `WIN_TAB_AT` words of `exponent_tables`) it returns, within its frame. Its
   range checks read the memory below `2^4` (`asg_rc_low`), its shares the table (`asg_shares`).
 * `log2_ceil_in_the_exponent` at the floor `fl` hints the `34` bits of `N` into
   a run of its frame (read by no instruction), range checks `L` and `L - fl` below `34` (the memory
@@ -95,8 +95,8 @@ variable {fs : FnId → ℕ} {cert : FnId → V → ℕ}
 /-- The exponent table at `sqE` (`ExpTables`, as words). -/
 def log2Lin (sqE : ℕ) : Main.Layout := [(sqE, expTableWords)]
 
-theorem length_expTableWords : expTableWords.length = 236 := by
-  simp [expTableWords, length_etWordsN]
+theorem length_expTableWords : expTableWords.length = winTabAt := by
+  simp [expTableWords, length_etWordsN, winTabAt]
 
 theorem memL_single {rd : Reader} {b : ℕ} {w : List E} (h : MemL rd [(b, w)]) :
     ReadsAt rd (ofK (Parameters.addressOfIndex b)) w := h (b, w) (List.mem_singleton_self _)
@@ -114,24 +114,12 @@ theorem limb_ofK_gpow_gen_off (b n off : ℕ) :
   simp only [Fin.isValue, Fin.val_zero, ↓reduceIte]
   rw [gpow_add', gpow_add']
 
-theorem regionL_log2Lin {sqE i : ℕ} (h1 : sqE ≤ i) (h2 : i < sqE + 236) :
+theorem regionL_log2Lin {sqE i : ℕ} (h1 : sqE ≤ i) (h2 : i < sqE + winTabAt) :
     RegionL (log2Lin sqE) i :=
   ⟨_, List.mem_singleton_self _, h1, by rw [length_expTableWords]; exact h2⟩
 
-theorem allocDsts_inK (c : V) (es : List Ev) : allocDsts (.inK c :: es) = allocDsts es := rfl
-theorem allocs_inK (σ : Val) (c : V) (es : List Ev) : allocs σ (.inK c :: es) = allocs σ es := rfl
-theorem addrs_inK (c : V) (es : List Ev) : addrs (.inK c :: es) = addrs es := rfl
 theorem calls_inK (c : V) (es : List Ev) : calls (.inK c :: es) = calls es := rfl
-theorem loadAddrs_inK (σ : Val) (c : V) (es : List Ev) :
-    loadAddrs σ (.inK c :: es) = loadAddrs σ es := rfl
-theorem allocDsts_app (a b : List Ev) : allocDsts (a ++ b) = allocDsts a ++ allocDsts b :=
-  List.filterMap_append
-theorem allocs_app (σ : Val) (a b : List Ev) : allocs σ (a ++ b) = allocs σ a ++ allocs σ b :=
-  List.filterMap_append
-theorem addrs_app (a b : List Ev) : addrs (a ++ b) = addrs a ++ addrs b := List.filterMap_append
 theorem calls_app (a b : List Ev) : calls (a ++ b) = calls a ++ calls b := List.filterMap_append
-theorem loadAddrs_app (σ : Val) (a b : List Ev) :
-    loadAddrs σ (a ++ b) = loadAddrs σ a ++ loadAddrs σ b := List.filterMap_append
 
 /-! ## `assert_small_g_power`, placed -/
 
@@ -231,6 +219,7 @@ theorem asg_relAtInT (κ : ℕ) (hκ4 : 4 ≤ κ) (sqE e : ℕ) (he : e < 2 ^ 36
     obtain ⟨j, hj, rfl⟩ := hA
     refine ⟨sqE + e / 16 ^ j % 16 + (34 + 16 * j), by rw [ep j hj, limb_ofK_gpow_gen_off], Or.inr ?_⟩
     have : e / 16 ^ j % 16 < 16 := Nat.mod_lt _ (by decide)
+    have hwt : 34 + 16 * 9 ≤ winTabAt := by decide
     exact regionL_log2Lin (by omega) (by omega)
   · rw [List.mem_singleton.mp ha]
     exact asgHint_exact he e0 ed
@@ -243,17 +232,6 @@ theorem asg_completeAtBE (κ : ℕ) (hκ4 : 4 ≤ κ) (sqE e : ℕ) (he : e < 2 
       (fun rd t => t.pops coreProgram rd = [] ∧ t.Every (ExactAt coreProgram rd)) (fs fn_idx% «assert_small_g_power») :=
   fun fp ↦ ⟨fs fn_idx% «assert_small_g_power», [], [], [], le_rfl, ⟨rfl, rfl⟩, fun q hq ↦ absurd hq (by simp),
     disj_nil, fun rd hlow hL ↦ asg_relAtInT κ hκ4 sqE e he fp rd hlow (by simpa using hL)⟩
-
-/-- **A words bound of `assert_small_g_power`'s trees is at least its frame**, where a memory holds the exponent
-table. -/
-theorem asg_fs_le {κ : ℕ} (hκ4 : 4 ≤ κ) {sqE B : ℕ}
-    (hT : TotalLe coreProgram fs fn_idx% «assert_small_g_power» (fun _ ↦ B))
-    (hex : ∃ rd, LowDef κ rd ∧ MemL rd (log2Lin sqE)) : fs fn_idx% «assert_small_g_power» ≤ B := by
-  obtain ⟨rd, hl, hm⟩ := hex
-  obtain ⟨t, ⟨hn, hv, hb, -, ht, -⟩, -⟩ := asg_relAtInT (fs := fs) (cert := fun _ _ ↦ 0) κ hκ4 sqE 0
-    (by norm_num) 0 rd hl hm
-  rw [← ht]
-  exact hT rd t _ _ hn hv hb
 
 /-! ## `log2_ceil_in_the_exponent`'s walk -/
 
@@ -327,11 +305,11 @@ theorem lcEvs_parts (fl : ℕ) (σ : Val) :
   rw [m4] at lb
   unfold lcEvs
   by_cases h : σ (.n (valf% «log2_ceil_in_the_exponent» "s6#1")) = 0
-  · simp only [h, ↓reduceIte, List.flatMap_nil, List.nil_append, allocDsts_app, allocs_app,
-      addrs_app, calls_app, loadAddrs_app, a1, a2, a3, a4, la]
+  · simp only [h, ↓reduceIte, List.flatMap_nil, List.nil_append, Memory.allocDsts_append, Memory.allocs_append,
+      Memory.addrs_append, calls_app, Memory.loadAddrs_append, a1, a2, a3, a4, la]
     refine ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · simp only [h, ↓reduceIte, allocDsts_app, allocs_app, addrs_app, calls_app, loadAddrs_app,
-      allocDsts_inK, allocs_inK, addrs_inK, calls_inK, loadAddrs_inK, a1, a2, a3, a4, la, b1, b2,
+  · simp only [h, ↓reduceIte, Memory.allocDsts_append, Memory.allocs_append, Memory.addrs_append, calls_app, Memory.loadAddrs_append,
+      Memory.allocDsts_inK, Memory.allocs_inK, Memory.addrs_inK, calls_inK, Memory.loadAddrs_inK, a1, a2, a3, a4, la, b1, b2,
       b3, b4, lb]
     refine ⟨rfl, rfl, rfl, rfl, rfl⟩
 
@@ -574,6 +552,8 @@ theorem lce_completeAtBE (fl : ℕ) (hfl : fl < 34) {name : FnId} {fn : Fn}
     by_cases hLf : L = fl
     · simp [h19.2 hLf, kids, extra, hLf]
     · simp [show σ (.n (valf% «log2_ceil_in_the_exponent» "s6#1")) ≠ 0 from fun h ↦ hLf (h19.1 h), kids, extra, hLf]
+  -- the logs below `2^34` index the table's first words
+  have hwt : 34 ≤ winTabAt := by decide
   have h := RelAtInT.every_of_walk hf hw hlen hexact <| relAtInWT_of_walk (P := coreProgram) (fs := fs) (cert := cert)
     (R := RegionL (log2Lin sqE)) (D := RegionL []) (Dk := fun i ↦ False ∨ outRegion kids outs i)
     (N := Nk) (fp := fp) (args := [gen ^ N, q]) (rets := [gen ^ L])

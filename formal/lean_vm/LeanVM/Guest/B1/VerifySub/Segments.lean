@@ -51,7 +51,7 @@ applies. `commitStack_runId`: the stack's commitment reads the root's two words.
 
 `ChildSegs`: on an accepted run, the child's stream is the concatenation of the segments' words
 along `flatPre` (Split.lean's `deferredFlat`): the announced sizes, the stack's root, the
-out-of-domain sample, the bus's challenges, its GKR, the tables, the Keccak reduction, the ring
+out-of-domain sample, the bus's challenges, its GKR, the tables, the `KECCAK` claims' batch and reduction, the ring
 switch, then the stacked opening from the batching challenge's state, each a carried run
 (`RunsTo`); the opening a `RunsWith` with `open_stacked`'s hypothesis (`StepsAgree`) and an end
 passing the terminal's check. `child_segments`: every
@@ -107,13 +107,14 @@ theorem runId_ret_inv {α : Type} {a b : α} {st st' : TypedState}
   rw [e, Option.some.injEq, Prod.mk.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
-theorem word_eOfNat_of {v : E} (h1 : v.limb 1 = 0) :
+theorem word_eOfNat_of {v : E} (h : v.limb 1 = 0 ∧ v.limb 2 = 0) :
     v = eOfNat (kToNat (v.limb 0)) := by
   apply E.ext
   intro i
   fin_cases i
   · simp [eOfNat, ofBits_kToNat]
-  · simp [eOfNat, h1]
+  · simp [eOfNat, h.1]
+  · simp [eOfNat, h.2]
 
 /-- **The announced sizes' run**: the words `eOfNat logMem`, the row counts, `eOfNat r`, and the
 layout `layoutOf bytecode logMem rows`. -/
@@ -123,7 +124,7 @@ theorem readSizes_inv {bytecode : List K} (hbl : bytecode.length = 2 ^ 23)
     ∃ (logMem : ℕ) (rowsN : List ℕ),
       st.stream = (eOfNat logMem :: rowsN.map eOfNat ++ [eOfNat r]) ++ st'.stream ∧
       L = Tables.layoutOf bytecode logMem rowsN ∧ 1 ≤ logMem ∧ logMem ≤ 30 ∧
-      rowsN.length = 6 ∧ (∀ n ∈ rowsN, n ≤ 2 ^ 30) ∧ 1 ≤ r ∧ r ≤ 4 ∧
+      rowsN.length = Tables.nTables ∧ (∀ n ∈ rowsN, n ≤ 2 ^ 30) ∧ 1 ≤ r ∧ r ≤ 4 ∧
       Whir.minLogStack ≤ L.stackLog ∧ L.stackLog ≤ Whir.maxLogStack := by
   rw [readAnnouncedSizes_eq] at h
   simp only [VerifierProgram.bind_eq] at h
@@ -159,7 +160,7 @@ theorem readSizes_inv {bytecode : List K} (hbl : bytecode.length = 2 ^ 23)
     split at hcond
     · rename_i hc
       obtain ⟨-, h16, h30, hall30, -, hlen⟩ := hc
-      have hlen' : rowsN.length = 6 := by rw [hlen]; rfl
+      have hlen' : rowsN.length = Tables.nTables := by rw [hlen]; rfl
       have hr30 : ∀ n ∈ rowsN, n ≤ 2 ^ 30 := by simpa using hall30
       have hLe := buildLayout_eq hbl h16 h30 hlen' hr30
       rw [hL'] at hLe
@@ -312,30 +313,63 @@ theorem commitStack_runId {μ r lanes : ℕ} {st : TypedState} {u : Unit}
       | [_], _, h => exact absurd h (by rintro ⟨⟩)
       | _ :: _ :: _, some _, h => exact absurd h (by rintro ⟨⟩)
       | x0 :: x1 :: xs, none, h =>
+        by_cases hz : x0.limb 2 = 0 ∧ x1.limb 2 = 0
+        swap
+        · simp only [VerifierProgram.readCommitment, runId, runTyped, hz, ↓reduceIte] at h
+          exact absurd h (by rintro ⟨⟩)
         have e : runId (VerifierProgram.readCommitment (Whir.stackShape μ r).1
             (Whir.stackShape μ r).2 lanes) ⟨⟨S, P, none⟩, x0 :: x1 :: xs, os, R⟩ =
             some ((), ⟨Id.run (Compile.absorb keccakF1600 (Id.run (Compile.absorb keccakF1600
               ⟨S, P, none⟩ x0 dsObserve)) x1 dsObserve), xs, os,
-              R ++ [(digestFromHalves (x0, x1), Whir.stackRow μ r lanes)]⟩) := rfl
+              R ++ [(digestFromHalves (x0, x1), Whir.stackRow μ r lanes)]⟩) := by
+          simp only [VerifierProgram.readCommitment, runId, runTyped, hz, and_self, ↓reduceIte]
+          rfl
         rw [e, Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨-, rfl⟩ := h
         exact ⟨x0, x1, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- **The stack's commitment reads two `KECCAK` cells**: the run checks the halves' top limbs. -/
+theorem commitStack_limbs {μ r lanes : ℕ} {st : TypedState} {u : Unit}
+    {st' : TypedState} (h : runId (commitStack μ r lanes) st = some (u, st')) :
+    ∃ x0 x1 : E, st.stream = x0 :: x1 :: st'.stream ∧ x0.limb 2 = 0 ∧ x1.limb 2 = 0 := by
+  obtain ⟨x0, x1, hs, -⟩ := commitStack_runId h
+  refine ⟨x0, x1, hs, ?_⟩
+  by_contra hz
+  cases hc : Whir.ladder μ r with
+  | none => unfold commitStack at h; rw [hc] at h; exact absurd h (by rintro ⟨⟩)
+  | some cfg =>
+    cases cfg with
+    | nil => unfold commitStack at h; rw [hc] at h; exact absurd h (by rintro ⟨⟩)
+    | cons level rest =>
+      rw [Whir.commitStack_eq lanes hc] at h
+      obtain ⟨⟨S, P, g⟩, stream, os, R⟩ := st
+      simp only at hs
+      subst hs
+      cases g with
+      | some _ => exact absurd h (by rintro ⟨⟩)
+      | none =>
+        simp only [VerifierProgram.readCommitment, runId, runTyped, hz, ↓reduceIte] at h
+        exact absurd h (by rintro ⟨⟩)
+
 /-! ## The segments -/
 
 /-- The carried sponge the child's run starts from. -/
-def seedFs (iv pi : Digest256) : Fs := ⟨capOf (keccakF1600 (seedInput iv pi)), []⟩
+def seedFs (iv pi : Digest256) : Fs := ⟨keccakF1600 (seedInput iv pi), []⟩
 
-/-- The announced words: the memory's log-size, the six row counts, the rate. -/
+/-- The announced words: the memory's log-size, the row counts, the rate. -/
 def sizeWords (logMem : ℕ) (rowsN : List ℕ) (rate : ℕ) : List E :=
   eOfNat logMem :: rowsN.map eOfNat ++ [eOfNat rate]
 
+/-- The claims on `KECCAK`'s virtual columns, which `keccakPhaseClaims` gives the shift. -/
+def keccakVirt (claims : List ColumnClaim) : List ColumnClaim :=
+  claims.filter fun c ↦ c.column ∈ keccakVirtualColumns
+
 /-- **An honest child's accepted run, cut into `verify_sub`'s segments** (`pi` the child's
 statement's digest): the announced sizes, the stack's root, the out-of-domain sample, the bus's
-challenges, its GKR, the tables, the Keccak reduction, the ring switch, then the stacked opening
+challenges, its GKR, the tables, the `KECCAK` claims' batch and reduction, the ring switch, then the stacked opening
 from the batching challenge's state. -/
 structure ChildSegs (bytecode : List K) (iv : Digest256) (c : Node.Child) : Type where
-  /-- The memory's log-size, the six tables' row counts, the rate. -/
+  /-- The memory's log-size, the tables' row counts, the rate. -/
   logMem : ℕ
   rowsN : List ℕ
   rate : ℕ
@@ -344,7 +378,7 @@ structure ChildSegs (bytecode : List K) (iv : Digest256) (c : Node.Child) : Type
   hlayout : layout = Tables.layoutOf bytecode logMem rowsN
   hlm1 : 1 ≤ logMem
   h30 : logMem ≤ 30
-  hrowsL : rowsN.length = 6
+  hrowsL : rowsN.length = Tables.nTables
   hrows30 : ∀ n ∈ rowsN, n ≤ 2 ^ 30
   hr1 : 1 ≤ rate
   hr4 : rate ≤ 4
@@ -359,17 +393,18 @@ structure ChildSegs (bytecode : List K) (iv : Digest256) (c : Node.Child) : Type
   x1 : E
   root : Digest256
   hroot : digestFromHalves (x0, x1) = root
+  /-- The root's halves are `KECCAK` cells. -/
+  hx01 : x0.limb 2 = 0 ∧ x1.limb 2 = 0
   /-- The out-of-domain sample. -/
   xsO : List E
   ood : StackClaim
   s2 : Fs
   runO : RunsTo (readOod layout.stackLog) ((s1.absorb x0 dsObserve).absorb x1 dsObserve) xsO ood s2
-  /-- The bus's depth, challenges and GKR. -/
-  hdepth : busDepth layout < 64
+  /-- The bus's challenges and GKR. -/
   xsB : List E
   wb : List E × E
   s3 : Fs
-  runB : RunsTo (busChallenges (busDepth layout)) s2 xsB wb s3
+  runB : RunsTo busChallenges s2 xsB wb s3
   xsG : List E
   rG : E × List E × List E
   s4 : Fs
@@ -386,6 +421,20 @@ structure ChildSegs (bytecode : List K) (iv : Digest256) (c : Node.Child) : Type
   kc : List ColumnClaim × List E × List E
   s6 : Fs
   runK : RunsTo (keccakPhaseClaims layout claims) s5 xsK kc s6
+  /-- The claims the reduction keeps: the non-virtual ones. -/
+  hkc1 : kc.1 = claims.filter fun c ↦ c.column ∉ keccakVirtualColumns
+  /-- The same segment cut in two: the `KECCAK` claims' batch, then the reduction's. -/
+  xsKc : List E
+  kcw : (List E × E) × (List E × E)
+  sKc : Fs
+  runKc : RunsTo (keccakClaims
+    ((List.range keccakOutputWords).map fun w ↦ ((keccakVirt claims).map (·.value)).getD w 0)
+    ((List.range keccakInputWords).map fun v ↦
+      ((keccakVirt claims).map (·.value)).getD (keccakInw - keccakOut + v) 0)) s5 xsKc kcw sKc
+  xsKk : List E
+  runKk : RunsTo (verifyKeccak (layout.tableLogHeights.getD opKeccak 0)
+    ((keccakVirt claims).headD default).point kcw.1 kcw.2) sKc xsKk (kc.2.1, kc.2.2) s6
+  hxsK : xsK = xsKc ++ xsKk
   /-- The ring switch. -/
   xsR : List E
   rs : E × (List E → E)
@@ -401,7 +450,7 @@ structure ChildSegs (bytecode : List K) (iv : Digest256) (c : Node.Child) : Type
   roots' : List (Digest256 × ℕ × ℕ × ℕ)
   runW : Whir.RunsWith (Whir.whirOpen layout.stackLog rate
     (batchTarget (stackClaims layout kc.1 rs.1 rs.2 ood) s7.squeeze.1))
-    ⟨capOf s7.perm, []⟩ xsW (Coverage.childOpenings bytecode iv c)
+    ⟨s7.perm, []⟩ xsW (Coverage.childOpenings bytecode iv c)
     [(root, Whir.stackRow layout.stackLog rate layout.stackLanes)] w s' roots'
   agreeW : Whir.StepsAgree layout.stackLog rate layout.stackLanes
     (batchTarget (stackClaims layout kc.1 rs.1 rs.2 ood) s7.squeeze.1) s7.perm xsW
@@ -434,10 +483,6 @@ theorem seg_runsTo {α : Type} {p : VerifierProgram α} (hp : NoCommit p) (he : 
 /-- The carried sponge of a Spec sponge with nothing waiting carries it. -/
 theorem carries_fsOfT {sp : Sponge} (hg : sp.ground = none) : (Tables.fsOfT sp).Carries sp :=
   ⟨rfl, rfl, hg⟩
-
-/-- Two carried sponges of one Spec sponge are one. -/
-theorem fs_eq_of_carries {s : Fs} {sp : Sponge} (h : s.Carries sp) : s = Tables.fsOfT sp :=
-  (Tables.eq_fsOfT h).1
 
 /-- The stack's log-size (`hmu30` weakened). -/
 theorem ChildSegs.hmu32 {bytecode : List K} {iv : Digest256} {c : Node.Child}
@@ -475,23 +520,25 @@ theorem child_segments {bytecode : List K} (hbl : bytecode.length = 2 ^ 23) (iv 
   -- the stack's root
   obtain ⟨u, st2, hB, h⟩ := runId_bind_some h
   obtain ⟨x0, x1, hsB, -, hspB, hrB, hoB⟩ := commitStack_runId hB
+  obtain ⟨y0, y1, hsB', hy0, hy1⟩ := commitStack_limbs hB
+  have hx01 : x0.limb 2 = 0 ∧ x1.limb 2 = 0 := by
+    rw [hsB] at hsB'
+    simp only [List.cons.injEq] at hsB'
+    rw [hsB'.1, hsB'.2.1]
+    exact ⟨hy0, hy1⟩
   have hg2 : st2.sponge.ground = none := by
     rw [hspB, absorb_ground, absorb_ground]; exact hg1
-  have hc2 : ((Tables.fsOfT st1.sponge).absorb x0 dsObserve).absorb x1 dsObserve =
-      Tables.fsOfT st2.sponge := by
+  have hc2 : (((Tables.fsOfT st1.sponge).absorb x0 dsObserve).absorb x1 dsObserve).Carries st2.sponge := by
     have := carries_absorb (carries_absorb (carries_fsOfT hg1) x0 dsObserve) x1 dsObserve
-    rw [← hspB] at this
-    exact fs_eq_of_carries this
+    rwa [← hspB] at this
   -- the out-of-domain sample
   obtain ⟨ood, st3, hC, h⟩ := runId_bind_some h
   obtain ⟨xsO, hxsO, hO3, hR3, hg3, runO⟩ :=
     seg_runsTo (noCommit_readOod _) (endsAny_readOod _).clear hg2 hC
-  -- the bus's depth
-  obtain ⟨hdepth, h⟩ := runId_require_bind h
   -- the bus's challenges
   obtain ⟨wb, st4, hD, h⟩ := runId_bind_some h
   obtain ⟨xsB, hxsB, hO4, hR4, hg4, runB⟩ :=
-    seg_runsTo (noCommit_busChallenges _) (endsAny_busChallenges _).clear hg3 hD
+    seg_runsTo noCommit_busChallenges endsAny_busChallenges.clear hg3 hD
   -- the bus's GKR
   obtain ⟨rG, st5, hE, h⟩ := runId_bind_some h
   obtain ⟨xsG, hxsG, hO5, hR5, hg5, runG⟩ :=
@@ -505,6 +552,26 @@ theorem child_segments {bytecode : List K} (hbl : bytecode.length = 2 ^ 23) (iv 
   obtain ⟨kc, st7, hG, h⟩ := runId_bind_some h
   obtain ⟨xsK, hxsK, hO7, hR7, hg7, runK⟩ :=
     seg_runsTo (noCommit_keccakPhaseClaims _ _) (endsAny_keccakPhaseClaims _ _).clear hg6 hG
+  -- the claims' batch and the reduction
+  unfold keccakPhaseClaims at hG
+  simp only [VerifierProgram.bind_eq, VerifierProgram.pure_eq] at hG
+  obtain ⟨-, hG⟩ := runId_require_bind hG
+  obtain ⟨kcw, stKc, hKc, hG⟩ := runId_bind_some hG
+  obtain ⟨xsKc, hxsKc, -, -, hgKc, runKc⟩ :=
+    seg_runsTo (noCommit_keccakClaims _ _) (endsAny_keccakClaims _ _).clear hg6 hKc
+  obtain ⟨o1, i1⟩ := kcw
+  obtain ⟨kp, stKk, hKk, hG⟩ := runId_bind_some hG
+  obtain ⟨xsKk, hxsKk, -, -, -, runKk⟩ :=
+    seg_runsTo (noCommit_verifyKeccak _ _ _ _) (endsAny_verifyKeccak _ _ _ _).clear hgKc hKk
+  obtain ⟨pt, sl⟩ := kp
+  obtain ⟨hkc, hst7⟩ := runId_ret_inv hG
+  subst hst7
+  have e : (pt, sl) = (kc.2.1, kc.2.2) := by rw [hkc]
+  rw [e] at runKk
+  have hxsK2 : xsK = xsKc ++ xsKk := by
+    have e := hxsK
+    rw [hxsKc, hxsKk, ← List.append_assoc] at e
+    exact (List.append_cancel_right e).symm
   -- the ring switch
   obtain ⟨rs, st8, hH, h⟩ := runId_bind_some h
   obtain ⟨xsR, hxsR, hO8, hR8, hg8, runR⟩ :=
@@ -523,7 +590,7 @@ theorem child_segments {bytecode : List K} (hbl : bytecode.length = 2 ^ 23) (iv 
     rw [Keccak.squeeze_id st8.sponge hg8, perm_eq hc8]
     rfl
   rw [hsq] at hW hacc
-  have hcS : (⟨capOf s7.perm, []⟩ : Fs).Carries ⟨s7.perm, [], none⟩ := ⟨rfl, rfl, rfl⟩
+  have hcS : (⟨s7.perm, []⟩ : Fs).Carries ⟨s7.perm, [], none⟩ := ⟨rfl, rfl, rfl⟩
   have hO : st8.openings = Coverage.childOpenings bytecode iv c := by
     rw [hO8, hO7, hO6, hO5, hO4, hO3, hoB, hO1]; rfl
   have hR : st8.roots = [(digestFromHalves (x0, x1), Whir.stackRow L.stackLog r L.stackLanes)] := by
@@ -559,9 +626,9 @@ theorem child_segments {bytecode : List K} (hbl : bytecode.length = 2 ^ 23) (iv 
     rw [hsq, queryStepsOf_bind _ _ _ _ _ hW]
     exact List.mem_append_left _ hb
   refine ⟨⟨logMem, rowsN, r, L, hL, hlm1, h30, hrowsL, hrows30, hr1, hr4, hmu20, hst30,
-    Tables.fsOfT st1.sponge, runS, x0, x1, _, rfl, xsO, ood, Tables.fsOfT st3.sponge,
-    hc2 ▸ runO, hdepth, xsB, wb, _, runB, xsG, rG, _, runG, xsT, bus, claims, _,
-    RunsTo.tablesSeg_claimed runT hclaim, xsK, kc, _, runK, xsR, rs, s7, runR, hcl, stream8, w, _, _,
+    Tables.fsOfT st1.sponge, runS, x0, x1, _, rfl, hx01, xsO, ood, Tables.fsOfT st3.sponge,
+    runO.congr_start hc2.1.symm hc2.2.1.symm, xsB, wb, _, runB, xsG, rG, _, runG, xsT, bus, claims, _,
+    RunsTo.tablesSeg_claimed runT hclaim, xsK, kc, _, runK, by rw [hkc], xsKc, _, _, runKc, xsKk, runKk, hxsK2, xsR, rs, s7, runR, hcl, stream8, w, _, _,
     runW,
     agreeW, hacc, ?_, hann, childRead_isSome hvd⟩⟩
   have h0 : Coverage.childStream bytecode iv c =
