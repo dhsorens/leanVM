@@ -5,18 +5,18 @@
 [scenario.fiat-shamir-prover]
 backend = "lean"
 opaque = [
+  # The grind's search: `find_map` over `0..`, which the hax Lean library has no iterator for, with
+  # a closure handed to `S::find_first` as a `&dyn Fn`, which Aeneas types as the closure's own
+  # `Fn` and Lean rejects.
+  "crate::_::grind",
+  # `flat_map`, which the hax Lean library's `Iterator` does not carry.
+  "crate::merkle::hash_words",
+
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
   "crate::_::find_first",  # Aeneas: internal error: please file an issue
   "crate::merkle::open",  # Aeneas: unreachable
   "{impl crate::Search for crate::Sequential}::find_first",  # Aeneas: internal error: please file an issue
-  "crate::_::grind",  # Lean: application type mismatch: the argument
-  "crate::_::sample",  # Lean: type mismatch
-  "crate::_::sample_vec",  # Lean: type mismatch
-  "crate::merkle::hash_words",  # Lean: invalid field `flat_map`: the environment does not contain `core.iter.
-  "crate::transcript::_::add_root",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextendshare
-  "crate::transcript::_::into_proof",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
-  "crate::transcript::_::send",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
 ]
 exclude = [
   # Their signatures crash Aeneas while translating the `Iterator` trait.

@@ -9,6 +9,18 @@
 [scenario.primitives]
 backend = "lean"
 opaque = [
+  # The grind's search on the pool (`parallel::find_first`), behind the transcript's `Search`:
+  # the method is an axiom, so that the instance the provers' `ProverState` names exists.
+  "{impl fiat_shamir_prover::Search for crate::transcript::Pool}::find_first",
+
+  # `iter_mut().enumerate()` in a closure handed to the pool: the hax Lean library has no
+  # `IntoIterator for &mut [T]`, and Aeneas returns the closure's `&mut` chunk written back, which
+  # the library's `Fn` has no place for.
+  "crate::field::g_powers",
+  # `<&mut [T; 8]>::try_from(dst).expect(..)`: Aeneas takes a back function from `expect`, which
+  # the hax Lean library's does not return.
+  "crate::field::lanes::_::store",
+
   # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
   # patched, modelled, or reduced to a reportable case.
   "crate::field::lanes::portable::transpose_bits",  # Aeneas: internal error: please file an issue
@@ -19,15 +31,9 @@ opaque = [
   "crate::multilinear::product_sumcheck",  # Aeneas: unreachable
   "crate::multilinear::shrink_eq_high",  # Aeneas: unimplemented
   "crate::bit_fold::_::fold_columns",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
-  "crate::bit_fold::_::fold_row",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
-  "crate::bit_fold::_::new",  # Lean: unknown identifier `core.num.usize.isolate_lowest_one`
   "crate::cast_slice",  # Lean: unknown identifier `core.slice.slice.as_ptr`
   "crate::cast_slice_mut",  # Lean: unknown identifier `core.mem.size_of_val`
-  "crate::field::g_powers",  # Lean: unknown identifier `core.mutaslice.insts.coreitertraitscollectintoiter
   "crate::field::gf2_64x3::_::to_le_bytes",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
-  "crate::field::lanes::_::store",  # Lean: unknown identifier `core.mutaarray.insts.coreconverttryfrommutaslicetr
-  "crate::field::lanes::_::sum",  # Lean: unknown constant `core.array.iter.intoiter.insts.coreitertraitsiterato
-  "crate::field::lanes::portable::_::sum",  # Lean: unknown constant `core.array.iter.intoiter.insts.coreitertraitsiterato
   "crate::field::lanes::portable::transpose_bytes",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
   "{impl core::ops::bit::BitXorAssign<_> for crate::field::gf2_64x3::F192Unreduced}::bitxor_assign",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
 ]
@@ -43,5 +49,4 @@ exclude = [
   "{impl core::iter::traits::accum::Sum<_> for _}",
   "{impl core::iter::traits::accum::Product<_> for _}",
   # The grind's search on the pool: `find_first` takes a `&dyn Fn`.
-  "{impl fiat_shamir_prover::Search for crate::transcript::Pool}",
 ]

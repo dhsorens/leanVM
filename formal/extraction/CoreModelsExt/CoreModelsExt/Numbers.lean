@@ -29,6 +29,11 @@ def core.num.Usize.trailing_zeros (x : Std.Usize) : RustM Std.U32 :=
   let bits := Std.UScalarTy.Usize.numBits
   ok ⟨BitVec.ofNat 32 (((List.range bits).find? fun i => x.val.testBit i).getD bits)⟩
 
+/-- `usize::isolate_lowest_one`: the operand with every bit but its lowest set one cleared,
+zero for zero. -/
+def core.num.Usize.isolate_lowest_one (x : Std.Usize) : RustM Std.Usize :=
+  ok ⟨x.bv &&& (-x.bv)⟩
+
 /-- `usize::next_power_of_two`: the least power of two at least `x` (`1` for zero). Its
 overflow panics, as overflow does throughout the extraction (Rust's debug semantics). -/
 def core.num.Usize.next_power_of_two (x : Std.Usize) : RustM Std.Usize :=
@@ -43,6 +48,10 @@ def core.num.Usize.next_multiple_of (x rhs : Std.Usize) : RustM Std.Usize :=
     let m := (x.val + rhs.val - 1) / rhs.val * rhs.val
     if h : m < 2 ^ Std.UScalarTy.Usize.numBits then ok (Std.UScalar.ofNatCore m h)
     else fail .panic
+
+/-- `&usize >> usize`, as `usize >> usize`: a panic for a shift of the width or more. -/
+def core.Usize.Insts.CoreOpsBitShrShared0UsizeUsize.shr (self rhs : Std.Usize) : RustM Std.Usize :=
+  self >>> rhs
 
 /-- `&u32 + u32`, failing on overflow as `u32 + u32` does. -/
 def core.U32.Insts.CoreOpsArithAddShared0U32U32.add (self rhs : Std.U32) : RustM Std.U32 :=

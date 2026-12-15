@@ -13,6 +13,8 @@ include = [
   "crate::map_collect",
   "crate::map_reduce",
   "crate::find_first",
+  "crate::filled",
+  "crate::num_threads",
 ]
 opaque = [
   # The entry points the extracted crates call: dispatches to the pool. (`SendPtr`, the raw
@@ -22,4 +24,7 @@ opaque = [
   "crate::map_collect",
   "crate::map_reduce",
   "crate::find_first",
+  "crate::filled",
+  # The pool's size, set once before it starts, from the caller or the host.
+  "crate::num_threads",
 ]

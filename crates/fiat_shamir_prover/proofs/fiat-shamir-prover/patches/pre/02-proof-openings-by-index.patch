@@ -1,0 +1,51 @@
+Gap: `self.proof.extend(self.openings.iter().rev().flatten())` in `into_proof` - `flatten` over `&Vec<u8>` items: Aeneas hands the hax Lean library's `flatten` the items' `IntoIterator`, where it takes an `Iterator`, so Lean rejects the body
+The openings are appended by index from the last to the first, each whole (`extend_from_slice`):
+the bytes `rev().flatten()` yields, in its order.
+Tests: into_proof_by_index_matches_the_chain, against the chain copied from the source: the proof
+with 0 to 4 openings after a scalar, of 0, 1 and 2 bytes, every byte different.
+mutation: the openings from the first to the last -> it fails.
+
+diff --git a/crates/fiat_shamir_prover/src/transcript.rs b/crates/fiat_shamir_prover/src/transcript.rs
+index dab5c9e7f9..eb25f65aaf 100644
+--- a/crates/fiat_shamir_prover/src/transcript.rs
++++ b/crates/fiat_shamir_prover/src/transcript.rs
+@@ -37,7 +37,11 @@ impl<F: Scalar, S: Search> ProverState<F, S> {
+     }
+ 
+     pub fn into_proof(mut self) -> Vec<u8> {
+-        self.proof.extend(self.openings.iter().rev().flatten());
++        let mut i = self.openings.len();
++        while i > 0 {
++            i -= 1;
++            self.proof.extend_from_slice(&self.openings[i]);
++        }
+         self.proof
+     }
+ 
+@@ -111,3 +115,26 @@ impl<F: Scalar, S: Search> ProverState<F, S> {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::Sequential;
++    use verifier::E;
++
++    /// `into_proof` by index against the iterator chain it replaces, copied here: the scalars, then the openings
++    /// from the last to the first, with an empty opening among them and with none.
++    #[test]
++    fn into_proof_by_index_matches_the_chain() {
++        for n in 0..5u8 {
++            let mut ps = ProverState::<E, Sequential>::from_label(b"t");
++            ps.add_scalar(E::new(1, 2, 3));
++            for k in 0..n {
++                ps.add_merkle_opening((0..k % 3).map(|b| 16 * k + b).collect());
++            }
++            let mut expected = ps.proof.clone();
++            expected.extend(ps.openings.iter().rev().flatten());
++            assert_eq!(ps.into_proof(), expected, "{n} openings");
++        }
++    }
++}

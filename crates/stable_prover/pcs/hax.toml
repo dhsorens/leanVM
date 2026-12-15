@@ -38,22 +38,15 @@ opaque = [
   "crate::whir_lanes::_::fold",  # Aeneas: unreachable
   "{impl crate::whir::FoldRounds for crate::whir::Dense}::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "{impl crate::whir::FoldRounds for crate::whir_lanes::LaneRounds}::fold",  # Aeneas: unreachable
-  "crate::collect_chunks",  # Lean: unknown identifier `alloc.vec.vecarray.into_flattened`
   "crate::merkle::_::from_leaves",  # Lean: type mismatch
   "crate::ntt::_::encode_interleaved_in_place",  # Lean: type mismatch
   "crate::ntt::_::encode_rows",  # Lean: type mismatch
-  "crate::ntt::_::twiddle",  # Lean: unknown identifier `core.usize.insts.coreopsbitshrshared0usizeusize.sh
   "crate::ntt::written",  # Lean: expected a product type, got
   "crate::ntt::zip_rows",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
-  "crate::stack_open::basis::_::new",  # Lean: unknown constant `core.iter.traits.exact_size.exactsizeiterator.len.de
-  "crate::stack_open::commit",  # Lean: unknown constant `stable_primitives.transcript.pool.insts.fiat_shamir_
   "crate::whir::commit",  # Lean: type mismatch
   "crate::whir::commit_ext",  # Lean: type mismatch
-  "crate::whir::fold_rounds",  # Lean: unknown constant `stable_primitives.transcript.pool.insts.fiat_shamir_
-  "crate::whir::sample_queries",  # Lean: unknown constant `stable_primitives.transcript.pool.insts.fiat_shamir_
   "crate::whir_induce::tensor",  # Lean: type mismatch
-  "crate::whir_lanes::_::finish",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
-  "crate::whir_lanes::row",  # Lean: unknown identifier `core.shared0slice.insts.coredefaultdefault`
+  "crate::whir_lanes::_::finish",  # Lean: unknown identifier `stable_primitives.p.insts.coreopsfunctionfnmuttupl
 ]
 exclude = [
   # Their signatures crash Aeneas while translating the `Iterator` trait.
