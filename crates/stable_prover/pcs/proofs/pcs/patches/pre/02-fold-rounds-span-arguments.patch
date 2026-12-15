@@ -1,0 +1,21 @@
+Gap: `level` and `round` in `fold_rounds`, read only by its tracing span - mechanical.py takes the span out, which leaves the two unused, and `hax.sh test` holds the patched source to clippy with warnings denied
+The two bindings are marked unused (`_level`, `_`). Nothing the function computes reads them.
+Tests: (no branches) the rewrite renames two bindings that nothing reads, so there is no behaviour
+to break; projected_lane_rounds_match_the_dense_rounds runs the function.
+mutation: none to make.
+
+diff --git a/crates/stable_prover/pcs/src/whir.rs b/crates/stable_prover/pcs/src/whir.rs
+index eded10f391..9a075c9706 100644
+--- a/crates/stable_prover/pcs/src/whir.rs
++++ b/crates/stable_prover/pcs/src/whir.rs
+@@ -162,8 +162,8 @@ pub(crate) trait FoldRounds {
+ }
+ 
+ /// Level `level`'s `k` fold rounds: each round's polynomial, then its challenge.
+-fn fold_rounds(ps: &mut ProverState, lanes: &mut impl FoldRounds, level: usize, k: usize) {
+-    for round in 0..k {
++fn fold_rounds(ps: &mut ProverState, lanes: &mut impl FoldRounds, _level: usize, k: usize) {
++    for _ in 0..k {
+         let [zero, infinity] = lanes.message();
+         ps.add_round_poly(&[zero, F192::ZERO, infinity], false);
+         lanes.fold(ps.sample());
