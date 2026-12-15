@@ -10,8 +10,9 @@ backend = "lean"
 opaque = [
   # A table's columns are named by `&str` constants (`ARITH_COLUMNS`, ..): Aeneas reports
   # "unimplemented" on each use of a constant slice of `&str`, a borrow of borrows, and does not
-  # translate `format!`. Patch 20 leaves the names to these two, which `table` calls for the
-  # `columns` field alone: the walk of a proof reads the columns' numbers, never their names.
+  # translate `format!`. Patch 20 leaves the names to these two, and patch 22 takes them out of
+  # `Table`: only `Table::columns` calls them, and the walk of a proof, which reads the columns'
+  # numbers and never their names, reaches neither.
   "crate::layout::column_names",
   "crate::layout::keccak_columns",  # `format!`, and an internal error at layout.rs:440
 

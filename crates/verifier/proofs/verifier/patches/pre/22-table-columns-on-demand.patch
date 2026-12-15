@@ -1,0 +1,149 @@
+Gap: `Table`'s field `columns: Vec<String>`, which patch 20 left `table` filling with a call of `column_names` - `column_names` is extracted as a signature only (with `keccak_columns`: Aeneas reports "unimplemented" on a constant slice of `&str` and does not translate `format!`), so `table`, and with it `tables`, `build_layout` and the walk of a proof, bound an axiom whose result nothing says is a value
+The names are no longer stored: `Table` loses the field, and `Table::columns()` returns
+`column_names(self.opcode)`, which is what `table` stored in it, since `table` is the one place a
+`Table` is made and it stores `opcode` with `column_names(opcode)`. Nothing writes the field after.
+`table` is otherwise unchanged. After patch 20 the field has no reader outside this module's tests
+(`width` and `count_columns` go by opcode), and no other crate reads it, so no caller changes and
+the walk of a proof computes what it did. `column_names` and `keccak_columns` stay opaque, reached
+only from `Table::columns`, which nothing extracted calls.
+Not a mechanical rewrite: a field becomes a method.
+Tests: (no branches). The tests patch 20 added now read the names through `Table::columns()`:
+layout::tests::tables_and_flushes_match_the_source holds every table's `columns()` to the names
+the source's `tables`, copied into the test module, stores in the field (`tables_source` returns
+them beside each table), and layout::tests::widths_and_count_columns_match_the_names holds the
+width, the padding row and the count columns to them.
+mutation: `columns()` with `column_names(OP_SET)` for every table; with `column_names(self.opcode
+^ 1)`; with the last name dropped -> each fails tables_and_flushes_match_the_source,
+widths_and_count_columns_match_the_names, keccak_rows_make_the_models_accesses and
+keccak_reads_pin_every_input_bit. The first is NOT caught by the real-proof suite
+(`-p stable_lean_vm_core --test verifiers`): no verifier reads a name.
+
+diff --git a/crates/verifier/src/layout.rs b/crates/verifier/src/layout.rs
+index 711f3ed..7be5b5a 100644
+--- a/crates/verifier/src/layout.rs
++++ b/crates/verifier/src/layout.rs
+@@ -242,7 +242,6 @@ impl Flushes {
+ /// One instruction's table: its columns, its bus flushes, its constraints.
+ pub struct Table {
+     pub opcode: usize, // also its index in the table list, so g^opcode is its bytecode tag
+-    pub columns: Vec<String>,
+     pub padding: Vec<E>, // the row a padding row holds
+     pub flushes: Flushes,
+ }
+@@ -260,6 +259,11 @@ impl Table {
+         self.constraints(&vec![E::ZERO; self.width()]).len()
+     }
+ 
++    /// The names of the table's columns, in order.
++    pub fn columns(&self) -> Vec<String> {
++        column_names(self.opcode)
++    }
++
+     pub fn width(&self) -> usize {
+         TABLE_WIDTHS[self.opcode]
+     }
+@@ -784,12 +788,11 @@ fn column_names(opcode: usize) -> Vec<String> {
+     }
+ }
+ 
+-/// Table `opcode`, with its columns' names and a padding row of zeros.
++/// Table `opcode`, with a padding row of zeros.
+ fn table(opcode: usize, flushes: Flushes) -> Table {
+     Table {
+         opcode,
+         padding: vec![E::ZERO; TABLE_WIDTHS[opcode]],
+-        columns: column_names(opcode),
+         flushes,
+     }
+ }
+@@ -1320,19 +1323,18 @@ mod tests {
+         lanes
+     }
+ 
+-    fn tables_source() -> Vec<Table> {
+-        let table = |opcode, columns: Vec<String>, flushes| Table {
+-            opcode,
+-            padding: vec![E::ZERO; columns.len()],
+-            columns,
+-            flushes,
++    /// The source's tables, each with the names the source kept in its `columns` field.
++    fn tables_source() -> Vec<(Table, Vec<String>)> {
++        let table = |opcode, columns: Vec<String>, flushes| {
++            let padding = vec![E::ZERO; columns.len()];
++            (Table { opcode, padding, flushes }, columns)
+         };
+         let named = |columns: &[&str]| columns.iter().map(|name| name.to_string()).collect();
+         let mut keccak = table(OP_KECCAK, keccak_columns(), flushes_keccak_source());
+         // A padding row is zero, but for KECCAK's output words: a padding row permutes zeros.
+         let mut output = [0; STATE_LANES];
+         keccak_f(&mut output);
+-        for (padding, word) in keccak.padding[KECCAK_OUT..KECCAK_INW]
++        for (padding, word) in keccak.0.padding[KECCAK_OUT..KECCAK_INW]
+             .iter_mut()
+             .zip(output_words(&output))
+         {
+@@ -1432,10 +1434,11 @@ mod tests {
+         assert_eq!(tables.len(), N_TABLES);
+         for (opcode, table) in tables.iter().enumerate() {
+             assert_eq!(table.opcode, opcode);
+-            assert_eq!(table.width(), table.columns.len());
+-            assert_eq!(table.padding.len(), table.columns.len());
+-            let counts: Vec<usize> = (0..table.columns.len())
+-                .filter(|&i| table.columns[i].starts_with("cnt"))
++            let columns = table.columns();
++            assert_eq!(table.width(), columns.len());
++            assert_eq!(table.padding.len(), columns.len());
++            let counts: Vec<usize> = (0..columns.len())
++                .filter(|&i| columns[i].starts_with("cnt"))
+                 .collect();
+             assert_eq!(table.count_columns(), counts);
+             assert!(!counts.is_empty());
+@@ -1468,15 +1471,15 @@ mod tests {
+         let (tables, source) = (tables(), tables_source());
+         assert_eq!(tables.len(), source.len());
+         assert_eq!(tables.len(), N_TABLES);
+-        for (table, table_source) in tables.iter().zip(&source) {
++        for (table, (table_source, names)) in tables.iter().zip(&source) {
+             assert_eq!(
+-                (table.opcode, &table.columns, &table.padding),
+-                (table_source.opcode, &table_source.columns, &table_source.padding)
++                (table.opcode, &table.columns(), &table.padding),
++                (table_source.opcode, names, &table_source.padding)
+             );
+             same_flushes(&table.flushes, &table_source.flushes);
+         }
+         for opcode in 0..N_TABLES {
+-            assert_eq!(column_names(opcode), source[opcode].columns);
++            assert_eq!(column_names(opcode), source[opcode].1);
+             assert_eq!(column_names(opcode).len(), TABLE_WIDTHS[opcode]);
+         }
+         let padded = &tables[OP_KECCAK].padding;
+@@ -1795,8 +1798,8 @@ mod tests {
+             assert_eq!(layout.tables.len(), source.tables.len());
+             for (table, table_source) in layout.tables.iter().zip(&source.tables) {
+                 assert_eq!(
+-                    (table.opcode, &table.columns, &table.padding),
+-                    (table_source.opcode, &table_source.columns, &table_source.padding)
++                    (table.opcode, table.columns(), &table.padding),
++                    (table_source.opcode, table_source.columns(), &table_source.padding)
+                 );
+             }
+ 
+@@ -2171,7 +2174,7 @@ mod tests {
+         let key = |x: &(E, [E; 3])| (x.0.c0, x.0.c1, x.0.c2);
+         for word in valid_words() {
+             for _ in 0..4 {
+-                let mut row = row(&mut rng, word, &t.columns);
++                let mut row = row(&mut rng, word, &t.columns());
+                 let mut got = accesses(t, &row.cols);
+                 got.sort_by_key(key);
+                 row.accesses.sort_by_key(key);
+@@ -2193,7 +2196,7 @@ mod tests {
+         words.dedup_by_key(|w| *w & !writes);
+         let mut rng = Rng(0x0bad_cafe_f00d_1234);
+         for word in words {
+-            let row = row(&mut rng, word, &t.columns);
++            let row = row(&mut rng, word, &t.columns());
+             let fill1 = row.cols[head("fill1")].c0;
+             let a: [u64; 25] = std::array::from_fn(|l| row.cols[KECCAK_IN + l].c0);
+             // The cells read: the thirteen and the value slots' four.
