@@ -5,34 +5,20 @@
 [scenario.fiat-shamir-prover]
 backend = "lean"
 opaque = [
-  # Proof-of-work search: a parallel batched search (`parallel::find_first`) whose closure
-  # borrows the state, which Aeneas cannot join across the loop (lib.rs:172).
-  "crate::_::grind_pow",
+  # The grind's search: `find_map` over `0..`, which the hax Lean library has no iterator for, with
+  # a closure handed to `S::find_first` as a `&dyn Fn`, which Aeneas types as the closure's own
+  # `Fn` and Lean rejects.
+  "crate::_::grind",
+  # `flat_map`, which the hax Lean library's `Iterator` does not carry.
+  "crate::merkle::hash_words",
 
-  # Rejected since the sync with upstream of 2026-11-23: each to be patched, modelled, or reduced to a
-  # reportable case.
+  # `(0..n).find(..)` over a `&dyn Fn`: `find` is excluded below.
   "crate::_::find_first",  # Aeneas: internal error: please file an issue
-  "crate::{impl crate::Search for crate::Sequential}::find_first",  # Aeneas: internal error: please file an issue
-  "crate::_::grind_from",  # Lean: unknown identifier `keccak256.lanes.first_nonce`
-  "crate::_::sample",  # Lean: type mismatch
-  "crate::_::sample_vec",  # Lean: type mismatch
-  "crate::merkle::hash_words",  # Lean: invalid field `flat_map`: the environment does not contain `core.iter.
-  "crate::merkle::open",  # Lean: invalid field `map`: the environment does not contain `core.iter.trait
-
-  # Not yet triaged: left here by repair.py with what Aeneas or Lean reported. Each is to be
-  # patched, modelled, or reduced to a reportable case.
-  "crate::transcript::_::into_proof",  # Lean: unknown identifier `alloc.sharedavec.insts.coreitertraitscollectintoit
-  "crate::transcript::_::send",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextend.exte
-  "crate::_::grind",  # Lean: application type mismatch: the argument
-  "crate::transcript::_::add_root",  # Lean: unknown constant `alloc.vec.vec.insts.coreitertraitscollectextendshare
+  "{impl crate::Search for crate::Sequential}::find_first",  # Aeneas: internal error: please file an issue
+  # Closures over the callers' `node` and `row`, `flat_map`, `dedup_by_key`, `binary_search`.
+  "crate::merkle::open",  # Aeneas: unreachable
 ]
 exclude = [
-  # Wire encoding, derived by serde: its traits are mutually recursive, which Aeneas does not
-  # model, and `Deserialize`'s visitors do not translate.
-  "{impl serde_core::ser::Serialize for crate::merkle::PrunedMerklePaths}",
-  "{impl serde_core::de::Deserialize for crate::merkle::PrunedMerklePaths}",
-  "{impl serde_core::ser::Serialize for crate::transcript::Proof}",
-  "{impl serde_core::de::Deserialize for crate::transcript::Proof}",
   # Their signatures crash Aeneas while translating the `Iterator` trait.
   "core::iter::traits::iterator::Iterator::find",
   "core::slice::iter::_::find",

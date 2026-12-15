@@ -3,8 +3,7 @@
 #
 # A thread pool: workers, atomics, parking, `thread_local!`, and raw pointers handed across
 # threads, none of which the toolchain translates. The extraction is scoped to the pure
-# arithmetic the pool's callers read (`include`); the pool's shape, which depends on the host
-# and the environment, is an opaque item.
+# arithmetic the pool's callers read (`include`).
 [scenario.parallel]
 backend = "lean"
 include = [
@@ -14,11 +13,10 @@ include = [
   "crate::map_collect",
   "crate::map_reduce",
   "crate::find_first",
+  "crate::filled",
+  "crate::num_threads",
 ]
 opaque = [
-  # Read once from `LEANVM_NUM_THREADS` and the OS into a `OnceLock`.
-  "crate::topology::topology",
-
   # The entry points the extracted crates call: dispatches to the pool. (`SendPtr`, the raw
   # pointer they hand it, is transparent: they build one.)
   "crate::init",
@@ -26,4 +24,7 @@ opaque = [
   "crate::map_collect",
   "crate::map_reduce",
   "crate::find_first",
+  "crate::filled",
+  # The pool's size, set once before it starts, from the caller or the host.
+  "crate::num_threads",
 ]
