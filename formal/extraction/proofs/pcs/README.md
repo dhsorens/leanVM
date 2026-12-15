@@ -82,10 +82,12 @@ One file per Rust module, bottom up. A file's helpers go in the directory of its
 | --- | --- |
 | `Defs.lean` | how a Rust `F64`, `F192`, table and transcript stand for the statement's |
 | `Run.lean` | `runTo`, `runTo_fst`, `At` |
+| `Monads.lean` | the associativity of a program's and a script's `bind` |
 | `Reps.lean` | `TreeIs`, `DataIs`, `NttIs`, `Rounds`, `BasisIs`, `ColumnIs`, `RingIs`, the end theorem's two sides |
 | `PoolSpec.lean` | the pool's specification (trusted) |
 | `GrindSpec.lean` | the grind's specification (trusted) |
 | `Field.lean` | `stable_primitives::field`: the operations of `F64` and `F192`, `powers`, `dot` |
+| `Lanes.lean` | `stable_primitives::field::lanes`: the portable lane types, eight values side by side |
 | `Transcript.lean` | `fiat_shamir_prover`: the sponge, and each transport operation as a move of the run |
 | `Multilinear.lean` | `stable_primitives::multilinear`: `eq_table`, `mle_eval_par`, `fold`, `product_sumcheck` |
 | `MerkleOpen.lean` | `fiat_shamir_prover::merkle`: `open`, `hash_to_scalars` |
@@ -95,7 +97,9 @@ One file per Rust module, bottom up. A file's helpers go in the directory of its
 | `WhirInduce.lean` | `whir_induce.rs`: `novel_basis_at`, `tensor`, `induce_basis` (the query table) |
 | `Basis.lean` | `stack_open/basis.rs`: `table`, `point_factors`, `initial_basis` (the weight as terms) |
 | `WhirLanes.lean` | `whir_lanes.rs`: `row`, level 0's rounds |
-| `Whir.lean` | `whir.rs`: the commitments (the level words), an oracle's reads, `fold_rounds`, `sample_queries`, the levels |
+| `WhirCommit.lean` | `whir.rs`: the commitments (the level words), an oracle's reads |
+| `WhirRounds.lean` | `whir.rs`: `fold_pairs`, `dot_par`, `fold_rounds`, `sample_queries` |
+| `Whir.lean` | `whir.rs`: the levels (`open`) |
 | `StackOpen.lean` | `stack_open.rs`: `commit` and `open`, as moves of the run |
 | `Theorem.lean` | the end theorems: `open_eq`, `commit_eq`, `run_bytes` |
 
