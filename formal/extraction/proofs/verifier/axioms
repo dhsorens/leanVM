@@ -1,0 +1,3 @@
+'VerifierProofs.verify_execution_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifierProofs.Bytecode.new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'VerifierProofs.verify_execution_new' depends on axioms: [propext, Classical.choice, Quot.sound]
