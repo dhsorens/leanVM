@@ -4,12 +4,13 @@ The Rust crates that declare a scenario are translated to Lean by [hax](https://
 
 ## What is proved
 
-Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis; and on raw bytes too, through each crate's `from_bytes`:
+Both signature verifiers, as extracted, compute what the statement says, on every input and with no hypothesis; and on raw bytes too, through each crate's `from_bytes`. The SNARK verifier, as extracted, returns on every proof and accepts exactly the proofs the statement's verifier accepts:
 
 | crate | theorem | package |
 | --- | --- | --- |
 | `lean_xmss` | `lean_xmss.scheme.verify pk m sig = ok (LeanXmss.verifyWithKeccak ..)` (`formal/Statement/LeanXmss.lean`); and `from_bytes` of a key and of a signature, then `verify`, is `LeanXmss.verifyWithKeccak` of those bytes | [`proofs/lean_xmss`](proofs/lean_xmss/README.md) |
 | `lean_sphincs` | `lean_sphincs.scheme.verify pk m sig = ok (Sphincs.verifyWithKeccak ..)` (`formal/Statement/LeanSphincs.lean`); and `from_bytes` of a key and of a signature, then `verify`, is `Sphincs.verifyWithKeccak` of those bytes | [`proofs/lean_sphincs`](proofs/lean_sphincs/README.md) |
+| `verifier` | `verify_execution b public_input proof` returns, and returns `Ok` exactly when the statement's `verifyWith` over Keccak-f[1600] accepts the bytecode's words, the public input and the proof's bytes (`formal/Statement/Verifier/Lib.lean`), for a `Bytecode` that `Bytecode::new` returns | [`proofs/verifier`](proofs/verifier/README.md) |
 | `keccak256` | `keccak256::Hasher` computes the statement's Keccak-256, down to Keccak-f[1600]; and that Keccak-256 is FIPS 202's, through [hash-specs](https://github.com/Verified-zkEVM/hash-specs) | [`proofs/keccak256`](proofs/keccak256/README.md) |
 
 The statement's keys and signatures are their bytes, and it reads the fields out of them itself (`PublicKey.fields`, `Signature.fields`), so the theorems on bytes need no decoder of their own.
