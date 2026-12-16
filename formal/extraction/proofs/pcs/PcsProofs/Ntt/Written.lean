@@ -293,18 +293,17 @@ theorem cyclic_item_spec (msg : Slice F64) (pos : Std.Usize) (hmsg : 0 < msg.val
   rsteps [hs1]
   rfl
 
-/-- **The buffer of a row-major encode**: the message repeated. -/
-theorem cyclic_fill {O T1 : Type} (inst : core.ops.function.Fn T1 ((Slice F64) × (Slice O)) Unit)
+/-- **The buffer of a row-major message**: the message repeated, for any closure that is
+`cyclic_item` of the message. -/
+theorem cyclic_fill (inst : core.ops.function.Fn (Slice F64) Std.Usize (Array F64 4096#usize))
+    (hcall : ∀ (m : Slice F64) (w : Std.Usize), inst.call m w = ntt.cyclic_item m w)
     (msg : Slice F64) (len : Std.Usize) (hmsg : 0 < msg.val.length)
     (hfit : len.val + 4096 ≤ Usize.max) :
-    ∃ v : alloc.vec.Vec F64, ntt.written
-        (ntt.AdditiveNttF64.encode_rows.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096
-          inst) len msg = ok v ∧ v.val.length = len.val ∧
+    ∃ v : alloc.vec.Vec F64, ntt.written inst len msg = ok v ∧ v.val.length = len.val ∧
       ∀ w, w < len.val → v.val[w]? = msg.val[w % msg.val.length]? := by
-  obtain ⟨v, hv, hvl, hvk⟩ := written_spec
-    (ntt.AdditiveNttF64.encode_rows.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096 inst)
-    len msg (fun w ↦ itemOf msg.val fun k ↦ (w + k) % msg.val.length) hfit
-    fun w _ ↦ cyclic_item_spec msg w hmsg
+  obtain ⟨v, hv, hvl, hvk⟩ := written_spec inst len msg
+    (fun w ↦ itemOf msg.val fun k ↦ (w + k) % msg.val.length) hfit
+    fun w _ ↦ (hcall msg w).trans (cyclic_item_spec msg w hmsg)
   refine ⟨v, hv, hvl, fun w hw ↦ ?_⟩
   rw [hvk w hw, itemOf_get _ _ _ (Nat.mod_lt _ (by decide)) (Nat.mod_lt _ hmsg),
     Nat.div_add_mod']
@@ -550,22 +549,25 @@ theorem lane_major_item_spec (msg : Slice F64) (n_lanes msg_rows w : Std.Usize) 
   rsteps [ha]
   exact hA
 
-/-- **The buffer of a lane-major encode**: the message's blocks repeated and interleaved, the
-lane `t` from the block `n_lanes - 1 - t`. -/
-theorem lane_fill {O T1 : Type} (inst : core.ops.function.Fn T1 ((Slice F64) × (Slice O)) Unit)
+/-- **The buffer of a lane-major message**: the message's blocks repeated and interleaved, the
+lane `t` from the block `n_lanes - 1 - t`, for any closure that is `lane_major_item` of the
+message. -/
+theorem lane_fill
+    (inst : core.ops.function.Fn (Slice F64 × Std.Usize × Std.Usize) Std.Usize
+      (Array F64 4096#usize))
+    (hcall : ∀ (m : Slice F64) (a b w : Std.Usize),
+      inst.call (m, a, b) w = ntt.lane_major_item m a b w)
     (msg : Slice F64) (n_lanes msg_rows len : Std.Usize) (κ : ℕ) (hR : msg_rows.val = 2 ^ κ)
     (hn : 0 < n_lanes.val) (hmsg : msg.val.length = n_lanes.val * msg_rows.val)
     (hfit : len.val + 4096 + n_lanes.val ≤ Usize.max) :
-    ∃ v : alloc.vec.Vec F64, ntt.written
-        (ntt.AdditiveNttF64.encode_lane_major.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096
-          inst) len (msg, n_lanes, msg_rows) = ok v ∧ v.val.length = len.val ∧
+    ∃ v : alloc.vec.Vec F64, ntt.written inst len (msg, n_lanes, msg_rows) = ok v ∧
+      v.val.length = len.val ∧
       ∀ w, w < len.val → v.val[w]? = msg.val[laneIdx n_lanes.val msg_rows.val 0 w]? := by
   have hRpos : 0 < msg_rows.val := by rw [hR]; exact Nat.two_pow_pos κ
-  obtain ⟨v, hv, hvl, hvk⟩ := written_spec
-    (ntt.AdditiveNttF64.encode_lane_major.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096
-      inst) len (msg, n_lanes, msg_rows)
+  obtain ⟨v, hv, hvl, hvk⟩ := written_spec inst len (msg, n_lanes, msg_rows)
     (fun w ↦ itemOf msg.val (laneIdx n_lanes.val msg_rows.val w)) (by omega)
-    fun w hw ↦ lane_major_item_spec msg n_lanes msg_rows w κ hR hn hmsg (by omega)
+    fun w hw ↦ (hcall msg n_lanes msg_rows w).trans
+      (lane_major_item_spec msg n_lanes msg_rows w κ hR hn hmsg (by omega))
   refine ⟨v, hv, hvl, fun w hw ↦ ?_⟩
   rw [hvk w hw, itemOf_get _ _ _ (Nat.mod_lt _ (by decide))
     (by rw [hmsg]; exact laneIdx_lt _ _ _ _ hn hRpos), laneIdx, laneIdx, Nat.div_add_mod',
