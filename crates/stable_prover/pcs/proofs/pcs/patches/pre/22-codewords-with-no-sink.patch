@@ -1,0 +1,156 @@
+Gap: the `done` of `encode_rows` and `encode_lane_major`, a `Fn(&[F64], &mut [O])`, which nothing extracted can supply or call - a closure with a `&mut` argument is rejected (Aeneas returns the argument written back, Lean: type mismatch in its `Fn` instance), a function item is not translated ("a lifetime constraint relating a higher-ranked lifetime to a free lifetime"), and the encodes' one call of it, `ntt::sink`, is opaque, so nothing is known of an encode that has one, not even that it returns
+Two functions, new, give the codewords with no sink, for the commitments, which then hash the rows themselves (patch 23). `rows_codeword` and `lane_major_codeword` write the buffer as `encode_rows` and `encode_lane_major` do, through `written` over `cyclic_item` and `lane_major_item` (patch 06), with `encode_lane_major`'s assertion, and transform it with `transform_whole`, new: `transform`'s check of the table's dimension, then the layers `start..log_d` one at a time over the whole buffer, `layers` from block 0 with blocks of `data.len() >> start` words. `transform` runs the same layers in two steps, `start..split` over the whole buffer and `split..log_d` block by block, block `b` from index `b`: block `b` of layer `split` holds the blocks `b << i | j` of layer `split + i`, the buffer's blocks of that layer in order, so `layers` over the whole buffer runs the same butterflies (patch 05's argument for `top_layers`). The sink only reads the rows, so the codeword is the same with it and without. `transform`'s check that there is an output per row has no output to check.
+The encodes with a sink stay, for the tests and for what is stated of them.
+Tests: codewords_with_no_sink_match_the_encodes, against the source's two encodes copied over its `written`, its fills and its schedule (`scheduled_transform`, patch 05's copy) under a sink that does nothing, and against the encodes with a sink: buffers under a `CHUNK`, of one and over, where the schedule splits, one lane and many, one message row and many, no rate to a rate of four; a table of another dimension panics in both, and so does a lane-major message that is not whole blocks, or whose blocks are not a power of two.
+mutation: `transform_whole` with blocks of the whole buffer (`data.len()`) -> it fails, with commitments_hashed_after_the_encode_match_the_sink and folded_lane_matches_the_folded_codeword_rows; without its last layer -> the same three fail; from layer 0 -> the same three fail; from block 1 -> the same three fail; without the dimension check -> it fails, alone; `rows_codeword` writing from word `w + 1` -> the same three fail; `lane_major_codeword` writing from word `w + 1` -> it fails, with commitments_hashed_after_the_encode_match_the_sink and truncated_lanes_match_an_explicit_zero_tail; `lane_major_codeword` not checking the message is whole blocks -> it fails, alone; not checking the blocks are a power of two -> NOT caught, by any test: the same panics, as `transform_whole`'s `log2_strict_usize` refuses the buffer of every such message.
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+index 9ff76f6365..f0e5a5476c 100644
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -318,6 +318,36 @@ impl AdditiveNttF64 {
+         data
+     }
+ 
++    /// Layers `start..log_d` over `data`, `2^log_d` rows of `num_ntts` words, one at a time over the whole buffer:
++    /// [`Self::transform`] with no sink.
++    fn transform_whole(&self, data: &mut [F64], num_ntts: usize, start: usize) {
++        let log_d = log2_strict_usize(data.len() / num_ntts);
++        // A table transforms exactly its own domain: a smaller one has other twiddles.
++        assert!(log_d == self.dim && start <= log_d);
++        self.layers(data, data.len() >> start, log_d - start, start, 0);
++    }
++
++    /// The codeword [`Self::encode_rows`] returns, with no sink.
++    pub(crate) fn rows_codeword(&self, msg: &[F64], num_ntts: usize, log_inv_rate: usize) -> Vec<F64> {
++        let mut data = written(msg.len() << log_inv_rate, |w| cyclic_item(msg, w));
++        self.transform_whole(&mut data, num_ntts, log_inv_rate);
++        data
++    }
++
++    /// The codeword [`Self::encode_lane_major`] returns, with no sink.
++    pub(crate) fn lane_major_codeword(&self, msg: &[F64], n_lanes: usize, log_inv_rate: usize) -> Vec<F64> {
++        let msg_rows = msg.len() / n_lanes;
++        assert!(
++            msg.len() == n_lanes * msg_rows && msg_rows.is_power_of_two(),
++            "the message is n_lanes lane blocks"
++        );
++        let mut data = written(msg.len() << log_inv_rate, |w| {
++            lane_major_item(msg, n_lanes, msg_rows, w)
++        });
++        self.transform_whole(&mut data, n_lanes, log_inv_rate);
++        data
++    }
++
+     /// Recover novel-basis coefficients from evaluations, `num_ntts` lanes a row, on one thread.
+     pub fn inverse_transform(&self, data: &mut [F64], num_ntts: usize) {
+         let log_d = log2_strict_usize(data.len() / num_ntts);
+@@ -928,6 +958,109 @@ mod tests {
+         }
+     }
+ 
++    /// The source's `encode_rows`, copied over its `written` and its schedule, under a sink that does nothing.
++    fn scheduled_encode_rows(ntt: &AdditiveNttF64, msg: &[F64], num_ntts: usize, log_inv_rate: usize) -> Vec<F64> {
++        let mut data = written_in_place(msg.len() << log_inv_rate, |w, out| copy_cyclic(msg, w, out));
++        let mut out = vec![(); data.len() / num_ntts];
++        ntt.scheduled_transform(&mut data, num_ntts, log_inv_rate, &mut out, |_, _| ());
++        data
++    }
++
++    /// The source's `encode_lane_major`, copied over its `written`, its fill and its schedule, under a sink that does
++    /// nothing.
++    fn scheduled_encode_lane_major(ntt: &AdditiveNttF64, msg: &[F64], n_lanes: usize, log_inv_rate: usize) -> Vec<F64> {
++        let msg_rows = msg.len() / n_lanes;
++        assert!(
++            msg.len() == n_lanes * msg_rows && msg_rows.is_power_of_two(),
++            "the message is n_lanes lane blocks"
++        );
++        let mut data = written_in_place(msg.len() << log_inv_rate, |w, out| {
++            lane_major_fill(msg, n_lanes, msg_rows, w, out)
++        });
++        let mut out = vec![(); data.len() / n_lanes];
++        ntt.scheduled_transform(&mut data, n_lanes, log_inv_rate, &mut out, |_, _| ());
++        data
++    }
++
++    /// The codewords with no sink against the source's encodes and against the encodes with a sink: buffers under a
++    /// `CHUNK`, of one and over, where the source's schedule splits, one lane and many, one message row and many, no
++    /// rate to a rate of four. A table of another dimension panics in both, and so does a lane-major message that is
++    /// not whole blocks, or whose blocks are not a power of two.
++    #[test]
++    fn codewords_with_no_sink_match_the_encodes() {
++        let mut rng = StdRng::seed_from_u64(0x5EED);
++        for (log_rows, rate, lanes) in [
++            (0usize, 0usize, 1usize),
++            (0, 3, 5),
++            (2, 1, 3),
++            (3, 1, 1),
++            (5, 2, 7),
++            (7, 0, 3),
++            (9, 1, 5),
++            (10, 2, 8),
++            (12, 2, 37),
++            (13, 0, 2),
++            (12, 4, 2),
++            (11, 3, 6),
++        ] {
++            let ntt = AdditiveNttF64::standard(log_rows + rate);
++            let msg = random(&mut rng, lanes << log_rows);
++            let mut units = vec![(); 1 << (log_rows + rate)];
++            let context = format!("log_rows={log_rows}, rate={rate}, lanes={lanes}");
++            let got = ntt.rows_codeword(&msg, lanes, rate);
++            assert_eq!(got, scheduled_encode_rows(&ntt, &msg, lanes, rate), "rows, {context}");
++            assert_eq!(
++                got,
++                ntt.encode_rows(&msg, lanes, rate, &mut units, |_, _| ()),
++                "rows, {context}"
++            );
++            let got = ntt.lane_major_codeword(&msg, lanes, rate);
++            assert_eq!(
++                got,
++                scheduled_encode_lane_major(&ntt, &msg, lanes, rate),
++                "lane-major, {context}"
++            );
++            assert_eq!(
++                got,
++                ntt.encode_lane_major(&msg, lanes, rate, &mut units, |_, _| ()),
++                "lane-major, {context}"
++            );
++        }
++        let (ntt, msg) = (AdditiveNttF64::standard(6), random(&mut rng, 3 << 4));
++        let panics = |run: &(dyn Fn() -> Vec<F64> + std::panic::RefUnwindSafe)| std::panic::catch_unwind(run).is_err();
++        for rate in [1usize, 3] {
++            assert!(panics(&|| ntt.rows_codeword(&msg, 3, rate)), "rows, rate={rate}");
++            assert!(
++                panics(&|| scheduled_encode_rows(&ntt, &msg, 3, rate)),
++                "rows, rate={rate}"
++            );
++            assert!(
++                panics(&|| ntt.lane_major_codeword(&msg, 3, rate)),
++                "lane-major, rate={rate}"
++            );
++            assert!(
++                panics(&|| scheduled_encode_lane_major(&ntt, &msg, 3, rate)),
++                "lane-major, rate={rate}"
++            );
++        }
++        assert!(panics(&|| ntt.lane_major_codeword(&msg[..3 * 12], 3, 2)), "twelve rows");
++        assert!(
++            panics(&|| scheduled_encode_lane_major(&ntt, &msg[..3 * 12], 3, 2)),
++            "twelve rows"
++        );
++        assert!(panics(&|| ntt.lane_major_codeword(&msg[..47], 3, 2)), "a word short");
++        assert!(
++            panics(&|| scheduled_encode_lane_major(&ntt, &msg[..47], 3, 2)),
++            "a word short"
++        );
++        let (ntt, msg) = (AdditiveNttF64::standard(4), random(&mut rng, 50));
++        assert!(panics(&|| ntt.lane_major_codeword(&msg, 3, 0)), "two words over");
++        assert!(
++            panics(&|| scheduled_encode_lane_major(&ntt, &msg, 3, 0)),
++            "two words over"
++        );
++    }
++
+     /// The first write of the row-major codeword, an item by value, against the source's fill in place: messages
+     /// shorter than an item, as long and longer, whole items and not, and an item from any word.
+     #[test]
