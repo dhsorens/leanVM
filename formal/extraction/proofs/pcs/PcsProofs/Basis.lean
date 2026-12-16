@@ -123,7 +123,7 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
     simp [es]
   obtain ⟨terms, a, hrun, hT, hal, hA, hR⟩ := initial_basis_terms h64 log_n lane_vars
     point_claims point_lambdas ring_offset rings hmax' hlane' (by omega) hlen
-    (by rw [hrl]; exact hfit) (fun rw' hrw' ↦ by
+    (by rw [hrl]; omega) (by rw [hrl]; exact hfit) (fun rw' hrw' ↦ by
       rw [hrings, List.mem_singleton] at hrw'
       subst hrw'
       rw [hpl, hpoint, hoffset]
