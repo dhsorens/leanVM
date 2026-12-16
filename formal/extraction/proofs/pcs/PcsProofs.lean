@@ -3,6 +3,7 @@ import PcsProofs.Monads
 import PcsProofs.Reps
 import PcsProofs.PoolSpec
 import PcsProofs.GrindSpec
+import PcsProofs.SpecModels
 import PcsProofs.Field
 import PcsProofs.Lanes
 import PcsProofs.Transcript
