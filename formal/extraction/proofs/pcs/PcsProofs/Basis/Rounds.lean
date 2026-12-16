@@ -2,6 +2,7 @@ import PcsProofs.Basis.Inv
 import PcsProofs.Basis.Project
 import PcsProofs.Basis.Lift
 import PcsProofs.Basis.FoldLoop
+import PcsProofs.Basis.Finish
 import PcsProofs.WhirLanes.Row
 
 /-!
@@ -424,7 +425,77 @@ theorem fold_inv (h : LaneInv lv cl rg j l st) (hj : j < 6) (alpha : F192) :
 challenges, and the weight lifted over a lane block. -/
 theorem finish_inv (h64 : System.Platform.numBits = 64) (hlv : lv ≤ 24)
     (h : LaneInv lv cl rg 6 l st) : LaneDone l st := by
-  sorry
+  have hmax := usize_max h64
+  have hT := h.terms
+  have hlow := hT.low
+  have hfits := h.fits
+  have hpow : 2 ^ lv ≤ 2 ^ 24 := Nat.pow_le_pow_right (by omega) hlv
+  have hpos : 0 < 2 ^ lv := Nat.two_pow_pos lv
+  have halen : l.a.val.length = nTerms cl rg := by
+    have := h.a_len
+    simpa using this
+  obtain ⟨nt, hnt, hntv⟩ := n_terms_eq hT (by omega)
+  have heqlen : Slice.len l.a = nt := UScalar.eq_of_val_eq (by
+    rw [hntv]
+    exact halen)
+  obtain ⟨len, hlen, hlenv⟩ := VerifierProofs.Library.usize_shl_one l.terms.lane_vars (by
+    rw [hT.lane_vars]
+    omega)
+  have hlenv' : len.val = 2 ^ lv := by rw [hlenv, hT.lane_vars]
+  obtain ⟨eq, heq, heqv⟩ := Multilinear.eq_table_spec l.alphas (by
+    show 2 ^ l.alphas.val.length ≤ _
+    rw [h.alphas]
+    omega)
+  have heql : eq.val.length = 64 := by
+    have := congrArg Array.size heqv
+    rw [Multilinear.eqTable_size] at this
+    simpa [tableE, es, h.alphas] using this
+  obtain ⟨ws, hws, hwsl, hwsv⟩ := weights_loop eq (Slice.len eq) rfl
+  obtain ⟨lanes, hl1, hl64, hstack⟩ := h.stack
+  obtain ⟨p, hp, hpl, hpv⟩ := folded_stack l.stack ws (es eq.val) hwsv len (by
+      rw [hlenv', show lv = 3 + (lv - 3) by omega, pow_add]
+      exact Dvd.intro _ rfl) (by omega) (by omega) lanes (by rw [hstack, hlenv']) (by
+      rw [hwsl, heql]
+      exact hl64)
+  obtain ⟨w, hw, hwl, hwv⟩ := lift_spec h64 hT hlv l.a halen
+  refine ⟨p, w, ?_, ?_, ?_⟩
+  · unfold whir_lanes.LaneRounds.finish
+    refine (Keccak256Proofs.bind_of_eq (VerifierProofs.Library.vec_len l.a) _).trans ?_
+    refine (Keccak256Proofs.bind_of_eq hnt _).trans ?_
+    simp only [heqlen, ↓reduceIte]
+    rust_run [hlen, VerifierProofs.Library.vec_deref l.alphas, heq,
+      VerifierProofs.Library.vec_len eq,
+      VerifierProofs.Whir.with_capacity_ok stable_primitives.field.lanes.portable.F192x8 _, hws,
+      vec_range_full l.stack, vec_range_full ws, hp, VerifierProofs.Library.vec_deref l.a, hw]
+  · refine Multilinear.array_ext_getD _ _ (by
+      rw [h.p_size]
+      simp [tableE, es, hpl, hlenv']) fun x hx ↦ ?_
+    have hx' : x < 2 ^ lv := by
+      simpa [tableE, es, hpl, hlenv'] using hx
+    have hpoly := h.poly 0 x (by norm_num) hx'
+    simp only [Nat.sub_self, pow_zero, Nat.mul_one, Nat.add_zero, Nat.zero_mul, Nat.zero_add]
+      at hpoly
+    rw [hpv x (by omega), hpoly, ← heqv, hlenv']
+    have hsub : Finset.range lanes ⊆ Finset.range (2 ^ 6) := fun i hi ↦
+      Finset.mem_range.mpr (lt_of_lt_of_le (Finset.mem_range.mp hi) hl64)
+    simp only [tableE_es]
+    apply Finset.sum_subset hsub
+    intro i _ hi
+    have hil : lanes ≤ i := by simpa using hi
+    have hout : l.stack.val.length ≤ i * 2 ^ lv + x := by
+      rw [hstack]
+      exact le_trans (Nat.mul_le_mul_right _ hil) (Nat.le_add_right _ _)
+    rw [tableK_ks, show (ks l.stack.val).getD (i * 2 ^ lv + x) 0 = 0 by
+      simp [ks, List.getD_eq_getElem?_getD, hout], Multilinear.ofK_zero, mul_zero]
+  · refine Multilinear.array_ext_getD _ _ (by
+      rw [h.w_size]
+      simp [tableE, es, hwl]) fun x hx ↦ ?_
+    have hx' : x < 2 ^ lv := by
+      simpa [tableE, es, hwl] using hx
+    have hweight := h.weight 0 x (by norm_num) hx'
+    simp only [Nat.sub_self, pow_zero, Nat.mul_one, Nat.add_zero, Nat.zero_mul, Nat.zero_add]
+      at hweight
+    rw [hwv x hx', hweight]
 
 /-- **A `LaneRounds` after `j` rounds is the statement's remaining rounds** on its tables. -/
 theorem rounds_of_inv (h64 : System.Platform.numBits = 64) (hlv : lv ≤ 24) :
