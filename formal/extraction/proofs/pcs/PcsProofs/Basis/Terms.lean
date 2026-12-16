@@ -132,6 +132,8 @@ structure TermsIs (terms : stack_open.basis.Terms) (lv : ℕ) (cl rg : List (Lis
   patterns : ∀ p ∈ terms.patterns.val, PatternIs lv cl terms.claims.val p
   /-- Every claim is in one pattern, once. -/
   cover : (terms.patterns.val.flatMap fun p ↦ nats p.claims.val).Perm (List.range cl.length)
+  /-- No more patterns than claims. -/
+  few : terms.patterns.val.length ≤ cl.length
   /-- A `Ring` per ring claim. -/
   rings : terms.rings.val.length = rg.length
   /-- The rings. -/

@@ -143,7 +143,7 @@ theorem initial_basis_terms (h64 : System.Platform.numBits = 64) (log_n lane_var
       exact ⟨cb, hcb, by rw [k1, g1], k2, k3, k4⟩)
   have hvl' : v.val.length = claims.val.length := hvl
   -- The patterns.
-  obtain ⟨ps3, hps3, hpat, hperm, -⟩ := patterns_build fs (fun v1 hv1 ↦ by
+  obtain ⟨ps3, hps3, hpat, hperm, hfew⟩ := patterns_build fs (fun v1 hv1 ↦ by
     have := hfsall v1 hv1
     omega)
   obtain ⟨ps4, hps4, hps4l, hps4v⟩ := active_build lane_vars v ps3 hlow (by omega)
@@ -165,7 +165,7 @@ theorem initial_basis_terms (h64 : System.Platform.numBits = 64) (log_n lane_var
   have hT : TermsIs { lane_vars := lane_vars, claims := v, patterns := ps4, rings := v5 }
       lane_vars.val (claimFactors claims.val log_n.val)
       (ringFactors rings.val ring_offset.val log_n.val) := by
-    refine ⟨rfl, hlow, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨rfl, hlow, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro fs' hfs'
       rw [List.mem_append] at hfs'
       rcases hfs' with h | h
@@ -224,6 +224,9 @@ theorem initial_basis_terms (h64 : System.Platform.numBits = 64) (log_n lane_var
         obtain ⟨A, hA, -⟩ := hps4v q p hq
         exact ⟨_, hA, rfl⟩), hcll, ← hfl]
       exact hperm
+    · show ps4.val.length ≤ _
+      rw [hps4l, hcll, ← hfl]
+      exact hfew
     · show v5.val.length = _
       rw [hv5l, hrgl]
     · intro r hr
