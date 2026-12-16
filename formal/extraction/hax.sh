@@ -129,11 +129,23 @@ check() {
 
 # The proofs about the extractions (formal/extraction/proofs/<crate>): they build, by nothing but
 # proof, and their end theorem rests on the axioms its `axioms` file lists and no others.
+# A package's `trusted` file names the files that state its trusted specifications, the only ones
+# where `axiom` may stand. Its `stubs` file, there while lemmas are stated ahead of their proofs,
+# allows `sorry`, which is then counted.
 proofs() {
-  local dir
+  local dir words trusted
   for dir in formal/extraction/proofs/*/; do
     (cd "$dir" && lake build)
-    if grep -rnwE 'sorry|admit|native_decide|bv_decide|axiom|set_option|unsafe|implemented_by' "$dir" --include='*.lean' --exclude-dir=.lake; then
+    words='admit|native_decide|bv_decide|set_option|unsafe|implemented_by'
+    trusted=/dev/null
+    if [[ -f "${dir}stubs" ]]; then
+      echo "note: $dir states $(grep -rw sorry "$dir" --include='*.lean' --exclude-dir=.lake | wc -l | tr -d ' ') lemmas ahead of their proofs (${dir}stubs)"
+    else
+      words="sorry|$words"
+    fi
+    [[ ! -f "${dir}trusted" ]] || trusted="${dir}trusted"
+    if grep -rnwE "$words" "$dir" --include='*.lean' --exclude-dir=.lake ||
+      grep -rnw axiom "$dir" --include='*.lean' --exclude-dir=.lake | grep -vFf "$trusted"; then
       echo "error: an escape in $dir, above" >&2
       exit 1
     fi

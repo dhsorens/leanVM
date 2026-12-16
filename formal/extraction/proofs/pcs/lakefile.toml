@@ -1,0 +1,43 @@
+# The proofs about the extraction of `crates/stable_prover/pcs`: that the stable prover's WHIR,
+# as extracted, computes the statement's honest prover (formal/Statement/Prover/Whir.lean).
+# The extraction itself is generated (`formal/extraction/hax.sh extract`) before this builds.
+name = "PcsProofs"
+defaultTargets = ["PcsProofs"]
+packagesDir = "../../.lake/packages"
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+
+[[lean_lib]]
+name = "PcsProofs"
+
+# Stated first so that the extraction's own requirement of the pinned build resolves to it
+# (formal/extraction/CoreModelsExt/lakefile.toml).
+[[require]]
+name = "aeneas"
+git = "https://github.com/dhsorens/aeneas"
+rev = "9a84788c8722241fa36a6bd64ded315e8b7ac832"
+subDir = "backends/lean"
+
+# The verifier's proofs: how a Rust field element, a digest and a WHIR configuration stand for the
+# statement's, the verifier's field and hash theorems, and with them the shared lemmas of
+# `../keccak256`.
+[[require]]
+name = "VerifierProofs"
+path = "../verifier"
+
+# The extraction of the stable `pcs`, which requires those of `stable_primitives`,
+# `stable_parallel`, `fiat_shamir_prover` and `verifier`.
+[[require]]
+name = "Pcs"
+path = "../../../../crates/stable_prover/pcs/proofs/pcs/lean"
+
+[[require]]
+name = "statement"
+path = "../../../Statement"
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+rev = "v4.36.0"
