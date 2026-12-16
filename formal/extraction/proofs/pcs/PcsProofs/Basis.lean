@@ -1,5 +1,6 @@
 import PcsProofs.RingSwitch
-import PcsProofs.Basis.Factors
+import PcsProofs.Basis.Rounds
+import PcsProofs.Basis.Weight
 
 /-!
 # `stack_open/basis.rs`: the opening's weight as terms
@@ -80,7 +81,9 @@ theorem point_factors_spec (h64 : System.Platform.numBits = 64) (point : Slice F
 
 /-- **`initial_basis` returns terms and a table that stand for the statement's weight table**
 (`basisTableA`) of the claims: the ring-switched claims first, their images scaled, then the
-point claims with their scales, the last of them the out-of-domain claim. -/
+point claims with their scales, the last of them the out-of-domain claim. The table, 64 rows of
+a term per point claim and 192 for the ring claim, fits a `usize`, and so does eight times the
+pool's thread count, which `Terms::project` computes. -/
 theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars : Std.Usize)
     (point_claims : Slice stack_open.StackClaim) (point_lambdas : Slice F192)
     (ring_offset : Std.Usize) (rings : Slice ring_switch.RingWeight) (layout : Layout)
@@ -98,11 +101,59 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
     (hpoint : point.length = (layout.placement qkeccak).variableCount)
     (hinside : (layout.placement qkeccak).variableCount ≤ layout.stackLog)
     (hoffset : ring_offset.val = blockOff layout.stackLog (layout.placement qkeccak).variableCount
-      (layout.placement qkeccak).index) :
+      (layout.placement qkeccak).index)
+    (hfit : 64 * (point_claims.length + 192) ≤ Usize.max)
+    (hthreads : ∃ n, stable_parallel.num_threads = ok n ∧ 8 * n.val ≤ Usize.max) :
     ∃ terms a, stack_open.basis.initial_basis log_n lane_vars point_claims point_lambdas
         ring_offset rings = ok (terms, a) ∧
       BasisIs log_n.val terms a (basisTableA log_n.val (ringScale :: es point_lambdas.val)
         (.ring layout target point f g :: restClaims layout columns z value)) := by
-  sorry
+  obtain ⟨rw, hrings, hrp, hphi⟩ := hring
+  have hadm' : 16 ≤ log_n.val := hadm
+  have hmax' : log_n.val ≤ 30 := hmax
+  have hlane' : lane_vars.val + 6 = log_n.val := by
+    have : lane_vars.val = log_n.val - 6 := hlane
+    omega
+  have hrl : rings.length = 1 := by
+    show rings.val.length = 1
+    rw [hrings]
+    rfl
+  have hpl : rw.point.val.length = point.length := by
+    rw [← hrp]
+    simp [es]
+  obtain ⟨terms, a, hrun, hT, hal, hA, hR⟩ := initial_basis_terms h64 log_n lane_vars
+    point_claims point_lambdas ring_offset rings hmax' hlane' (by omega) hlen
+    (by rw [hrl]; exact hfit) (fun rw' hrw' ↦ by
+      rw [hrings, List.mem_singleton] at hrw'
+      subst hrw'
+      rw [hpl, hpoint, hoffset]
+      exact ⟨by omega, Dvd.intro_left _ rfl⟩)
+  rw [hrl] at hal hA hR
+  rw [hrings] at hT hR
+  have hcl : (claimFactors point_claims.val log_n.val).length = point_claims.length := by
+    simp [claimFactors]
+  have hnt : nTerms (claimFactors point_claims.val log_n.val)
+      (ringFactors [rw] ring_offset.val log_n.val) = point_claims.length + 192 * 1 := by
+    rw [nTerms, hcl]
+    rfl
+  have hW := weight_eq log_n.val lane_vars.val hlane' layout hμ point_claims.val
+    point_lambdas.val ring_offset.val rw point f g target ringScale columns z value oodClaim hlen
+    hcols hood hf hg hrp hphi hpoint hinside hoffset a.val hA (fun i w hi hw ↦ by
+      have := hR i 0 w (by simp) hi hw
+      simpa [ringFactors, hrp] using this)
+  refine ⟨terms, a, hrun, fun stack lanes hl1 hl hstack ↦ ?_⟩
+  obtain ⟨l, hl', hinv⟩ := new_inv h64 hT (by omega) (by rw [hnt]; omega)
+    (by rw [hnt]; exact hfit) a (by rw [hal, hnt]) _
+    (by
+      rw [← hlane', pow_add]
+      simp [basisTableA]
+      split_ifs <;> simp) hW stack lanes hl1 hl (by
+      have : stack.length = lanes * 2 ^ (log_n.val - 6) := hstack
+      rw [← hlane'] at this
+      simpa using this) hthreads
+  refine ⟨l, hl', ?_⟩
+  have := rounds_of_inv h64 (by omega) 6 0 l _ rfl hinv
+  rw [hlane'] at this
+  exact this
 
 end PcsProofs.Basis
