@@ -1,6 +1,7 @@
 import PcsProofs.Basis.Inv
 import PcsProofs.Basis.Project
 import PcsProofs.Basis.Lift
+import PcsProofs.Basis.FoldLoop
 import PcsProofs.WhirLanes.Row
 
 /-!
@@ -358,7 +359,71 @@ theorem new_inv (h64 : System.Platform.numBits = 64) {terms : stack_open.basis.T
 theorem fold_inv (h : LaneInv lv cl rg j l st) (hj : j < 6) (alpha : F192) :
     ∃ l', laneRounds.fold l alpha = ok l' ∧
       LaneInv lv cl rg (j + 1) l' (prodFold st (toE alpha)) := by
-  sorry
+  have hfits := h.fits
+  have hpos := h.pos
+  have h6 : 2 ^ (6 - j) = 2 * 2 ^ (5 - j) := by
+    rw [show 6 - j = (5 - j) + 1 by omega, pow_succ']
+  have h5 : 2 ^ (5 - j) ≤ 32 := by
+    calc 2 ^ (5 - j) ≤ 2 ^ 5 := Nat.pow_le_pow_right (by norm_num) (by omega)
+      _ = 32 := by norm_num
+  obtain ⟨nt, hnt, hntv⟩ := n_terms_eq h.terms (by omega)
+  obtain ⟨np, hnp, hpl⟩ := h.p_len
+  obtain ⟨i1, hi1, hi1v⟩ := VerifierProofs.KeccakGkr.usize_div (Slice.len l.p) nt (by omega)
+  have hi1v' : i1.val = np := by
+    rw [hi1v, hntv]
+    show l.p.val.length / _ = _
+    rw [hpl]
+    exact Nat.mul_div_cancel _ hpos
+  obtain ⟨z, hz, hz1, hz2⟩ := div_ceil_two i1 (by scalar_tac)
+  rw [hi1v'] at hz1 hz2
+  have hz5 : z.val ≤ 2 ^ (5 - j) := by omega
+  have hznt : z.val * nTerms cl rg ≤ 32 * nTerms cl rg := Nat.mul_le_mul_right _ (by omega)
+  obtain ⟨i2, hi2, hi2v⟩ := VerifierProofs.Multilinear.usize_mul z nt (by rw [hntv]; omega)
+  have hi2v' : i2.val = z.val * nTerms cl rg := by rw [hi2v, hntv]
+  obtain ⟨p1, hp1, hp1v⟩ := fold_loop l.p alpha nt i2 (by omega) (by
+    rw [hi2v]
+    exact Dvd.intro_left _ rfl) (by omega)
+  rw [hntv, hi2v'] at hp1v
+  obtain ⟨v, hv, hvl, hvv⟩ := Multilinear.fold_spec (l.a : Slice F192) nt alpha (by omega)
+    (by omega)
+  have hrows : (l.a : Slice F192).length / (2 * nt.val) = 2 ^ (5 - j) := by
+    show l.a.val.length / _ = _
+    rw [h.a_len, hntv, h6, Nat.mul_assoc, Nat.mul_comm 2, Nat.mul_assoc,
+      Nat.mul_comm (nTerms cl rg) 2]
+    exact Nat.mul_div_cancel _ (by omega)
+  rw [hrows, hntv] at hvl hvv
+  obtain ⟨v1, hv1, hv1v⟩ := VerifierProofs.Loops.vec_push l.alphas alpha (by
+    show l.alphas.val.length < _
+    rw [h.alphas]
+    scalar_tac)
+  have hp1l : p1.val.length = z.val * nTerms cl rg := by
+    have := congrArg List.length hp1v
+    simpa [es] using this
+  refine ⟨{ l with a := v, p := p1, alphas := v1 }, ?_, ?_⟩
+  · show whir_lanes.LaneRounds.Insts.Stable_pcsWhirFoldRounds.fold l alpha = _
+    unfold whir_lanes.LaneRounds.Insts.Stable_pcsWhirFoldRounds.fold
+    rust_run [hnt, VerifierProofs.Library.vec_len l.p, hi1, hz, hi2,
+      VerifierProofs.Whir.with_capacity_ok F192 i2, hp1, VerifierProofs.Library.vec_deref l.a, hv,
+      hv1]
+  · refine h.fold hj _ alpha rfl rfl hv1v hvl (fun i t hi ht ↦ hvv i t hi ht)
+      ⟨z.val, hz5, hp1l⟩ fun i t hi ht ↦ ?_
+    show (tableE p1.val).getD _ 0 = _
+    rw [fold_loop_getD _ _ _ _ _ hp1v]
+    obtain ⟨hdv, hmd⟩ := Multilinear.row_div_mod i t (nTerms cl rg) ht
+    by_cases hiz : i < z.val
+    · rw [ite_eq_left (by
+        calc i * nTerms cl rg + t < i * nTerms cl rg + nTerms cl rg := by omega
+          _ = (i + 1) * nTerms cl rg := by ring
+          _ ≤ z.val * nTerms cl rg := Nat.mul_le_mul_right _ hiz), foldEntry, hdv, hmd]
+    · have hge : z.val * nTerms cl rg ≤ i * nTerms cl rg :=
+        Nat.mul_le_mul_right _ (Nat.le_of_not_lt hiz)
+      rw [ite_eq_right (by omega)]
+      have hnone : ∀ k, 2 * i ≤ k → (tableE l.p.val).getD (k * nTerms cl rg + t) 0 = 0 :=
+        fun k hk ↦ Multilinear.tableE_getD_none _ _ (by
+          rw [hpl]
+          have := Nat.mul_le_mul_right (nTerms cl rg) (show np ≤ k by omega)
+          omega)
+      rw [hnone _ le_rfl, hnone _ (by omega), zero_mul, zero_mul, add_zero]
 
 /-- **`finish`, after the six rounds, returns the two tables**: the stack's lanes at the
 challenges, and the weight lifted over a lane block. -/

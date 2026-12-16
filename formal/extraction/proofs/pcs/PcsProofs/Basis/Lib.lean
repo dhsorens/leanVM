@@ -42,4 +42,27 @@ theorem usize_shr (x s : Std.Usize) (hs : s.val < System.Platform.numBits) :
 theorem usize_and_one (x : Std.Usize) : (x &&& 1#usize).val = x.val % 2 := by
   simp [Nat.and_one_is_mod]
 
+/-- `a.div_ceil(2)`: the least count of pairs that covers `a`. -/
+theorem div_ceil_two (a : Std.Usize) (h : a.val < Usize.max) :
+    ∃ z, core.num.Usize.div_ceil a 2#usize = ok z ∧ a.val ≤ 2 * z.val ∧ 2 * z.val < a.val + 2 := by
+  obtain ⟨d, hd, hdv⟩ := VerifierProofs.KeccakGkr.usize_div a 2#usize (by scalar_tac)
+  obtain ⟨r, hr, hrv⟩ := VerifierProofs.KeccakGkr.usize_mod a 2#usize (by scalar_tac)
+  have hdv' : d.val = a.val / 2 := hdv
+  have hrv' : r.val = a.val % 2 := hrv
+  unfold core.num.Usize.div_ceil
+  by_cases h0 : r > 0#usize
+  · have h0' : 0 < r.val := by scalar_tac
+    obtain ⟨z, hz, hzv⟩ := VerifierProofs.Multilinear.usize_add d 1#usize (by scalar_tac)
+    have hzv' : z.val = d.val + 1 := hzv
+    refine ⟨z, ?_, by omega, by omega⟩
+    refine (Keccak256Proofs.bind_of_eq hd _).trans ?_
+    refine (Keccak256Proofs.bind_of_eq hr _).trans ?_
+    rw [ite_eq_left h0]
+    exact hz
+  · have h0' : r.val = 0 := by scalar_tac
+    refine ⟨d, ?_, by omega, by omega⟩
+    refine (Keccak256Proofs.bind_of_eq hd _).trans ?_
+    refine (Keccak256Proofs.bind_of_eq hr _).trans ?_
+    rw [ite_eq_right h0]
+
 end PcsProofs.Basis
