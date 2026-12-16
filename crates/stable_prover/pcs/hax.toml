@@ -17,28 +17,14 @@ opaque = [
   # which patches/pre/05 puts in a function of its own.
   "crate::ntt::sink",  # Lean: expected a product type, got
   # The same closures, around loops over borrowed tables that Aeneas cannot join or end.
-  "crate::stack_open::basis::_::lift",  # Aeneas: can't end abstraction 19 as it is set as non-endable
-  "crate::stack_open::basis::_::project",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "crate::whir::_::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "{impl crate::whir::FoldRounds for crate::whir::Dense}::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "crate::whir_induce::induce_basis",  # Aeneas: joining region abstractions containing shared loans whose shared value
   # The level loop: a `return` inside it, and a pool task that writes the weight's chunks.
   "crate::whir::open",  # Aeneas: unreachable
 
-  # Mutable iterators (`iter_mut`, `chunks_exact_mut`): the hax Lean library has no
-  # `Iterator for IterMut`.
-  "crate::stack_open::basis::_::end_run",  # Aeneas: unimplemented
-
   # Iterator chains with closures (`map`, `chain`, `flat_map`, `position`, `find`, `from_fn`), a
   # function item as a closure (`Vec::len`, `F192x8::splat`), `get_or_insert_with`.
-  "crate::ring_switch::_::apply",  # Aeneas: internal error: please file an issue
-  "crate::ring_switch::transpose_s_hat",  # Aeneas: internal error: please file an issue
-  "crate::stack_open::_::qkeccak_vars",  # Aeneas: unimplemented
-  "crate::stack_open::basis::_::feed",  # Aeneas: could not match the contexts
-  "crate::stack_open::basis::_::finish",  # Aeneas: could not match the contexts
-  "crate::stack_open::basis::initial_basis",  # Aeneas: internal error: please file an issue
-  "crate::stack_open::basis::table",  # Aeneas: internal error, please file an issue
-  "crate::stack_open::open",  # Aeneas: could not match the contexts
   "crate::whir_lanes::_::fold",  # Aeneas: unreachable
   "{impl crate::whir::FoldRounds for crate::whir_lanes::LaneRounds}::fold",  # Aeneas: unreachable
   "crate::whir_lanes::_::finish",  # Lean: unknown identifier `stable_primitives.p.insts.coreopsfunctionfnmuttupl
@@ -51,6 +37,4 @@ exclude = [
   "core::iter::traits::iterator::Iterator::copied",
   "core::iter::traits::iterator::Iterator::find",
   "core::slice::iter::_::find",
-  # Returns an `impl Iterator` built from `flat_map` and `from_fn`.
-  "crate::ring_switch::set_bits",  # Lean: unknown identifier `core.iter.adapters.flatten.flatmap`
 ]

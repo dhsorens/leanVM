@@ -1,0 +1,170 @@
+Gap: `Terms::lift`'s `parallel::chunks_mut` task, a closure with a `&mut` argument, around `filter(..).map(..).sum()`, `as_chunks_mut().0.iter_mut().zip(..)` and `iter_mut().zip(..)`, over a `Vec` of `(&Ring, BitFold)` pairs built by `map(..).collect()` - Aeneas returns the closure's `&mut` chunk written back, which the hax Lean library's `Fn` has no place for, cannot end the task's abstractions, and has no `Iterator for IterMut`; `filter` is excluded, and the fields' `Sum` with it
+The task's body is `lift_block`, new, called on each block of the weight in order, where the source handed the pool the chunks of `BLOCK`: a `Terms` has `lane_vars >= LOW_VARS` (`initial_basis` asserts it), so the weight is `n_blocks()` whole blocks. A pattern's `g` is summed by `pattern_weight`, new: from zero, over the pattern's claims in order, those with `range.start <= h < range.end`, which is `range.contains(&h)`. Lane `k` of the block is loaded, added to and stored through the range `8k..8k + 8`, the chunk the source zipped with `pi[k]`. The rings' folds are `phis`, one per ring in the rings' order, and entry `x` of the block takes ring `r`'s fold of `e_lo[x] * e_hi`. `lift_block` names the patterns and the rings by index and holds no reference to one across a loop that writes the block, which Aeneas cannot match.
+Tests: lift_block_by_block_matches_the_tasks, against `lift` copied from the source: over the openings of `cases` (one block to 64 a lane, patterns active on some blocks only, no ring and two, rings over every block and over a part), a random row, a row zero on the claims of every other pattern and on every other ring, and the zero row.
+mutation: a claim's first block left out (`start < h`) -> it fails, with projected_lane_rounds_match_the_dense_rounds; `g` set, not added -> both fail; `pi[k ^ 1]` -> both fail; lane 0 skipped -> both fail; the lane stored at `k ^ 1` -> both fail; `e_lo[x ^ 1]` -> both fail; every ring folded by ring 0's terms -> both fail; a ring's term overwriting the entry (`=`) -> both fail; block 0 skipped -> both fail; every block lifted as block 0 -> both fail; a ring's terms read eight early -> both fail; the range test dropped (`if true`) -> NOT caught, and no test can: `gamma` is zero outside the range, so the weight is the same.
+diff --git a/crates/stable_prover/pcs/src/stack_open/basis.rs b/crates/stable_prover/pcs/src/stack_open/basis.rs
+index 7dc8e64cb9..3503104cfd 100644
+--- a/crates/stable_prover/pcs/src/stack_open/basis.rs
++++ b/crates/stable_prover/pcs/src/stack_open/basis.rs
+@@ -179,40 +179,53 @@ impl Terms {
+         rows
+     }
+ 
++    /// `sum_c a[c] * gamma_c(h)` over the claims of pattern `p` whose blocks hold `h`.
++    fn pattern_weight(&self, p: usize, a: &[F192], h: usize) -> F192 {
++        let mut g = F192::ZERO;
++        for &c in &self.patterns[p].claims {
++            let claim = &self.claims[c];
++            if claim.range.start <= h && h < claim.range.end {
++                g += a[c] * claim.gamma[h];
++            }
++        }
++        g
++    }
++
++    /// Adds block `h` of the weight to `out`: the claims' part, pattern by pattern, then the rings', `phis[r]` folding
++    /// by ring `r`'s 192 terms.
++    fn lift_block(&self, a: &[F192], phis: &[BitFold], h: usize, out: &mut [F192]) {
++        for p in 0..self.patterns.len() {
++            let g = self.pattern_weight(p, a, h);
++            if g != F192::ZERO {
++                let g = F192x8::splat(g);
++                for k in 0..LANES {
++                    let lane = F192x8::load(&out[8 * k..8 * k + 8]) + self.patterns[p].pi[k] * g;
++                    lane.store(&mut out[8 * k..8 * k + 8]);
++                }
++            }
++        }
++        for r in 0..self.rings.len() {
++            let e_hi = self.rings[r].e_hi[h];
++            if e_hi != F192::ZERO {
++                for x in 0..BLOCK {
++                    out[x] += phis[r].fold_row(&(self.rings[r].e_lo[x] * e_hi).to_le_bytes());
++                }
++            }
++        }
++    }
++
+     /// The weight over one lane block after level 0's rounds, from the last row `a` of the table:
+     /// `W[h * 2^6 + x_lo] = sum_claims a[c] * gamma_c(h) * pi_c(x_lo) + sum_rings Phi'(e_lo(x_lo) * e_hi(h))`, where
+     /// `Phi'` weighs the ring's coordinates by its 192 terms of `a`.
+     pub(crate) fn lift(&self, a: &[F192]) -> Vec<F192> {
+-        let rings: Vec<_> = self
+-            .rings
+-            .iter()
+-            .map(|ring| (ring, BitFold::new(&a[ring.first..][..DEGREE_E])))
+-            .collect();
++        let mut phis = Vec::with_capacity(self.rings.len());
++        for ring in &self.rings {
++            phis.push(BitFold::new(&a[ring.first..][..DEGREE_E]));
++        }
+         let mut w = parallel::filled(1 << self.lane_vars, F192::ZERO);
+-        parallel::chunks_mut(&mut w, BLOCK, |h, out| {
+-            for pattern in &self.patterns {
+-                let g: F192 = pattern
+-                    .claims
+-                    .iter()
+-                    .filter(|&&c| self.claims[c].range.contains(&h))
+-                    .map(|&c| a[c] * self.claims[c].gamma[h])
+-                    .sum();
+-                if g != F192::ZERO {
+-                    let g = F192x8::splat(g);
+-                    for (o, pi) in out.as_chunks_mut::<8>().0.iter_mut().zip(&pattern.pi) {
+-                        (F192x8::load(o) + *pi * g).store(o);
+-                    }
+-                }
+-            }
+-            for (ring, phi) in &rings {
+-                let e_hi = ring.e_hi[h];
+-                if e_hi != F192::ZERO {
+-                    for (o, &e_lo) in out.iter_mut().zip(&ring.e_lo) {
+-                        *o += phi.fold_row(&(e_lo * e_hi).to_le_bytes());
+-                    }
+-                }
+-            }
+-        });
++        for h in 0..self.n_blocks() {
++            self.lift_block(a, &phis, h, &mut w[h * BLOCK..(h + 1) * BLOCK]);
++        }
+         w
+     }
+ }
+@@ -705,6 +718,78 @@ mod tests {
+         }
+     }
+ 
++    /// `Terms::lift` as the source has it: a pool task per block.
++    fn lift_in_tasks(terms: &Terms, a: &[F192]) -> Vec<F192> {
++        let rings: Vec<_> = terms
++            .rings
++            .iter()
++            .map(|ring| (ring, BitFold::new(&a[ring.first..][..DEGREE_E])))
++            .collect();
++        let mut w = parallel::filled(1 << terms.lane_vars, F192::ZERO);
++        parallel::chunks_mut(&mut w, BLOCK, |h, out| {
++            for pattern in &terms.patterns {
++                let g: F192 = pattern
++                    .claims
++                    .iter()
++                    .filter(|&&c| terms.claims[c].range.contains(&h))
++                    .map(|&c| a[c] * terms.claims[c].gamma[h])
++                    .sum();
++                if g != F192::ZERO {
++                    let g = F192x8::splat(g);
++                    for (o, pi) in out.as_chunks_mut::<8>().0.iter_mut().zip(&pattern.pi) {
++                        (F192x8::load(o) + *pi * g).store(o);
++                    }
++                }
++            }
++            for (ring, phi) in &rings {
++                let e_hi = ring.e_hi[h];
++                if e_hi != F192::ZERO {
++                    for (o, &e_lo) in out.iter_mut().zip(&ring.e_lo) {
++                        *o += phi.fold_row(&(e_lo * e_hi).to_le_bytes());
++                    }
++                }
++            }
++        });
++        w
++    }
++
++    /// The lifted weight, block by block, against the source's pool tasks: every case of `cases`, with a random row,
++    /// with the row zero on the claims of every other pattern and on every other ring (a pattern with no weight on a
++    /// block, a ring with none), and with the zero row.
++    #[test]
++    fn lift_block_by_block_matches_the_tasks() {
++        let mut rng = StdRng::seed_from_u64(0x11F7);
++        for (i, case) in cases(&mut rng).iter().enumerate() {
++            let (terms, _) = initial_basis(
++                case.log_n,
++                case.lane_vars,
++                &case.claims,
++                &case.lambdas,
++                case.ring_offset,
++                &case.rings,
++            );
++            let random: Vec<F192> = (0..terms.n_terms()).map(|_| rng.random()).collect();
++            let mut sparse = random.clone();
++            for pattern in terms.patterns.iter().step_by(2) {
++                for &c in &pattern.claims {
++                    sparse[c] = F192::ZERO;
++                }
++            }
++            for ring in terms.rings.iter().step_by(2) {
++                sparse[ring.first..][..DEGREE_E].fill(F192::ZERO);
++            }
++            for (name, a) in [
++                ("random", random),
++                ("sparse", sparse),
++                ("zero", vec![F192::ZERO; terms.n_terms()]),
++            ] {
++                let got = terms.lift(&a);
++                assert_eq!(got.len(), 1 << case.lane_vars);
++                assert_eq!(got, lift_in_tasks(&terms, &a), "case {i}, {name} row");
++            }
++        }
++    }
++
+     /// `Ring::fold` as the source has it: the transposed words read as bytes in place.
+     fn fold_cast(ring: &Ring, words: &[F64; BLOCK]) -> [F192x8; LANES] {
+         let cols: [[u64; 8]; BLOCK / 8] =

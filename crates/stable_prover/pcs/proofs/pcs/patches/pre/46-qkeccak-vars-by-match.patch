@@ -1,0 +1,44 @@
+Gap: `RingSwitchOpen::qkeccak_vars`'s `self.points.first().map_or(0, Vec::len)` - a function item, `Vec::len`, passed as a closure: Aeneas reports "unimplemented"
+A `match` on `first()`: the first point's length, 0 where there is no point, which is what `map_or(0, Vec::len)` returns.
+Tests: qkeccak_vars_by_match_is_the_first_length, against the source's expression: no point, one, and several, the first of every length from 0 to 4 and unlike the rest.
+mutation: the length plus one -> it fails; 1 for no point -> it fails; the last point's length -> it fails.
+diff --git a/crates/stable_prover/pcs/src/stack_open.rs b/crates/stable_prover/pcs/src/stack_open.rs
+index 21c2e34516..7fad7569fd 100644
+--- a/crates/stable_prover/pcs/src/stack_open.rs
++++ b/crates/stable_prover/pcs/src/stack_open.rs
+@@ -50,7 +50,10 @@ pub struct RingSwitchOpen {
+ impl RingSwitchOpen {
+     /// `log_2` of `q_keccak`'s length in words: its claims' point length.
+     pub(crate) fn qkeccak_vars(&self) -> usize {
+-        self.points.first().map_or(0, Vec::len)
++        match self.points.first() {
++            Some(point) => point.len(),
++            None => 0,
++        }
+     }
+ }
+ 
+@@ -138,6 +141,23 @@ mod tests {
+     use primitives::multilinear::eq_table_serial;
+     use rand::{Rng, SeedableRng, rngs::StdRng};
+ 
++    /// The length of the first ring point by a `match`, against the source's `map_or`: no point, one, several, of
++    /// lengths from zero up, the first unlike the rest.
++    #[test]
++    fn qkeccak_vars_by_match_is_the_first_length() {
++        for n_points in 0..4 {
++            for first in 0..5 {
++                let ring = RingSwitchOpen {
++                    offset: 0,
++                    points: (0..n_points)
++                        .map(|i| vec![F192::ONE; if i == 0 { first } else { first + i + 1 }])
++                        .collect(),
++                };
++                assert_eq!(ring.qkeccak_vars(), ring.points.first().map_or(0, Vec::len));
++            }
++        }
++    }
++
+     /// The OOD value sent is the zero-padded stack's MLE at the sampled point, written out one eq weight at a time.
+     #[test]
+     fn ood_value_is_the_padded_stack_evaluation() {
