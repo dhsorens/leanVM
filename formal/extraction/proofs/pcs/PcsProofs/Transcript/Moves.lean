@@ -70,18 +70,18 @@ theorem add_scalar_at (fuel : Nat) (ps : PS) (x : F192) (kP : E → VerifierProg
     (h : At fuel ps (.read kP) (.send (toE x) kS) cs proof) :
     ∃ ps', ProverState.add_scalar scalar search ps x = ok ps' ∧
       At fuel ps' (kP (toE x)) kS cs proof := by
-  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit⟩, hg⟩ := h
+  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit, hfit'⟩, hg⟩ := h
   rw [runTo] at hrun
   obtain ⟨⟨rest', b⟩, hr, hrest⟩ := Option.map_eq_some_iff.mp hrun
   simp only [Script.msgOf, Script.afterSend, Prod.mk.injEq] at hr hrest
   obtain ⟨rfl, rfl⟩ := hrest
   obtain ⟨fs', habs, hfs', hg'⟩ := Sponge.absorb_spec ps.fs sp hfs hg x 1#u64
   have hlen := toBytes_length (toE x)
-  have hl := congrArg List.length hproof
+  have hl := hfit'
   simp only [List.length_append, bytes_length, hlen] at hl
   obtain ⟨v, hsend, hv⟩ := send_spec { ps with fs := fs' } x.c0 x.c1 x.c2
     (by show ps.proof.val.length + 24 ≤ Usize.max; omega)
-  refine ⟨{ ps with fs := fs', proof := v }, ?_, ⟨_, rest', hfs', hr, ?_, hfit⟩, hg'⟩
+  refine ⟨{ ps with fs := fs', proof := v }, ?_, ⟨_, rest', hfs', hr, ?_, hfit, ?_⟩, hg'⟩
   · unfold ProverState.add_scalar FiatShamirState.observe
     rw [ds_observe, habs, Aeneas.Std.bind_ok]
     exact (Keccak256Proofs.bind_of_eq (Field.to_limbs_spec x) _).trans hsend
@@ -90,6 +90,13 @@ theorem add_scalar_at (fuel : Nat) (ps : PS) (x : F192) (kP : E → VerifierProg
     rw [hv]
     simp only [List.append_assoc]
     rfl
+  · have hpre : bytes v.val ++ rest' = bytes ps.proof.val ++ ((toE x).toBytes ++ rest') := by
+      rw [hv]
+      simp only [List.append_assoc]
+      rfl
+    show (bytes v.val ++ rest').length + ps.openings.val.length < Usize.max
+    rw [hpre]
+    exact hfit'
 
 /-! ## `add_scalars` -/
 
@@ -298,13 +305,13 @@ theorem add_root_at (fuel : Nat) (ps : PS) (root : Array Std.U8 32#usize) (ht wi
     (h : At fuel ps (.commit ht width row kP) (.commit word kS) cs proof) :
     ∃ ps', ProverState.add_root scalar search ps root = ok ps' ∧
       At fuel ps' kP kS (cs ++ [(Id.run (buildTreeM perm ht word), row)]) proof := by
-  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit⟩, hg⟩ := h
+  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit, hfit'⟩, hg⟩ := h
   rw [runTo] at hrun
   simp only [Script.wordOf, Script.afterCommit] at hrun
   obtain ⟨⟨rest', b⟩, hr, hrest⟩ := Option.map_eq_some_iff.mp hrun
   simp only [Prod.mk.injEq] at hrest
   obtain ⟨rfl, rfl⟩ := hrest
-  rw [← hroot] at hr hproof
+  rw [← hroot] at hr hproof hfit'
   obtain ⟨a, ha, hav⟩ := MerkleOpen.hash_to_scalars_spec root
   obtain ⟨a0, a1, hlist⟩ : ∃ a0 a1, a.val = [a0, a1] := by
     have hlen : a.val.length = 2 := a.property
@@ -317,12 +324,12 @@ theorem add_root_at (fuel : Nat) (ps : PS) (root : Array Std.U8 32#usize) (ht wi
   obtain ⟨fs2, habs2, hfs2, hg2⟩ := Sponge.absorb_spec fs1 _ hfs1 hg1 a1 1#u64
   rw [hav0] at hfs1 hfs2
   rw [hav1] at hfs2
-  have hl := congrArg List.length hproof
-  rw [VerifierProofs.Hash.digestBytes_toDigest] at hl hproof
+  rw [VerifierProofs.Hash.digestBytes_toDigest] at hproof hfit'
+  have hl := hfit'
   simp only [List.length_append, bytes_length, root.property] at hl
   obtain ⟨v, hext, hv⟩ := Library.extend_shared_array core.U8.Insts.CoreMarkerCopy ps.proof root
     (by have : (32#usize).val = 32 := rfl; omega)
-  refine ⟨{ ps with fs := fs2, proof := v }, ?_, ⟨_, rest', hfs2, hr, ?_, hfit⟩, hg2⟩
+  refine ⟨{ ps with fs := fs2, proof := v }, ?_, ⟨_, rest', hfs2, hr, ?_, hfit, ?_⟩, hg2⟩
   · unfold ProverState.add_root
     exact (Keccak256Proofs.bind_of_eq ha _).trans
       ((Keccak256Proofs.bind_of_eq (Library.array_into_iter a) _).trans
@@ -333,6 +340,10 @@ theorem add_root_at (fuel : Nat) (ps : PS) (root : Array Std.U8 32#usize) (ht wi
     show _ = bytes v.val ++ rest' ++ openingsOf ps
     rw [hv, bytes_append]
     simp only [List.append_assoc]
+  · show (bytes v.val ++ rest').length + ps.openings.val.length < Usize.max
+    rw [hv]
+    simp only [List.length_append, bytes_length, root.property]
+    omega
 
 /-! ## `add_merkle_opening` -/
 
@@ -345,33 +356,37 @@ theorem openingsOf_push (ps : PS) (v : alloc.vec.Vec (alloc.vec.Vec Std.U8))
   simp
 
 /-- **`add_merkle_opening` is a `query` against a `query`**, for the pruned opening of the
-queried tree at the program's positions, where the transcript has room for one more opening. The
+queried tree at the program's positions, an opening of at least one byte. The
 script continues with the rows there. -/
 theorem add_merkle_opening_at (fuel : Nat) (ps : PS) (opening : alloc.vec.Vec Std.U8) (i : Nat)
     (positions : List Nat) (kP : List (List K) → VerifierProgram α)
     (kS : List (List K) → Script β) (cs : List (Tree × Nat)) (proof : Bytes) (tree : Tree)
     (row : Nat) (hcs : cs[i]? = some (tree, row))
     (hopening : bytes opening.val = tree.openingBytes row positions)
-    (hroom : proof.length + ps.openings.val.length + 1 < Usize.max)
+    (hroom : opening.val ≠ [])
     (h : At fuel ps (.query i positions kP) (.query kS) cs proof) :
     ∃ ps', ProverState.add_merkle_opening scalar search ps opening = ok ps' ∧
       At fuel ps' (kP (positions.map fun q ↦ tree.word (q % 2 ^ tree.height)))
         (kS (positions.map fun q ↦ tree.word (q % 2 ^ tree.height))) cs proof := by
-  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit⟩, hg⟩ := h
+  obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit, hfit'⟩, hg⟩ := h
   rw [runTo] at hrun
   simp only [hcs, Script.afterQuery] at hrun
   obtain ⟨⟨rest', b⟩, hr, hrest⟩ := Option.map_eq_some_iff.mp hrun
   simp only [Prod.mk.injEq] at hrest
   obtain ⟨rfl, rfl⟩ := hrest
+  have hpos : 0 < (tree.openingBytes row positions).length := by
+    rw [← hopening, bytes_length]
+    exact List.length_pos_iff.mpr hroom
+  simp only [List.length_append] at hfit'
   obtain ⟨v, hpush, hv⟩ := VerifierProofs.Transcript.Reads.vec_push_eq ps.openings opening
     (by omega)
-  refine ⟨{ ps with openings := v }, ?_, ⟨sp, rest', hfs, hr, ?_, ?_⟩, hg⟩
+  refine ⟨{ ps with openings := v }, ?_, ⟨sp, rest', hfs, hr, ?_, hfit, ?_⟩, hg⟩
   · unfold ProverState.add_merkle_opening
     exact Keccak256Proofs.bind_of_eq hpush _
   · rw [hproof, openingsOf_push ps v opening hv, hopening]
     show _ = bytes ps.proof.val ++ rest' ++ _
     simp only [List.append_assoc]
-  · show proof.length + v.val.length < Usize.max
+  · show (bytes ps.proof.val ++ rest').length + v.val.length < Usize.max
     rw [hv]
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega

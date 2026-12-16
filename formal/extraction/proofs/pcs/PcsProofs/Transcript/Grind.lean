@@ -153,7 +153,7 @@ theorem grind_at (fuel : Nat) (hfuel : fuel ≤ 2 ^ 63) (ps : PS) (bits : Std.U3
     unfold ProverState.grind
     rw [hb]
     exact Keccak256Proofs.bind_of_eq (PcsProofs.Grind.grind_zero scalar search ps.fs) _
-  · obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit⟩, hg⟩ := h
+  · obtain ⟨⟨sp, rest, hfs, hrun, hproof, hfit, hfit'⟩, hg⟩ := h
     have hP : (VerifierProgram.grindProofOfWork bits.val).bind kP = .grind bits.val (kP ()) := by
       unfold VerifierProgram.grindProofOfWork
       rw [ite_eq_right h0]
@@ -190,12 +190,12 @@ theorem grind_at (fuel : Nat) (hfuel : fuel ≤ 2 ^ 63) (ps : PS) (bits : Std.U3
         exact (Keccak256Proofs.bind_of_eq (Field.from_limbs_spec n 0#u64 0#u64) _).trans
           ((Keccak256Proofs.bind_of_eq habs _).trans (Keccak256Proofs.bind_of_eq hd _))
       have hlen := Moves.toBytes_length (nonceOf n.val)
-      have hl := congrArg List.length hproof
+      have hl := hfit'
       simp only [List.length_append, Moves.bytes_length, hlen] at hl
       obtain ⟨v, hsend, hv⟩ := Moves.send_spec { ps with fs := { fs2 with ground := some c } }
         n 0#u64 0#u64 (by show ps.proof.val.length + 24 ≤ Usize.max; omega)
       refine ⟨{ ps with fs := { fs2 with ground := some c }, proof := v }, ?_,
-        _, rest', ?_, hr, ?_, hfit⟩
+        _, rest', ?_, hr, ?_, hfit, ?_⟩
       · unfold ProverState.grind
         exact (Keccak256Proofs.bind_of_eq hgrind _).trans hsend
       · rw [absorbNonce_snd]
@@ -206,5 +206,14 @@ theorem grind_at (fuel : Nat) (hfuel : fuel ≤ 2 ^ 63) (ps : PS) (bits : Std.U3
         simp only [List.append_assoc]
         rw [← toE_nonce n]
         rfl
+      · have hpre : bytes v.val ++ rest' =
+            bytes ps.proof.val ++ ((nonceOf n.val).toBytes ++ rest') := by
+          rw [hv]
+          simp only [List.append_assoc]
+          rw [← toE_nonce n]
+          rfl
+        show (bytes v.val ++ rest').length + ps.openings.val.length < Usize.max
+        rw [hpre]
+        exact hfit'
 
 end PcsProofs.Transcript.Grind

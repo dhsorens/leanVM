@@ -6,8 +6,5 @@
  stable_parallel.map_collect,
  stable_parallel.map_reduce,
  stable_pcs.whir.commit,
- stable_primitives.multilinear.eq_table_serial,
- stable_primitives.multilinear.mle_eval,
- stable_primitives.transcript.Pool.Insts.Fiat_shamir_proverSearch.find_first,
- stable_primitives.field.gf2_64x3.F192Unreduced.Insts.CoreOpsBitBitXorAssignF192Unreduced.bitxor_assign]
+ stable_primitives.transcript.Pool.Insts.Fiat_shamir_proverSearch.find_first]
 'PcsProofs.run_bytes' depends on axioms: [propext, Quot.sound]
