@@ -1,0 +1,355 @@
+Gap: `initial_basis`'s chains: `iter().all(..)`, `iter().map(..).collect()`, a `map_collect` task with `position` and `rposition`, `iter_mut().find(..)`, `for pattern in &mut ..`, `chunks_exact_mut(..).enumerate()` and triple `zip`s over `iter_mut` - Aeneas reports an internal error (`find` is excluded, and the hax Lean library has no `Iterator for IterMut`), and the library has no `PartialEq<&[U]> for Vec<T>` and no `TryFrom<Vec<T>> for [T; N]`
+The same steps in the same order, by index. The alignment check is a flag, `aligned && ..` for each ring, so a ring past the first misaligned one is not tested, as in `all`. The claims' factors and lane tables are pushed in the claims' order. A claim's blocks are `claim_blocks`, new: one pass over `gamma` keeps its first nonzero entry and one past its last, `0..0` where there is none, which is `position(..).unwrap_or(0)..rposition(..).map_or(0, |h| h + 1)`. A claim joins the first pattern whose factors are its low factors, compared as slices, or starts one. A pattern's `active` is built block by block over each claim's range before it is stored, where the source filled the range's slice: a range ends inside `gamma`, as long as `active`. A ring's `e_lo` is read from the table's slice, the `Vec`'s 64 entries. Row `l` of the table is `a[l * n_terms..][..n_terms]`, for `l` below `a.len() / n_terms`, the chunks `chunks_exact_mut(n_terms)` gives, and a division by zero where it panicked on no term; the row's claims are written at `c`, a ring's 192 terms at `first + w`, every list zipped being as long as the claims or the rings.
+Tests: basis_by_index_matches_the_chains, against `initial_basis` copied from the source: over the openings of `cases` and the same with a lane of every third size from one block up and of the whole stack, every field of the terms (a ring's `BitFold` through its fold of a block) and the table; `claim_blocks` against `position` and `rposition` on an empty `gamma`, zeros, one nonzero entry at every place, and runs; and the inputs both refuse: a `lambda` too few, a lane block under one block, a ring claim off its alignment, the first and the last of three, and no term at all.
+mutation: only the last ring's alignment kept -> it fails; a claim's first block its last nonzero one -> it fails; its end one short -> it fails; a claim joining the first pattern that differs -> it fails; every joining claim on pattern 0 -> it fails; a claim's first block not active -> it fails; the rings' terms in reverse order -> it fails; every claim on claim 0's lane table -> it fails; the table's rows all on lane 0's factor -> it fails; a ring's term from `unit(w ^ 1)` -> it fails; row 0 left zero -> it fails; the claims' offsets dropped -> it fails; every ring on ring 0's point -> it fails; every ring on ring 0's lane table -> it fails; a claim joining the last matching pattern, not the first (`found.is_none()` dropped) -> NOT caught, and no test can: the patterns' factor lists are distinct, so at most one matches.
+diff --git a/crates/stable_prover/pcs/src/stack_open/basis.rs b/crates/stable_prover/pcs/src/stack_open/basis.rs
+index 3503104cfd..dca3a2169f 100644
+--- a/crates/stable_prover/pcs/src/stack_open/basis.rs
++++ b/crates/stable_prover/pcs/src/stack_open/basis.rs
+@@ -338,6 +338,25 @@ impl Projection {
+     }
+ }
+ 
++/// A claim's `gamma` with the blocks where it is nonzero: from its first nonzero entry to its last, none where it
++/// has none.
++fn claim_blocks(gamma: Vec<F192>) -> ClaimBlocks {
++    let (mut first, mut end, mut seen) = (0, 0, false);
++    for h in 0..gamma.len() {
++        if gamma[h] != F192::ZERO {
++            if !seen {
++                first = h;
++                seen = true;
++            }
++            end = h + 1;
++        }
++    }
++    ClaimBlocks {
++        gamma,
++        range: first..end,
++    }
++}
++
+ /// The opening's weight as terms, and its table `A`: a row of [`Terms::n_terms`] for each of the
+ /// `2^(log_n - lane_vars)` lanes.
+ ///
+@@ -353,34 +372,31 @@ pub(super) fn initial_basis(
+ ) -> (Terms, Vec<F192>) {
+     assert_eq!(claims.len(), lambdas.len());
+     assert!(lane_vars >= LOW_VARS, "a lane block holds at least one block");
+-    assert!(
+-        rings
+-            .iter()
+-            .all(|ring| ring_offset.is_multiple_of(1 << ring.point.len())),
+-        "a ring claim is aligned"
+-    );
+-    let factors: Vec<Vec<Factor>> = claims
+-        .iter()
+-        .map(|StackClaim { offset, low_point }| point_factors(low_point, *offset, log_n))
+-        .collect();
++    let mut aligned = true;
++    for ring in rings {
++        aligned = aligned && ring_offset.is_multiple_of(1 << ring.point.len());
++    }
++    assert!(aligned, "a ring claim is aligned");
++    let mut factors: Vec<Vec<Factor>> = Vec::with_capacity(claims.len());
++    for claim in claims {
++        factors.push(point_factors(&claim.low_point, claim.offset, log_n));
++    }
+     let mut terms = Terms {
+         lane_vars,
+-        claims: parallel::map_collect(claims.len(), |c| {
+-            let gamma = table(&factors[c][LOW_VARS..lane_vars]);
+-            let first = gamma.iter().position(|g| *g != F192::ZERO).unwrap_or(0);
+-            let end = gamma.iter().rposition(|g| *g != F192::ZERO).map_or(0, |h| h + 1);
+-            ClaimBlocks {
+-                gamma,
+-                range: first..end,
+-            }
+-        }),
++        claims: parallel::map_collect(claims.len(), |c| claim_blocks(table(&factors[c][LOW_VARS..lane_vars]))),
+         patterns: Vec::new(),
+         rings: Vec::new(),
+     };
+-    for (c, factors) in factors.iter().enumerate() {
+-        let low = &factors[..LOW_VARS];
+-        match terms.patterns.iter_mut().find(|p| p.factors == low) {
+-            Some(pattern) => pattern.claims.push(c),
++    for c in 0..factors.len() {
++        let low = &factors[c][..LOW_VARS];
++        let mut found = None;
++        for p in 0..terms.patterns.len() {
++            if found.is_none() && terms.patterns[p].factors.as_slice() == low {
++                found = Some(p);
++            }
++        }
++        match found {
++            Some(p) => terms.patterns[p].claims.push(c),
+             None => terms.patterns.push(Pattern {
+                 pi: in_lanes(table(low).as_slice().try_into().expect("a block")),
+                 factors: low.to_vec(),
+@@ -389,16 +405,20 @@ pub(super) fn initial_basis(
+             }),
+         }
+     }
+-    for pattern in &mut terms.patterns {
+-        pattern.active = vec![false; 1 << (lane_vars - LOW_VARS)];
+-        for &c in &pattern.claims {
+-            pattern.active[terms.claims[c].range.clone()].fill(true);
++    for p in 0..terms.patterns.len() {
++        let mut active = vec![false; 1 << (lane_vars - LOW_VARS)];
++        for &c in &terms.patterns[p].claims {
++            for h in terms.claims[c].range.start..terms.claims[c].range.end {
++                active[h] = true;
++            }
+         }
++        terms.patterns[p].active = active;
+     }
+     let mut ring_lanes = Vec::new();
+-    for (i, weight) in rings.iter().enumerate() {
+-        let factors = point_factors(&weight.point, ring_offset, log_n);
+-        let e_lo: [F192; BLOCK] = table(&factors[..LOW_VARS]).try_into().expect("a block");
++    for i in 0..rings.len() {
++        let factors = point_factors(&rings[i].point, ring_offset, log_n);
++        let low = table(&factors[..LOW_VARS]);
++        let e_lo: [F192; BLOCK] = *<&[F192; BLOCK]>::try_from(low.as_slice()).expect("a block");
+         terms.rings.push(Ring {
+             e_lo,
+             fold: BitFold::new(&e_lo),
+@@ -409,17 +429,21 @@ pub(super) fn initial_basis(
+     }
+ 
+     // `A(l, c) = lambda_c L_c(l)`, and a ring's `A(l, w) = Phi(b_w s(l))`.
+-    let claim_lanes: Vec<Vec<F192>> = factors.iter().map(|factors| table(&factors[lane_vars..])).collect();
++    let mut claim_lanes: Vec<Vec<F192>> = Vec::with_capacity(factors.len());
++    for c in 0..factors.len() {
++        claim_lanes.push(table(&factors[c][lane_vars..]));
++    }
+     let n_terms = terms.n_terms();
+     let mut a = vec![F192::ZERO; n_terms << (log_n - lane_vars)];
+-    for (l, row) in a.chunks_exact_mut(n_terms).enumerate() {
+-        for ((term, lanes), &lambda) in row.iter_mut().zip(&claim_lanes).zip(lambdas) {
+-            *term = lambda * lanes[l];
+-        }
+-        for ((ring, weight), lanes) in terms.rings.iter().zip(rings).zip(&ring_lanes) {
+-            if lanes[l] != F192::ZERO {
+-                for (w, term) in row[ring.first..][..DEGREE_E].iter_mut().enumerate() {
+-                    *term = weight.apply(F192::unit(w) * lanes[l]);
++    for l in 0..a.len() / n_terms {
++        for c in 0..claim_lanes.len() {
++            a[l * n_terms + c] = lambdas[c] * claim_lanes[c][l];
++        }
++        for i in 0..rings.len() {
++            let lane = ring_lanes[i][l];
++            if lane != F192::ZERO {
++                for w in 0..DEGREE_E {
++                    a[l * n_terms + terms.rings[i].first + w] = rings[i].apply(F192::unit(w) * lane);
+                 }
+             }
+         }
+@@ -790,6 +814,206 @@ mod tests {
+         }
+     }
+ 
++    /// `initial_basis`'s type.
++    type Basis = fn(usize, usize, &[StackClaim], &[F192], usize, &[RingWeight]) -> (Terms, Vec<F192>);
++
++    /// `initial_basis` as the source has it.
++    fn initial_basis_chained(
++        log_n: usize,
++        lane_vars: usize,
++        claims: &[StackClaim],
++        lambdas: &[F192],
++        ring_offset: usize,
++        rings: &[RingWeight],
++    ) -> (Terms, Vec<F192>) {
++        assert_eq!(claims.len(), lambdas.len());
++        assert!(lane_vars >= LOW_VARS, "a lane block holds at least one block");
++        assert!(
++            rings
++                .iter()
++                .all(|ring| ring_offset.is_multiple_of(1 << ring.point.len())),
++            "a ring claim is aligned"
++        );
++        let factors: Vec<Vec<Factor>> = claims
++            .iter()
++            .map(|StackClaim { offset, low_point }| point_factors(low_point, *offset, log_n))
++            .collect();
++        let mut terms = Terms {
++            lane_vars,
++            claims: parallel::map_collect(claims.len(), |c| {
++                let gamma = table(&factors[c][LOW_VARS..lane_vars]);
++                let first = gamma.iter().position(|g| *g != F192::ZERO).unwrap_or(0);
++                let end = gamma.iter().rposition(|g| *g != F192::ZERO).map_or(0, |h| h + 1);
++                ClaimBlocks {
++                    gamma,
++                    range: first..end,
++                }
++            }),
++            patterns: Vec::new(),
++            rings: Vec::new(),
++        };
++        for (c, factors) in factors.iter().enumerate() {
++            let low = &factors[..LOW_VARS];
++            match terms.patterns.iter_mut().find(|p| p.factors == low) {
++                Some(pattern) => pattern.claims.push(c),
++                None => terms.patterns.push(Pattern {
++                    pi: in_lanes(table(low).as_slice().try_into().expect("a block")),
++                    factors: low.to_vec(),
++                    claims: vec![c],
++                    active: Vec::new(),
++                }),
++            }
++        }
++        for pattern in &mut terms.patterns {
++            pattern.active = vec![false; 1 << (lane_vars - LOW_VARS)];
++            for &c in &pattern.claims {
++                pattern.active[terms.claims[c].range.clone()].fill(true);
++            }
++        }
++        let mut ring_lanes = Vec::new();
++        for (i, weight) in rings.iter().enumerate() {
++            let factors = point_factors(&weight.point, ring_offset, log_n);
++            let e_lo: [F192; BLOCK] = table(&factors[..LOW_VARS]).try_into().expect("a block");
++            terms.rings.push(Ring {
++                e_lo,
++                fold: BitFold::new(&e_lo),
++                e_hi: table(&factors[LOW_VARS..lane_vars]),
++                first: claims.len() + DEGREE_E * i,
++            });
++            ring_lanes.push(table(&factors[lane_vars..]));
++        }
++
++        // `A(l, c) = lambda_c L_c(l)`, and a ring's `A(l, w) = Phi(b_w s(l))`.
++        let claim_lanes: Vec<Vec<F192>> = factors.iter().map(|factors| table(&factors[lane_vars..])).collect();
++        let n_terms = terms.n_terms();
++        let mut a = vec![F192::ZERO; n_terms << (log_n - lane_vars)];
++        for (l, row) in a.chunks_exact_mut(n_terms).enumerate() {
++            for ((term, lanes), &lambda) in row.iter_mut().zip(&claim_lanes).zip(lambdas) {
++                *term = lambda * lanes[l];
++            }
++            for ((ring, weight), lanes) in terms.rings.iter().zip(rings).zip(&ring_lanes) {
++                if lanes[l] != F192::ZERO {
++                    for (w, term) in row[ring.first..][..DEGREE_E].iter_mut().enumerate() {
++                        *term = weight.apply(F192::unit(w) * lanes[l]);
++                    }
++                }
++            }
++        }
++        (terms, a)
++    }
++
++    /// Whether two `Terms` are the same: every field, a ring's `BitFold` through its fold of `words`.
++    fn assert_same_terms(got: &Terms, want: &Terms, words: &[F64; BLOCK], context: &str) {
++        assert_eq!(got.lane_vars, want.lane_vars, "{context}");
++        assert_eq!(got.claims.len(), want.claims.len(), "{context}");
++        for (c, (g, w)) in got.claims.iter().zip(&want.claims).enumerate() {
++            assert_eq!((&g.gamma, &g.range), (&w.gamma, &w.range), "{context}, claim {c}");
++        }
++        assert_eq!(got.patterns.len(), want.patterns.len(), "{context}");
++        for (p, (g, w)) in got.patterns.iter().zip(&want.patterns).enumerate() {
++            assert_eq!(
++                (&g.factors, &g.claims, &g.active),
++                (&w.factors, &w.claims, &w.active),
++                "{context}, pattern {p}"
++            );
++            assert_eq!(
++                g.pi.map(F192x8::to_array),
++                w.pi.map(F192x8::to_array),
++                "{context}, pattern {p}"
++            );
++        }
++        assert_eq!(got.rings.len(), want.rings.len(), "{context}");
++        for (r, (g, w)) in got.rings.iter().zip(&want.rings).enumerate() {
++            assert_eq!(
++                (&g.e_lo, &g.e_hi, g.first),
++                (&w.e_lo, &w.e_hi, w.first),
++                "{context}, ring {r}"
++            );
++            assert_eq!(
++                g.fold(words).map(F192x8::to_array),
++                w.fold(words).map(F192x8::to_array),
++                "{context}, ring {r}"
++            );
++        }
++    }
++
++    /// The terms and the table by index against the source's chains: every case of `cases`, and the same with a
++    /// lane of every size from one block up; a claim's blocks against `position` and `rposition` on a `gamma` of
++    /// zeros, of one nonzero entry at every place, and of runs; and the inputs both refuse: a `lambda` too few, a
++    /// lane block under one block, a ring claim off its alignment (the first, the last), no term at all.
++    #[test]
++    fn basis_by_index_matches_the_chains() {
++        let mut rng = StdRng::seed_from_u64(0x0BA5_151D);
++        let words: [F64; BLOCK] = rng.random();
++        let basis = |f: Basis, case: &Case, lane_vars: usize| {
++            f(
++                case.log_n,
++                lane_vars,
++                &case.claims,
++                &case.lambdas,
++                case.ring_offset,
++                &case.rings,
++            )
++        };
++        let cases = cases(&mut rng);
++        for (i, case) in cases.iter().enumerate() {
++            for lane_vars in (LOW_VARS..=case.lane_vars).rev().step_by(3).chain([case.log_n]) {
++                let context = format!("case {i}, lane_vars={lane_vars}");
++                let (got, a) = basis(initial_basis, case, lane_vars);
++                let (want, a_chained) = basis(initial_basis_chained, case, lane_vars);
++                assert_same_terms(&got, &want, &words, &context);
++                assert_eq!(a.len(), got.n_terms() << (case.log_n - lane_vars), "{context}");
++                assert_eq!(a, a_chained, "{context}");
++            }
++        }
++
++        let one: F192 = rng.random();
++        let mut gammas = vec![Vec::new(), vec![F192::ZERO; 9], vec![one; 9]];
++        for h in 0..9 {
++            let mut single = vec![F192::ZERO; 9];
++            single[h] = one;
++            let mut from = vec![F192::ZERO; 9];
++            from[h..].fill(one);
++            let mut ends = vec![F192::ZERO; 9];
++            (ends[h], ends[8 - h / 2]) = (one, one);
++            gammas.extend([single, from, ends]);
++        }
++        for gamma in gammas {
++            let first = gamma.iter().position(|g| *g != F192::ZERO).unwrap_or(0);
++            let end = gamma.iter().rposition(|g| *g != F192::ZERO).map_or(0, |h| h + 1);
++            let blocks = claim_blocks(gamma.clone());
++            assert_eq!((blocks.range, blocks.gamma), (first..end, gamma));
++        }
++
++        let case = &cases[0];
++        let refused = |f: Basis| {
++            let misaligned = |at: usize| -> Vec<RingWeight> {
++                (0..3)
++                    .map(|i| RingWeight {
++                        phi: case.rings[0].phi,
++                        point: vec![F192::ONE; if i == at { 4 } else { 3 }],
++                    })
++                    .collect()
++            };
++            let (log_n, lane_vars) = (case.log_n, case.lane_vars);
++            let (claims, lambdas, rings) = (&case.claims[..], &case.lambdas[..], &case.rings[..]);
++            let caught = |run: &dyn Fn() -> (Terms, Vec<F192>)| {
++                std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err()
++            };
++            [
++                caught(&|| f(log_n, lane_vars, claims, &lambdas[1..], 0, rings)),
++                caught(&|| f(log_n, LOW_VARS - 1, claims, lambdas, 0, rings)),
++                caught(&|| f(log_n, lane_vars, claims, lambdas, 8, &misaligned(0))),
++                caught(&|| f(log_n, lane_vars, claims, lambdas, 8, &misaligned(2))),
++                caught(&|| f(log_n, lane_vars, &[], &[], 0, &[])),
++                // Accepted: every ring aligned at 8.
++                caught(&|| f(log_n, lane_vars, claims, lambdas, 8, &misaligned(3))),
++            ]
++        };
++        assert_eq!(refused(initial_basis), [true, true, true, true, true, false]);
++        assert_eq!(refused(initial_basis_chained), [true, true, true, true, true, false]);
++    }
++
+     /// `Ring::fold` as the source has it: the transposed words read as bytes in place.
+     fn fold_cast(ring: &Ring, words: &[F64; BLOCK]) -> [F192x8; LANES] {
+         let cols: [[u64; 8]; BLOCK / 8] =

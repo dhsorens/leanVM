@@ -1,0 +1,141 @@
+Gap: `transpose_s_hat`'s `for w in set_bits(*elem)` and `RingWeight::apply`'s `set_bits(value).map(|w| self.phi[w]).sum()` - `set_bits` returns an `impl Iterator` built from `flat_map` and `from_fn` over a closure that mutates its capture: the hax Lean library has no `FlatMap`, and Aeneas reports an internal error on both callers
+Both loop over the 192 bit positions and test each with `F192::bit`, where the source walked the set bits of each limb, lowest first: the positions `w = 64 j + i` whose bit is set, ascending, are the same either way. `transpose_s_hat` sets bit `i` of `s_hat_u[w]` for those positions of slice `i`, and `apply` adds `phi[w]` for those of the value, from zero as `Sum` does. `set_bits` has no caller left and goes, to the test, so the scenario no longer excludes it.
+Tests: bits_by_position_match_the_set_bits, against `transpose_s_hat`, `apply` and `set_bits` copied from the source: values with no bit, each single bit, every bit, every bit but one, and random ones, sparse and dense, each as the value of `apply` and in every slice of the transpose.
+mutation: the transpose on the clear bits (`== 0`) -> it fails, with rect_transpose_bit_relation, column_weights_match_the_row_side_linearized_map and projected_lane_rounds_match_the_dense_rounds; bit `63 - i` of the output -> the same four fail; the last position dropped (`0..DEGREE_E - 1`) -> the same four fail; slice 0 skipped -> the same four fail; `apply` on the clear bits -> it fails, with projected_lane_rounds_match_the_dense_rounds; `apply` without position 0 -> it fails, alone; `apply` adding `phi[w ^ 1]` -> it fails, alone.
+diff --git a/crates/stable_prover/pcs/src/ring_switch.rs b/crates/stable_prover/pcs/src/ring_switch.rs
+index b679d89597..6a722e0598 100644
+--- a/crates/stable_prover/pcs/src/ring_switch.rs
++++ b/crates/stable_prover/pcs/src/ring_switch.rs
+@@ -72,27 +72,16 @@ fn apply_map(value: F192, challenges: &[F192; MAP_CHALLENGES]) -> F192 {
+ /// column view, 192 `K` elements: bit `i` of `s_hat_u[w]` is bit `w` of `s_hat_v[i]`.
+ pub(crate) fn transpose_s_hat(s_hat_v: &[F192; 64]) -> [F64; DEGREE_E] {
+     let mut s_hat_u = [F64::ZERO; DEGREE_E];
+-    for (i, elem) in s_hat_v.iter().enumerate() {
+-        for w in set_bits(*elem) {
+-            s_hat_u[w].0 |= 1u64 << i;
++    for i in 0..64 {
++        for w in 0..DEGREE_E {
++            if s_hat_v[i].bit(w) == 1 {
++                s_hat_u[w].0 |= 1u64 << i;
++            }
+         }
+     }
+     s_hat_u
+ }
+ 
+-/// The positions `w = 64 j + i` of the set bits of an `E` element in the basis `x^i y^j`, ascending.
+-fn set_bits(value: F192) -> impl Iterator<Item = usize> {
+-    value.to_limbs().into_iter().enumerate().flat_map(|(j, mut limb)| {
+-        std::iter::from_fn(move || {
+-            (limb != 0).then(|| {
+-                let i = limb.trailing_zeros() as usize;
+-                limb &= limb - 1;
+-                64 * j + i
+-            })
+-        })
+-    })
+-}
+-
+ /// A ring claim's weight `Phi(eq(point, y))` over its suffix domain, `Phi` an F_2-linear map given by its images of
+ /// the coordinate basis, the claim's batching scalar included.
+ pub(crate) struct RingWeight {
+@@ -103,7 +92,13 @@ pub(crate) struct RingWeight {
+ impl RingWeight {
+     /// `Phi(value)`.
+     pub(crate) fn apply(&self, value: F192) -> F192 {
+-        set_bits(value).map(|w| self.phi[w]).sum()
++        let mut sum = F192::ZERO;
++        for w in 0..DEGREE_E {
++            if value.bit(w) == 1 {
++                sum += self.phi[w];
++            }
++        }
++        sum
+     }
+ }
+ 
+@@ -112,6 +107,84 @@ mod tests {
+     use super::*;
+     use rand::{Rng, SeedableRng, rngs::StdRng};
+ 
++    /// The positions `w = 64 j + i` of the set bits of an `E` element in the basis `x^i y^j`, ascending, as the
++    /// source has them.
++    fn set_bits(value: F192) -> impl Iterator<Item = usize> {
++        value.to_limbs().into_iter().enumerate().flat_map(|(j, mut limb)| {
++            std::iter::from_fn(move || {
++                (limb != 0).then(|| {
++                    let i = limb.trailing_zeros() as usize;
++                    limb &= limb - 1;
++                    64 * j + i
++                })
++            })
++        })
++    }
++
++    /// `transpose_s_hat` as the source has it: over the set bits of each slice.
++    fn transpose_over_set_bits(s_hat_v: &[F192; 64]) -> [F64; DEGREE_E] {
++        let mut s_hat_u = [F64::ZERO; DEGREE_E];
++        for (i, elem) in s_hat_v.iter().enumerate() {
++            for w in set_bits(*elem) {
++                s_hat_u[w].0 |= 1u64 << i;
++            }
++        }
++        s_hat_u
++    }
++
++    /// `RingWeight::apply` as the source has it: the sum over the set bits of the value.
++    fn apply_over_set_bits(weight: &RingWeight, value: F192) -> F192 {
++        set_bits(value).map(|w| weight.phi[w]).sum()
++    }
++
++    /// Values whose set bits are none, one at every position, all, all but one, and random ones of every density.
++    fn bit_patterns(rng: &mut StdRng) -> Vec<F192> {
++        let ones = F192::new(u64::MAX, u64::MAX, u64::MAX);
++        let mut values = vec![F192::ZERO, ones];
++        for w in 0..DEGREE_E {
++            values.push(F192::unit(w));
++            values.push(ones + F192::unit(w));
++        }
++        for round in 0..64 {
++            let mut value: F192 = rng.random();
++            // Sparse and dense values: the AND, then the OR, of `round % 4` more.
++            for _ in 0..round % 4 {
++                let other: F192 = rng.random();
++                value = if round % 8 < 4 {
++                    F192::new(value.c0 & other.c0, value.c1 & other.c1, value.c2 & other.c2)
++                } else {
++                    F192::new(value.c0 | other.c0, value.c1 | other.c1, value.c2 | other.c2)
++                };
++            }
++            values.push(value);
++        }
++        values
++    }
++
++    /// The transpose and the weight's map, by bit position, against the source's over `set_bits`: slices and values
++    /// with no bit, each single bit, every bit, every bit but one, and random ones, sparse and dense.
++    #[test]
++    fn bits_by_position_match_the_set_bits() {
++        let mut rng = StdRng::seed_from_u64(0x5E7_B175);
++        let values = bit_patterns(&mut rng);
++        let weight = RingWeight {
++            phi: rng.random(),
++            point: Vec::new(),
++        };
++        for &value in &values {
++            assert_eq!(weight.apply(value), apply_over_set_bits(&weight, value), "{value:?}");
++        }
++        // Every pattern in every slice: slice `i` takes pattern `i + shift`.
++        for shift in 0..values.len() {
++            let s_hat_v: [F192; 64] = std::array::from_fn(|i| values[(i + shift) % values.len()]);
++            assert_eq!(
++                transpose_s_hat(&s_hat_v),
++                transpose_over_set_bits(&s_hat_v),
++                "shift={shift}"
++            );
++        }
++    }
++
+     #[test]
+     fn rect_transpose_bit_relation() {
+         let mut rng = StdRng::seed_from_u64(1);

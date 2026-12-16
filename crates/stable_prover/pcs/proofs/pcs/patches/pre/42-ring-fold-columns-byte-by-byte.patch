@@ -1,0 +1,76 @@
+Gap: `Ring::fold`'s `primitives::cast_slice(&cols)`, the transposed words read in place as byte columns - `cast_slice` goes through raw pointers (`as_ptr`, `from_raw_parts`), which are out of the extraction, so `fold` had a body only over its axiom
+The eight transposed words of a column are written out as their 64 bytes: byte `8 k + n` of column `j` is byte `n` of `cols[j][k]`, little-endian, which is the memory the cast read on the little-endian targets the crate asserts it is built for. `fold_columns` takes the same columns, by a reference to the copy.
+Tests: ring_fold_bytes_match_the_cast, against `fold` copied from the source: blocks of zeros, of ones, of a single set bit at every word and every bit, and random ones.
+mutation: a word's bytes reversed (`word[7 - n]`) -> it fails, with projected_lane_rounds_match_the_dense_rounds; byte `8 n + k` written -> both fail; the words of a column swapped in pairs (`cols[j][k ^ 1]`) -> both fail; the columns reversed (`cols[7 - j]`) -> both fail; each word's top byte left zero (`0..7`) -> both fail.
+diff --git a/crates/stable_prover/pcs/src/stack_open/basis.rs b/crates/stable_prover/pcs/src/stack_open/basis.rs
+index 8c80802bed..7146835601 100644
+--- a/crates/stable_prover/pcs/src/stack_open/basis.rs
++++ b/crates/stable_prover/pcs/src/stack_open/basis.rs
+@@ -108,11 +108,17 @@ impl Ring {
+         // Byte `n` of column `j` holds bit `n` of words `8j..8j + 8`.
+         let cols: [[u64; 8]; BLOCK / 8] =
+             core::array::from_fn(|j| transpose_bits(core::array::from_fn(|k| words[8 * j + k].0)));
+-        let cols: &[[u8; BLOCK]; BLOCK / 8] = primitives::cast_slice(&cols)
+-            .try_into()
+-            .expect("a column per eight words");
++        let mut bytes = [[0u8; BLOCK]; BLOCK / 8];
++        for j in 0..BLOCK / 8 {
++            for k in 0..8 {
++                let word = cols[j][k].to_le_bytes();
++                for n in 0..8 {
++                    bytes[j][8 * k + n] = word[n];
++                }
++            }
++        }
+         let mut folded = [F192::ZERO; BLOCK];
+-        self.fold.fold_columns(cols, &mut folded);
++        self.fold.fold_columns(&bytes, &mut folded);
+         in_lanes(&folded)
+     }
+ }
+@@ -402,6 +408,45 @@ mod tests {
+         out
+     }
+ 
++    /// `Ring::fold` as the source has it: the transposed words read as bytes in place.
++    fn fold_cast(ring: &Ring, words: &[F64; BLOCK]) -> [F192x8; LANES] {
++        let cols: [[u64; 8]; BLOCK / 8] =
++            core::array::from_fn(|j| transpose_bits(core::array::from_fn(|k| words[8 * j + k].0)));
++        let cols: &[[u8; BLOCK]; BLOCK / 8] = primitives::cast_slice(&cols)
++            .try_into()
++            .expect("a column per eight words");
++        let mut folded = [F192::ZERO; BLOCK];
++        ring.fold.fold_columns(cols, &mut folded);
++        in_lanes(&folded)
++    }
++
++    /// A ring's fold of a block, its columns written out byte by byte, against the source's cast: blocks of zeros,
++    /// of ones, of one set bit at every row and bit, and random ones.
++    #[test]
++    fn ring_fold_bytes_match_the_cast() {
++        let mut rng = StdRng::seed_from_u64(0xF01D);
++        let e_lo: [F192; BLOCK] = rng.random();
++        let ring = Ring {
++            e_lo,
++            fold: BitFold::new(&e_lo),
++            e_hi: Vec::new(),
++            first: 0,
++        };
++        let mut blocks = vec![[F64::ZERO; BLOCK], [F64(u64::MAX); BLOCK]];
++        for x in 0..BLOCK {
++            for i in 0..64 {
++                let mut block = [F64::ZERO; BLOCK];
++                block[x] = F64(1 << i);
++                blocks.push(block);
++            }
++        }
++        blocks.extend((0..64).map(|_| rng.random::<[F64; BLOCK]>()));
++        for words in &blocks {
++            let (got, want) = (ring.fold(words), fold_cast(&ring, words));
++            assert_eq!(got.map(F192x8::to_array), want.map(F192x8::to_array));
++        }
++    }
++
+     /// The table, its halves pushed in two loops, against the source's chain: no factor, and one to twelve, with
+     /// zeros and ones among them.
+     #[test]
