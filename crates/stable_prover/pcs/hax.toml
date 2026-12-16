@@ -29,21 +29,14 @@ opaque = [
   # The level loop: a `return` inside it, and a pool task that writes the weight's chunks.
   "crate::whir::open",  # Aeneas: unreachable
 
-  # Mutable iterators (`iter_mut`, `chunks_exact_mut`, `as_chunks_mut`, a `Vec<&mut [F64]>`): the
+  # Mutable iterators (`iter_mut`, `chunks_exact_mut`, a `Vec<&mut [F64]>`): the
   # hax Lean library has no `Iterator for IterMut`, and Aeneas no nested mutable borrows.
-  "crate::ntt::zip_rows",  # Lean: unknown constant `core.slice.iter.itermut.insts.coreitertraitsiterator
-  "crate::ntt::_::inverse_transform",  # Aeneas: arrow types are not supported yet
   "crate::ntt::_::layers",  # Aeneas: internal error, please file an issue
   "crate::ntt::_::top_layers",  # Aeneas: can't end abstraction 16 as it is set as non-endable
   "crate::ntt::_::transform",  # Aeneas: internal error: please file an issue
   "crate::ntt::_::transform_block",  # Aeneas: unreachable
   "crate::merkle::_::hash",  # Aeneas: unreachable
   "crate::stack_open::basis::_::end_run",  # Aeneas: unimplemented
-  # `forward` and `inverse` handed to `zip_rows` as functions, and their two instances (at `F64`
-  # and `F64x8`) under one Lean name.
-  "crate::ntt::butterfly",  # Aeneas: arrow types are not supported yet
-  "crate::ntt::forward",  # Aeneas: name clash detected: the following identifiers are bound to the same n
-  "crate::ntt::inverse",  # Aeneas: error when registering the name for id: stable_pcs::ntt::{impl core::o
 
   # Iterator chains with closures (`map`, `chain`, `flat_map`, `position`, `find`, `from_fn`), a
   # function item as a closure (`Vec::len`, `F192x8::splat`), `get_or_insert_with`.
