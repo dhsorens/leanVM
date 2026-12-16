@@ -1,4 +1,11 @@
-'PcsProofs.open_eq' depends on axioms: [propext, sorryAx, Classical.choice, Quot.sound, stable_pcs.stack_open.open]
+'PcsProofs.open_eq' depends on axioms: [propext,
+ sorryAx,
+ Classical.choice,
+ Quot.sound,
+ stable_parallel.map_collect,
+ stable_parallel.num_threads,
+ stable_pcs.whir.open,
+ stable_primitives.transcript.Pool.Insts.Fiat_shamir_proverSearch.find_first]
 'PcsProofs.commit_eq' depends on axioms: [propext,
  sorryAx,
  Classical.choice,
