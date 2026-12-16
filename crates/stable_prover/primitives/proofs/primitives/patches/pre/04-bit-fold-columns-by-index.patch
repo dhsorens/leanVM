@@ -1,0 +1,61 @@
+Gap: `BitFold::fold_columns`' `for (p, o) in out.iter_mut().enumerate()` - the hax Lean library has no `Iterator` for `IterMut`, so Lean rejects the translation
+The outputs are written by index, `p` from 0 to `BLOCK`, the length of `out`. Each is the sum, from zero, of `tables[j][cols[j][p]]` for `j` from 0 to `CHUNKS`: the terms the fold over `cols` zipped with the tables added, in its order, as the assertion makes the two as long.
+Tests: bit_fold::tests::fold_columns_by_index_matches_the_iterators, added here, against the source's loop copied into it: rows of 0, 1, 3, 8 and 32 bytes, over an `out` that is not zero.
+mutation: every row reading row 0's bytes (`cols[j][0]`) -> it fails, with folds_match_definition; without the last byte -> both fail; every byte through table 0 -> both fail; the last row left unwritten -> both fail.
+
+diff --git a/crates/stable_prover/primitives/src/bit_fold.rs b/crates/stable_prover/primitives/src/bit_fold.rs
+index 30fc27413b..064895df66 100644
+--- a/crates/stable_prover/primitives/src/bit_fold.rs
++++ b/crates/stable_prover/primitives/src/bit_fold.rs
+@@ -58,11 +58,16 @@ impl BitFold {
+     #[inline]
+     pub fn fold_columns<const CHUNKS: usize>(&self, cols: &[[u8; BLOCK]; CHUNKS], out: &mut [F192; BLOCK]) {
+         assert_eq!(CHUNKS, self.tables.len());
+-        for (p, o) in out.iter_mut().enumerate() {
+-            *o = cols
+-                .iter()
+-                .zip(&self.tables)
+-                .fold(F192::ZERO, |sum, (col, sums)| sum + sums[usize::from(col[p])]);
++        let mut p = 0;
++        while p < BLOCK {
++            let mut sum = F192::ZERO;
++            let mut j = 0;
++            while j < CHUNKS {
++                sum += self.tables[j][usize::from(cols[j][p])];
++                j += 1;
++            }
++            out[p] = sum;
++            p += 1;
+         }
+     }
+ }
+@@ -102,4 +107,29 @@ mod tests {
+         check::<64>(&mut rng);
+         check::<128>(&mut rng);
+     }
++
++    /// `fold_columns` by index against the source's loop over the outputs, copied here: every row width.
++    #[test]
++    fn fold_columns_by_index_matches_the_iterators() {
++        fn check<const CHUNKS: usize>(rng: &mut impl Rng) {
++            let weights: Vec<F192> = (0..8 * CHUNKS).map(|_| rng.random()).collect();
++            let fold = BitFold::new(&weights);
++            let cols: [[u8; BLOCK]; CHUNKS] = std::array::from_fn(|_| rng.random());
++            let (mut got, mut want): ([F192; BLOCK], [F192; BLOCK]) = (rng.random(), rng.random());
++            fold.fold_columns(&cols, &mut got);
++            for (p, o) in want.iter_mut().enumerate() {
++                *o = cols
++                    .iter()
++                    .zip(&fold.tables)
++                    .fold(F192::ZERO, |sum, (col, sums)| sum + sums[usize::from(col[p])]);
++            }
++            assert_eq!(got, want, "CHUNKS={CHUNKS}");
++        }
++        let mut rng = StdRng::seed_from_u64(0xC01);
++        check::<0>(&mut rng);
++        check::<1>(&mut rng);
++        check::<3>(&mut rng);
++        check::<8>(&mut rng);
++        check::<32>(&mut rng);
++    }
+ }
