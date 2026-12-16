@@ -81,6 +81,11 @@ theorem extend_loop_into_iter {T : Type} {N : Std.Usize} : ∀ (l : List T)
     rw [hpush]
     exact (Aeneas.Std.bind_ok _ _).trans hr
 
+/-- An array's iterator is the array as a sequence. -/
+theorem array_into_iter {T : Type} {N : Std.Usize} (a : Array T N) :
+    core.Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter a = ok a.to_slice :=
+  Keccak256Proofs.bind_of_eq (v := a.to_slice) rfl _
+
 /-- **`Vec::extend` of an array** appends its elements, where they fit. -/
 theorem extend_array {T : Type} {N : Std.Usize} (v : alloc.vec.Vec T) (a : Array T N)
     (h : v.val.length + N.val ≤ Usize.max) :
@@ -89,11 +94,9 @@ theorem extend_array {T : Type} {N : Std.Usize} (v : alloc.vec.Vec T) (a : Array
       r.val = v.val ++ a.val := by
   obtain ⟨r, hr, hrv⟩ := extend_loop_into_iter (N := N) a.val a.to_slice v (by simp)
     (by rw [a.property]; exact h)
-  have hit : core.Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter a =
-      ok a.to_slice := Keccak256Proofs.bind_of_eq (v := a.to_slice) rfl _
   refine ⟨r, ?_, hrv⟩
   unfold alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend
-  exact (Keccak256Proofs.bind_of_eq hit _).trans hr
+  exact (Keccak256Proofs.bind_of_eq (array_into_iter a) _).trans hr
 
 /-- **`Vec::extend` of a shared array** appends its elements, where they fit. -/
 theorem extend_shared_array {T : Type} {N : Std.Usize} (inst : core.marker.Copy T)
@@ -111,5 +114,34 @@ theorem extend_shared_array {T : Type} {N : Std.Usize} (inst : core.marker.Copy 
   unfold alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend
     alloc.vec.Vec.Insts.CoreIterTraitsCollectExtend.extend
   exact (Keccak256Proofs.bind_of_eq hit _).trans hr
+
+/-- A loop whose body runs a program and continues, as that program and then the loop. -/
+theorem loop_bind {α β γ : Type} (body : α → RustM (ControlFlow α β)) (x : α) (m : RustM γ)
+    (f : γ → α) (h : body x = (do let c ← m; ok (.cont (f c)))) :
+    loop body x = (do let c ← m; loop body (f c)) := by
+  rw [loop.eq_def, h]
+  exact (Aeneas.Std.bind_assoc m _ _).trans
+    (congrArg (Aeneas.Std.bind m) (funext fun c ↦ Aeneas.Std.bind_ok _ _))
+
+/-- `enumerate` over a slice's iterator gives the count and the next element. -/
+theorem enum_next_cons {T : Type}
+    (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter T)) (x : T) (xs : List T)
+    (hs : it.iter.val = x :: xs) (hc : it.count.val < Usize.max) :
+    ∃ it' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter T),
+      core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.next
+        (core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT T) it =
+        ok (some (it.count, x), it') ∧ it'.iter.val = xs ∧ it'.count.val = it.count.val + 1 := by
+  obtain ⟨s', hnext, hs'⟩ := VerifierProofs.Transcript.Duplex.iter_next_cons it.iter x xs hs
+  have : core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.next
+        (core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT T) it
+      ⦃ r => ∃ it' : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter T),
+        r = (some (it.count, x), it') ∧ it'.iter.val = xs ∧
+        it'.count.val = it.count.val + 1 ⦄ := by
+    unfold core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.next
+    rw [hnext]
+    simp only [Aeneas.Std.bind_ok]
+    step*
+  obtain ⟨r, hr, it', rfl, h1, h2⟩ := Keccak256Proofs.Permutation.exists_of_spec this
+  exact ⟨it', hr, h1, h2⟩
 
 end PcsProofs.Transcript.Library
