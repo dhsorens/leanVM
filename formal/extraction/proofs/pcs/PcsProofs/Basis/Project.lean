@@ -1,4 +1,4 @@
-import PcsProofs.Basis.Terms
+import PcsProofs.Basis.Count
 
 /-!
 # `Terms::project`
