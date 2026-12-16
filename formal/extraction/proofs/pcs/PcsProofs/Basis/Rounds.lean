@@ -21,11 +21,6 @@ namespace PcsProofs.Basis
 
 attribute [local instance] VerifierProofs.Multilinear.E.commRing
 
-/-- `DEGREE_E` is 192. -/
-theorem DEGREE_E_eq : ring_switch.DEGREE_E = 192#usize := by
-  unfold ring_switch.DEGREE_E
-  rfl
-
 /-- **`n_terms` is the number of terms.** -/
 theorem n_terms_eq {terms : stack_open.basis.Terms} {lv : ℕ} {cl rg : List (List (E × E))}
     (hT : TermsIs terms lv cl rg) (hfits : nTerms cl rg ≤ Usize.max) :
