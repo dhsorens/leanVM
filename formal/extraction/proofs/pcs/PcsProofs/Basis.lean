@@ -1,5 +1,5 @@
 import PcsProofs.RingSwitch
-import PcsProofs.Multilinear
+import PcsProofs.Basis.Factors
 
 /-!
 # `stack_open/basis.rs`: the opening's weight as terms
@@ -39,18 +39,44 @@ theorem table_spec (factors : Slice (Array F192 2#usize)) (h : 2 ^ factors.lengt
       ∀ x, x < 2 ^ factors.length → (tableE v.val).getD x 0 =
         ((List.range factors.length).map fun i ↦
           (es ((factors.val.map (·.val)).getD i [])).getD (if x.testBit i then 1 else 0) 0).prod := by
-  sorry
+  obtain ⟨v, hv, hvv⟩ := table_eq factors h
+  have hfl : (facs factors.val).length = factors.length := by simp [facs]
+  refine ⟨v, hv, ?_, fun x hx ↦ ?_⟩
+  · have := congrArg List.length hvv
+    rw [tableL_length, hfl] at this
+    simpa [es] using this
+  · rw [tableE, Array.getD_eq_getD_getElem?, List.getElem?_toArray, ← List.getD_eq_getElem?_getD,
+      hvv, tableL_getD _ x (by rw [hfl]; exact hx), hfl]
+    refine congrArg List.prod (List.map_congr_left fun i hi ↦ ?_)
+    have hi' : i < factors.val.length := List.mem_range.1 hi
+    have h1 : (facs factors.val).getD i (0, 0) = fac factors.val[i] := by
+      rw [facs, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hi']
+      rfl
+    have h2 : (factors.val.map (·.val)).getD i [] = factors.val[i].val := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hi']
+      rfl
+    rw [h1, h2]
+    exact facAt_fac _ _
 
 /-- **`point_factors` factors a placed claim's weight over the low `bits` bits of the stack
 index**: on the point's coordinates `(1 + p_i, p_i)`, above them the offset's bit, `(1, 0)` or
-`(0, 1)`. -/
-theorem point_factors_spec (point : Slice F192) (offset bits : Std.Usize)
-    (hbits : point.length ≤ bits.val) (h : bits.val < 64) :
+`(0, 1)`. The Rust shifts the offset by a bit's index, so a `usize` has 64 bits. -/
+theorem point_factors_spec (h64 : System.Platform.numBits = 64) (point : Slice F192)
+    (offset bits : Std.Usize) (h : bits.val < 64) :
     ∃ v, stack_open.basis.point_factors point offset bits = ok v ∧
       v.val.map (fun f ↦ es f.val) = (List.range bits.val).map fun i ↦
         if i < point.length then [1 + (es point.val).getD i 0, (es point.val).getD i 0]
         else if offset.val.testBit i then [0, 1] else [1, 0] := by
-  sorry
+  obtain ⟨v, hv, hvv⟩ := point_factors_eq h64 point offset bits (by omega)
+  refine ⟨v, hv, ?_⟩
+  have hmap : v.val.map (fun f ↦ es f.val) = (facs v.val).map fun f ↦ [f.1, f.2] := by
+    rw [facs, List.map_map]
+    exact List.map_congr_left fun a _ ↦ es_pair a
+  rw [hmap, hvv, pointFactors, List.map_map]
+  refine List.map_congr_left fun i _ ↦ ?_
+  have hlen : (es point.val).length = point.length := by simp [es]
+  simp only [Function.comp, pointFactor, hlen]
+  split_ifs <;> rfl
 
 /-- **`initial_basis` returns terms and a table that stand for the statement's weight table**
 (`basisTableA`) of the claims: the ring-switched claims first, their images scaled, then the

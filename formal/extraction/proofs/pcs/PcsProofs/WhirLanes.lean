@@ -1,4 +1,5 @@
 import PcsProofs.Basis
+import PcsProofs.WhirLanes.Row
 
 /-!
 # `whir_lanes.rs`: level 0's fold rounds
@@ -22,12 +23,14 @@ open stable_pcs
 
 namespace PcsProofs.WhirLanes
 
-/-- **`row` is row `l` of a table of rows of `n`**, empty past the table. -/
-theorem row_spec {T : Type} (v : Slice T) (n l : Std.Usize) (h : (l.val + 1) * n.val ≤ Usize.max) :
+/-- **`row` is row `l` of a table of rows of `n`**, empty past the table. The Rust computes
+`l + 1` before the product, so `l` is below `usize::MAX`. -/
+theorem row_spec {T : Type} (v : Slice T) (n l : Std.Usize) (hl : l.val < Usize.max)
+    (h : (l.val + 1) * n.val ≤ Usize.max) :
     ∃ s, whir_lanes.row v n l = ok s ∧
       s.val = if (l.val + 1) * n.val ≤ v.length then (v.val.drop (l.val * n.val)).take n.val
-        else [] := by
-  sorry
+        else [] :=
+  row_eq v n l hl h
 
 /-- **Level 0's rounds, on terms and a table that stand for the weight table `W`, are the
 statement's rounds on `W` and the stack's table.** -/
