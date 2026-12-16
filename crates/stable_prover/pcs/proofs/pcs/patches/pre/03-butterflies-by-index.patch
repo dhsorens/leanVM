@@ -1,0 +1,157 @@
+Gap: `zip_rows`' `as_chunks_mut::<8>()` and `iter_mut().zip(..)`, with `forward` and `inverse` handed to it as functions, and `inverse_transform`'s `chunks_exact_mut(..).enumerate()` - the hax Lean library has no `as_chunks_mut` and no `Iterator for IterMut`, Aeneas has no arrow types, and it gives the two instances of a function item, at `F64` and at `F64x8`, one Lean name
+`zip_rows` takes a flag, `undo`, in place of the two step functions, and a new `step` picks `inverse` or `forward` by it: `butterfly` passes `false` and `inverse_transform` `true`, so each pair of rows goes through the step it went through. Its two loops are by index. The first pairs the whole eights of the two rows through `F64x8`, as many as the row with fewer has. The second pairs what each row has past its own eights, word by word, until either runs out. That is what zipping the two rows' `as_chunks_mut` gives, for rows of unequal lengths too. `inverse_transform` counts the layers down from the last and takes a layer's blocks by index, `data.len() / (2 * half)` of them, the number `chunks_exact_mut(2 * half)` yields. `forward` and `inverse` are as written: they translate once nothing names them as values.
+Tests: zip_rows_by_index_matches_the_iterators, against `zip_rows` copied from the source: both steps, on rows of every pair of lengths from 0 to 26. inverse_transform_by_index_matches_the_chunks, against the source's loops copied over that copy: 1 to 256 rows of 1 to 40 lanes.
+mutation: the eights always through `forward` -> both fail; the rest taken from the eights of the row with fewer (`8 * top8.min(bot8)`) -> the first fails, alone, as no caller passes rows of unequal lengths; the rest's last word left out -> both fail, with the encodes' tests; the rest's two outputs swapped -> both fail, with the encodes' tests; `bot`'s eight written from `eu` -> both fail, with the encodes' tests; `step`'s branches swapped -> both fail, with the encodes' tests; `inverse_transform` through the forward step -> the second fails; under block 0's twiddle in every block -> the second fails; without layer 0 -> the second fails, and encodes_match_the_scalar_transform.
+
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -44,29 +44,40 @@
+     (u + v * t, v)
+ }
+ 
+-/// `step` on every word pair of two rows under twiddle `t`: eight words at a time, then the rest one by one.
++/// [`forward`], or [`inverse`] where `undo`.
+ #[inline(always)]
+-fn zip_rows(
+-    top: &mut [F64],
+-    bot: &mut [F64],
+-    t: F64,
+-    step8: impl Fn(F64x8, F64x8, F64x8) -> (F64x8, F64x8),
+-    step: impl Fn(F64, F64, F64) -> (F64, F64),
+-) {
+-    let ((top8, top1), (bot8, bot1)) = (top.as_chunks_mut::<8>(), bot.as_chunks_mut::<8>());
++fn step<T: Copy + Add<Output = T> + Mul<Output = T>>(u: T, v: T, t: T, undo: bool) -> (T, T) {
++    if undo { inverse(u, v, t) } else { forward(u, v, t) }
++}
++
++/// [`step`] on every word pair of two rows under twiddle `t`: eight words at a time, then the rest one by one.
++#[inline(always)]
++fn zip_rows(top: &mut [F64], bot: &mut [F64], t: F64, undo: bool) {
++    // The whole eights of the two rows pair up, then what each row has past its own.
++    let (top8, bot8) = (top.len() / 8, bot.len() / 8);
+     let t8 = F64x8::splat(t);
+-    for (u, v) in top8.iter_mut().zip(bot8) {
+-        let (eu, ev) = step8(F64x8::from_array(u), F64x8::from_array(v), t8);
+-        (*u, *v) = (eu.to_array(), ev.to_array());
++    let mut i = 0;
++    while i < top8.min(bot8) {
++        let u: [F64; 8] = top[8 * i..8 * i + 8].try_into().expect("eight words");
++        let v: [F64; 8] = bot[8 * i..8 * i + 8].try_into().expect("eight words");
++        let (eu, ev) = step(F64x8::from_array(&u), F64x8::from_array(&v), t8, undo);
++        top[8 * i..8 * i + 8].copy_from_slice(&eu.to_array());
++        bot[8 * i..8 * i + 8].copy_from_slice(&ev.to_array());
++        i += 1;
+     }
+-    for (u, v) in top1.iter_mut().zip(bot1) {
+-        (*u, *v) = step(*u, *v, t);
++    let (top1, bot1) = (8 * top8, 8 * bot8);
++    let mut i = 0;
++    while top1 + i < top.len() && bot1 + i < bot.len() {
++        let (eu, ev) = step(top[top1 + i], bot[bot1 + i], t, undo);
++        top[top1 + i] = eu;
++        bot[bot1 + i] = ev;
++        i += 1;
+     }
+ }
+ 
+ /// [`forward`] over a pair of rows.
+ fn butterfly(top: &mut [F64], bot: &mut [F64], t: F64) {
+-    zip_rows(top, bot, t, forward, forward);
++    zip_rows(top, bot, t, false);
+ }
+ 
+ /// The words of `msg` repeated end to end, from word `at`, over `out`.
+@@ -315,11 +326,16 @@
+         let log_d = log2_strict_usize(data.len() / num_ntts);
+         // A table transforms exactly its own domain: a smaller one has other twiddles.
+         assert_eq!(log_d, self.dim);
+-        for layer in (0..log_d).rev() {
++        let mut layer = log_d;
++        while layer > 0 {
++            layer -= 1;
+             let half = num_ntts << (log_d - layer - 1);
+-            for (b, block) in data.chunks_exact_mut(2 * half).enumerate() {
+-                let (top, bot) = block.split_at_mut(half);
+-                zip_rows(top, bot, self.twiddle(layer, b), inverse, inverse);
++            let blocks = data.len() / (2 * half);
++            let mut b = 0;
++            while b < blocks {
++                let (top, bot) = data[2 * half * b..2 * half * (b + 1)].split_at_mut(half);
++                zip_rows(top, bot, self.twiddle(layer, b), true);
++                b += 1;
+             }
+         }
+     }
+@@ -503,4 +519,71 @@
+             );
+         }
+     }
++
++    /// The source's `zip_rows`, copied: `step` on every word pair of two rows, eight words at a time, then the rest.
++    fn zip_rows_by_iterators(
++        top: &mut [F64],
++        bot: &mut [F64],
++        t: F64,
++        step8: impl Fn(F64x8, F64x8, F64x8) -> (F64x8, F64x8),
++        step: impl Fn(F64, F64, F64) -> (F64, F64),
++    ) {
++        let ((top8, top1), (bot8, bot1)) = (top.as_chunks_mut::<8>(), bot.as_chunks_mut::<8>());
++        let t8 = F64x8::splat(t);
++        for (u, v) in top8.iter_mut().zip(bot8) {
++            let (eu, ev) = step8(F64x8::from_array(u), F64x8::from_array(v), t8);
++            (*u, *v) = (eu.to_array(), ev.to_array());
++        }
++        for (u, v) in top1.iter_mut().zip(bot1) {
++            (*u, *v) = step(*u, *v, t);
++        }
++    }
++
++    /// `zip_rows` by index against the iterators it replaces: both steps, on rows of every pair of lengths up to three
++    /// eights and a rest, equal or not.
++    #[test]
++    fn zip_rows_by_index_matches_the_iterators() {
++        let mut rng = StdRng::seed_from_u64(0x21B);
++        for top_len in 0..=26 {
++            for bot_len in 0..=26 {
++                for undo in [false, true] {
++                    let (top, bot, t) = (random(&mut rng, top_len), random(&mut rng, bot_len), rng.random());
++                    let (mut want_top, mut want_bot) = (top.clone(), bot.clone());
++                    if undo {
++                        zip_rows_by_iterators(&mut want_top, &mut want_bot, t, inverse, inverse);
++                    } else {
++                        zip_rows_by_iterators(&mut want_top, &mut want_bot, t, forward, forward);
++                    }
++                    let (mut got_top, mut got_bot) = (top, bot);
++                    zip_rows(&mut got_top, &mut got_bot, t, undo);
++                    assert_eq!(
++                        (got_top, got_bot),
++                        (want_top, want_bot),
++                        "top_len={top_len}, bot_len={bot_len}, undo={undo}"
++                    );
++                }
++            }
++        }
++    }
++
++    /// `inverse_transform` by index against the source's loops, copied here over the copied `zip_rows`.
++    #[test]
++    fn inverse_transform_by_index_matches_the_chunks() {
++        let mut rng = StdRng::seed_from_u64(0x1F7);
++        for (log_d, lanes) in [(0usize, 1usize), (0, 3), (1, 1), (3, 2), (5, 9), (8, 40)] {
++            let ntt = AdditiveNttF64::standard(log_d);
++            let data = random(&mut rng, lanes << log_d);
++            let mut want = data.clone();
++            for layer in (0..log_d).rev() {
++                let half = lanes << (log_d - layer - 1);
++                for (b, block) in want.chunks_exact_mut(2 * half).enumerate() {
++                    let (top, bot) = block.split_at_mut(half);
++                    zip_rows_by_iterators(top, bot, ntt.twiddle(layer, b), inverse, inverse);
++                }
++            }
++            let mut got = data;
++            ntt.inverse_transform(&mut got, lanes);
++            assert_eq!(got, want, "log_d={log_d}, lanes={lanes}");
++        }
++    }
+ }
