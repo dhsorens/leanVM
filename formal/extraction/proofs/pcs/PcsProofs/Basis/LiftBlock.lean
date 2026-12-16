@@ -297,4 +297,70 @@ theorem add_pattern_loop (v : alloc.vec.Vec stack_open.basis.Pattern) (p : Std.U
             es_drop_getD, show 8 * k.val + 8 + (x - 8 * k.val - 8) = x by omega, ← tableE_es,
             hinv x hx, ite_eq_right_iff.mpr (fun h ↦ absurd h h1)]
 
+/-- What the patterns `ps` add to position `x` of block `h`. -/
+def patSum (lv : ℕ) (cl : List (List (E × E))) (a : List F192) (h x : ℕ)
+    (ps : List stack_open.basis.Pattern) : E :=
+  (ps.map fun P ↦ patWeight lv cl a h P.claims.val * (lanesE P.pi).getD x 0).sum
+
+/-- **`lift_block`'s loop over the patterns** adds each pattern's table, scaled by its weight on
+the block. -/
+theorem patterns_loop {terms : stack_open.basis.Terms} {lv : ℕ} {cl rg : List (List (E × E))}
+    (hT : TermsIs terms lv cl rg) (a : Slice F192) (ha : a.length = nTerms cl rg) (h : Std.Usize)
+    (hh : h.val < 2 ^ (lv - 6)) (out : Slice F192) (hout : out.length = 64) :
+    ∃ out', stack_open.basis.Terms.lift_block_loop0
+        { start := 0#usize, «end» := Slice.len terms.patterns } terms.lane_vars terms.claims
+        terms.patterns terms.rings a h out = ok out' ∧ out'.length = 64 ∧
+      ∀ x, x < 64 → (tableE out'.val).getD x 0 =
+        (tableE out.val).getD x 0 + patSum lv cl a.val h.val x terms.patterns.val := by
+  unfold stack_open.basis.Terms.lift_block_loop0
+  refine VerifierProofs.Loops.range_loop _ (Slice.len terms.patterns)
+    (fun i (o : Slice F192) ↦ o.length = 64 ∧ ∀ x, x < 64 → (tableE o.val).getD x 0 =
+      (tableE out.val).getD x 0 + patSum lv cl a.val h.val x (terms.patterns.val.take i)) _ ?_ ?_
+    0#usize out (by scalar_tac) ⟨hout, fun x hx ↦ by simp [patSum]⟩
+  · rintro i o hi ⟨hlen, hinv⟩
+    refine ⟨o, ?_, hlen, fun x hx ↦ ?_⟩
+    · unfold stack_open.basis.Terms.lift_block_loop0.body
+      rust_run [Keccak256Proofs.range_next_ge i _ hi.ge]
+    · have hi' : i.val = terms.patterns.val.length := hi
+      rw [hinv x hx, hi', List.take_length]
+  · rintro p o hp ⟨hlen, hinv⟩
+    obtain ⟨p', hp', hnext⟩ := Keccak256Proofs.range_next_lt p _ hp
+    have hp'' : p.val < terms.patterns.val.length := hp
+    have hP : terms.patterns.val[p.val]? = some terms.patterns.val[p.val] :=
+      List.getElem?_eq_getElem hp''
+    obtain ⟨P, hPe⟩ : ∃ P, P = terms.patterns.val[p.val] := ⟨_, rfl⟩
+    rw [← hPe] at hP
+    obtain ⟨g, hg, hgv⟩ := pattern_weight_eq hT p P hP a ha h hh
+    have htake : terms.patterns.val.take (p.val + 1) = terms.patterns.val.take p.val ++ [P] := by
+      rw [List.take_add_one, hP]
+      rfl
+    have hsum : ∀ x, patSum lv cl a.val h.val x (terms.patterns.val.take (p.val + 1)) =
+        patSum lv cl a.val h.val x (terms.patterns.val.take p.val) +
+          toE g * (lanesE P.pi).getD x 0 := by
+      intro x
+      rw [htake, hgv]
+      simp [patSum, List.map_append, List.sum_append]
+    by_cases hne : toE g ≠ 0
+    · obtain ⟨g1, hg1, hg1v⟩ := Lanes.splat_spec g
+      obtain ⟨o1, ho1, ho1l, ho1v⟩ := add_pattern_loop terms.patterns p P hP g1 (toE g) hg1v o hlen
+      refine ⟨p', o1, hp', ?_, ho1l, fun x hx ↦ ?_⟩
+      · unfold stack_open.basis.Terms.lift_block_loop0.body
+        refine (Keccak256Proofs.bind_of_eq hnext _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq hg _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq Field.zero_eq _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq (ne_zero g) _).trans ?_
+        rw [decide_eq_true hne]
+        simp only [↓reduceIte]
+        rust_run [hg1, LANES_eq, ho1]
+      · rw [ho1v x hx, hinv x hx, hp', hsum, add_assoc, mul_comm]
+    · refine ⟨p', o, hp', ?_, hlen, fun x hx ↦ ?_⟩
+      · unfold stack_open.basis.Terms.lift_block_loop0.body
+        refine (Keccak256Proofs.bind_of_eq hnext _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq hg _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq Field.zero_eq _).trans ?_
+        refine (Keccak256Proofs.bind_of_eq (ne_zero g) _).trans ?_
+        rw [decide_eq_false hne]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+      · rw [hinv x hx, hp', hsum, not_not.mp hne, zero_mul, add_zero]
+
 end PcsProofs.Basis
