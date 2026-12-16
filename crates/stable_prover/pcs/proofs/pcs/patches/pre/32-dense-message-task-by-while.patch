@@ -1,0 +1,96 @@
+Gap: `Dense::message`'s `map_reduce` task `|t| { for q in (..).step_by(8) { .. } acc.map(Acc8::sum) }` - a loop inside a closure that reads `self.f` and `self.w` through the captured `&mut self`, over a `StepBy`, closed by a function item passed to `array::map`: Aeneas reports that it cannot join region abstractions containing shared loans
+The task's body is the function `message_task`, which takes the two tables as slices; the closure handed to the pool only calls it, and captures the slices, as `dot_par`'s does. The stepped range is a `while` loop: `q` from `t * CHUNK`, by eight, while below the range's end, which are the values `step_by(8)` yields. The array of two accumulators is two named ones, `zero` and `infinity`, each summed at the end as `acc.map(Acc8::sum)` sums them. The `map_reduce` stays a pool call, with the same task count, identity and reduction.
+Tests: message_by_while_matches_the_stepped_range, against `Dense::message` copied from the source: no pair, fewer than a lane of eight, whole lanes and a lane cut short, one task, a task's last pair and the next task's first, three tasks with the last cut short; a polynomial of odd length, and a weight shorter and longer than it.
+mutation: a task from its second lane (`t * CHUNK + 8`) -> it fails, with dense_round_matches_the_direct_inner_products; every other lane (`q += 16`) -> it fails, with dense_round_matches_the_direct_inner_products; a task without its last lane (`q + 8 < end`) -> it fails, with dense_round_matches_the_direct_inner_products; the value at zero under the pair's second weight (`w1.mul_unreduced(f0)`) -> it fails, with dense_round_matches_the_direct_inner_products; the coefficient without the pair's first value (`.mul_unreduced(f1)`) -> it fails, with dense_round_matches_the_direct_inner_products; the two sums swapped -> it fails, with dense_round_matches_the_direct_inner_products; every task the first (`message_task(f, w, pairs, 0)`) -> it fails, with dense_round_matches_the_direct_inner_products; the pairs rounded up (`f.len().div_ceil(2)`) -> it fails; a task's end not cut at the last pair (`(t + 1) * CHUNK`, no `.min(pairs)`) -> NOT caught: it computes the same message, the lanes it adds lying wholly past both tables, where `pairs8` reads zeros.
+diff --git a/crates/stable_prover/pcs/src/whir.rs b/crates/stable_prover/pcs/src/whir.rs
+index e1c7f12e36..a4bbd06b84 100644
+--- a/crates/stable_prover/pcs/src/whir.rs
++++ b/crates/stable_prover/pcs/src/whir.rs
+@@ -162,6 +162,21 @@ fn fold_rounds(ps: &mut ProverState, lanes: &mut impl FoldRounds, _level: usize,
+     }
+ }
+ 
++/// Task `t` of a dense round's message: the two sums over the pairs from `t * CHUNK` to the next task's, or to the
++/// last of the `pairs`, eight pairs at a time.
++fn message_task(f: &[F192], w: &[F192], pairs: usize, t: usize) -> [F192; 2] {
++    let (mut zero, mut infinity) = (Acc8::ZERO, Acc8::ZERO);
++    let end = ((t + 1) * CHUNK).min(pairs);
++    let mut q = t * CHUNK;
++    while q < end {
++        let ((f0, f1), (w0, w1)) = (pairs8(f, q), pairs8(w, q));
++        zero += w0.mul_unreduced(f0);
++        infinity += (w0 + w1).mul_unreduced(f0 + f1);
++        q += 8;
++    }
++    [zero.sum(), infinity.sum()]
++}
++
+ /// A deeper level's polynomial and weight in the clear, a round's lanes their low index bits: a round's pair `q` is
+ /// `(f[2q], f[2q + 1])` under the weights `(w[2q], w[2q + 1])`.
+ pub(crate) struct Dense {
+@@ -171,19 +186,12 @@ pub(crate) struct Dense {
+ 
+ impl FoldRounds for Dense {
+     fn message(&mut self) -> [F192; 2] {
+-        let pairs = self.f.len() / 2;
++        let (f, w) = (&self.f, &self.w);
++        let pairs = f.len() / 2;
+         parallel::map_reduce(
+             pairs.div_ceil(CHUNK),
+             || [F192::ZERO; 2],
+-            |t| {
+-                let mut acc = [Acc8::ZERO; 2];
+-                for q in (t * CHUNK..((t + 1) * CHUNK).min(pairs)).step_by(8) {
+-                    let ((f0, f1), (w0, w1)) = (pairs8(&self.f, q), pairs8(&self.w, q));
+-                    acc[0] += w0.mul_unreduced(f0);
+-                    acc[1] += (w0 + w1).mul_unreduced(f0 + f1);
+-                }
+-                acc.map(Acc8::sum)
+-            },
++            |t| message_task(f, w, pairs, t),
+             |a, b| [a[0] + b[0], a[1] + b[1]],
+         )
+     }
+@@ -490,4 +498,42 @@ mod tests {
+             }
+         }
+     }
++
++    /// `Dense::message` as the source has it: a task's pairs stepped by eight, its two sums in an array.
++    fn message_stepped(dense: &Dense) -> [F192; 2] {
++        let pairs = dense.f.len() / 2;
++        parallel::map_reduce(
++            pairs.div_ceil(CHUNK),
++            || [F192::ZERO; 2],
++            |t| {
++                let mut acc = [Acc8::ZERO; 2];
++                for q in (t * CHUNK..((t + 1) * CHUNK).min(pairs)).step_by(8) {
++                    let ((f0, f1), (w0, w1)) = (pairs8(&dense.f, q), pairs8(&dense.w, q));
++                    acc[0] += w0.mul_unreduced(f0);
++                    acc[1] += (w0 + w1).mul_unreduced(f0 + f1);
++                }
++                acc.map(Acc8::sum)
++            },
++            |a, b| [a[0] + b[0], a[1] + b[1]],
++        )
++    }
++
++    /// The dense round's message, a task a `while` loop, against the source's stepped range: no pair, fewer than a
++    /// lane of eight, whole lanes and a lane cut short, one task, a task's last pair and the next task's first, three
++    /// tasks with the last cut short; a polynomial of odd length, and a weight shorter and longer than it.
++    #[test]
++    fn message_by_while_matches_the_stepped_range() {
++        let mut rng = StdRng::seed_from_u64(0x3E55);
++        let lens = [0usize, 1, 2, 3, 14, 16, 18, 31, 2 * CHUNK - 2, 2 * CHUNK, 2 * CHUNK + 2, 4 * CHUNK + 37];
++        for len in lens {
++            for w_len in [len, len.saturating_sub(5), len + 3] {
++                let mut dense = Dense {
++                    f: (0..len).map(|_| rng.random()).collect(),
++                    w: (0..w_len).map(|_| rng.random()).collect(),
++                };
++                let want = message_stepped(&dense);
++                assert_eq!(dense.message(), want, "len={len}, w_len={w_len}");
++            }
++        }
++    }
+ }

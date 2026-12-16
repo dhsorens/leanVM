@@ -1,0 +1,107 @@
+Gap: `induce_basis`'s `parallel::chunks_mut(&mut basis, 1 << lo, |j_hi, out| ..)` - a pool task that takes its chunk as a `&mut`, which Aeneas returns written back and the hax Lean library's `Fn` has no place for, around `iter_mut().zip(as_chunks)` and `chunks_mut(8).zip(acc)`, for which the library has no iterator: Aeneas reports that it cannot join region abstractions containing shared loans
+The pool's pass over the runs is a loop over their indices, `induce_run` the task's body on run `j_hi`, the slice `basis[j_hi * run..(j_hi + 1) * run]` its chunk: the basis is `2^log_msg_cols` long and a run `2^lo` with `lo <= log_msg_cols`, so every chunk is whole. In `induce_run` each zip is a loop to the shorter length: the queries with their weights, the accumulators with the low table's lanes of eight (`as_chunks::<8>().0`, so `len / 8` of them), and the output's chunks of eight with the accumulators, of which there are `out.len().div_ceil(8)`, the last chunk taking the first `out.len() - 8 c` entries of its lane. The `map_collect` that builds the tables stays a pool call.
+Tests: induce_run_by_run_matches_the_tasks, against `induce_basis` copied from the source, over `tensor` copied from the source: every message size from one coefficient to `2^13` (runs shorter than a lane, of one lane and of several), with no query, one, and up to 33 with a repeated position and a zero weight.
+mutation: every run with the high factor of run 0 (`induce_run(.., 0, ..)`) -> it fails, with induce_matches_the_basis_written_out; the runs without the first (`1..basis.len() / run`) -> it fails, with induce_matches_the_basis_written_out; the queries without the first (`1..tables.len().min(..)`) -> it fails, with induce_matches_the_basis_written_out; the scale without the high factor (`weights[i]`) -> it fails, with induce_matches_the_basis_written_out; the lanes without the first (`1..acc.len().min(..)`) -> it fails, with induce_matches_the_basis_written_out; every lane the low table's first (`[0..8]`) -> it fails, with induce_matches_the_basis_written_out; the last lane not written (`0..acc.len() - 1`) -> it fails, with induce_matches_the_basis_written_out; a lane's last entry not written (`.min(7)`) -> it fails, with induce_matches_the_basis_written_out; every entry its lane's first (`lane[0]`) -> it fails, with induce_matches_the_basis_written_out; the accumulator overwritten (`acc[c] = ..`) -> it fails, with induce_matches_the_basis_written_out.
+diff --git a/crates/stable_prover/pcs/src/whir_induce.rs b/crates/stable_prover/pcs/src/whir_induce.rs
+index 12fe17e187..9e4271c997 100644
+--- a/crates/stable_prover/pcs/src/whir_induce.rs
++++ b/crates/stable_prover/pcs/src/whir_induce.rs
+@@ -26,19 +26,29 @@ pub(crate) fn induce_basis(log_msg_cols: usize, queries: &[usize], weights: &[F1
+         (low, tensor(&what[lo..log_msg_cols]))
+     });
+     let mut basis = parallel::filled(1 << log_msg_cols, F192::ZERO);
+-    parallel::chunks_mut(&mut basis, 1 << lo, |j_hi, out| {
+-        let mut acc = vec![Acc8::ZERO; out.len().div_ceil(8)];
+-        for ((low, high), &w) in tables.iter().zip(weights) {
+-            let scale = F192x8::splat(w.mul_base(high[j_hi]));
+-            for (acc, low) in acc.iter_mut().zip(low.as_chunks::<8>().0) {
+-                *acc += scale.mul_base_unreduced(F64x8::from_array(low));
+-            }
++    let run = 1 << lo;
++    for j_hi in 0..basis.len() / run {
++        induce_run(&tables, weights, j_hi, &mut basis[j_hi * run..(j_hi + 1) * run]);
++    }
++    basis
++}
++
++/// Run `j_hi` of the basis, the coefficients that share the high bits `j_hi`, written over `out`: every query's low
++/// table, scaled by its weight times its high factor at `j_hi`, summed.
++fn induce_run(tables: &[(Vec<F64>, Vec<F64>)], weights: &[F192], j_hi: usize, out: &mut [F192]) {
++    let mut acc = vec![Acc8::ZERO; out.len().div_ceil(8)];
++    for i in 0..tables.len().min(weights.len()) {
++        let scale = F192x8::splat(weights[i].mul_base(tables[i].1[j_hi]));
++        for c in 0..acc.len().min(tables[i].0.len() / 8) {
++            acc[c] += scale.mul_base_unreduced(F64x8::load(&tables[i].0[8 * c..8 * c + 8]));
+         }
+-        for (o, acc) in out.chunks_mut(8).zip(acc) {
+-            o.copy_from_slice(&acc.reduce().to_array()[..o.len()]);
++    }
++    for c in 0..acc.len() {
++        let lane = acc[c].reduce().to_array();
++        for k in 0..(out.len() - 8 * c).min(8) {
++            out[8 * c + k] = lane[k];
+         }
+-    });
+-    basis
++    }
+ }
+ 
+ /// `t[j] = prod_k s[k]^(bit k of j)`.
+@@ -144,4 +154,57 @@ pub(crate) mod tests {
+             }
+         }
+     }
++
++    /// `induce_basis` as the source has it: a pool task per run of coefficients that share their high bits.
++    fn induce_in_tasks(log_msg_cols: usize, queries: &[usize], weights: &[F192]) -> Vec<F192> {
++        assert_eq!(queries.len(), weights.len());
++        let lo = log_msg_cols / 2;
++        let subspace = Subspace::new(log_msg_cols);
++        let tables = parallel::map_collect(queries.len(), |i| {
++            let what = novel_basis_at(&subspace, queries[i]);
++            let mut low = tensor_in_place(&what[..lo]);
++            low.resize(low.len().next_multiple_of(8), F64::ZERO);
++            (low, tensor_in_place(&what[lo..log_msg_cols]))
++        });
++        let mut basis = parallel::filled(1 << log_msg_cols, F192::ZERO);
++        parallel::chunks_mut(&mut basis, 1 << lo, |j_hi, out| {
++            let mut acc = vec![Acc8::ZERO; out.len().div_ceil(8)];
++            for ((low, high), &w) in tables.iter().zip(weights) {
++                let scale = F192x8::splat(w.mul_base(high[j_hi]));
++                for (acc, low) in acc.iter_mut().zip(low.as_chunks::<8>().0) {
++                    *acc += scale.mul_base_unreduced(F64x8::from_array(low));
++                }
++            }
++            for (o, acc) in out.chunks_mut(8).zip(acc) {
++                o.copy_from_slice(&acc.reduce().to_array()[..o.len()]);
++            }
++        });
++        basis
++    }
++
++    /// The induced basis, run by run, against the source's pool tasks: every message size from one coefficient to
++    /// `2^13`, so runs shorter than a lane of eight, of one lane and of several; no query, one, and many with a
++    /// repeated position and a zero weight among them.
++    #[test]
++    fn induce_run_by_run_matches_the_tasks() {
++        let mut rng = StdRng::seed_from_u64(0x1D0C);
++        for log_msg_cols in 0..=13usize {
++            for n_queries in [0usize, 1, 2, 9, 33] {
++                let block_len = 1usize << (log_msg_cols + 1 + n_queries % 3);
++                let mut queries: Vec<usize> = (0..n_queries).map(|_| rng.random_range(0..block_len)).collect();
++                let mut weights: Vec<F192> = (0..n_queries).map(|_| rng.random()).collect();
++                if n_queries > 2 {
++                    queries[n_queries - 1] = queries[0];
++                    weights[1] = F192::ZERO;
++                }
++                let got = induce_basis(log_msg_cols, &queries, &weights);
++                assert_eq!(got.len(), 1 << log_msg_cols);
++                assert_eq!(
++                    got,
++                    induce_in_tasks(log_msg_cols, &queries, &weights),
++                    "log_msg_cols={log_msg_cols}, queries={n_queries}"
++                );
++            }
++        }
++    }
+ }

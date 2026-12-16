@@ -2,9 +2,12 @@
  sorryAx,
  Classical.choice,
  Quot.sound,
+ stable_parallel.filled,
  stable_parallel.map_collect,
+ stable_parallel.map_reduce,
  stable_parallel.num_threads,
- stable_pcs.whir.open,
+ fiat_shamir_prover.FiatShamirState.grind,
+ fiat_shamir_prover.merkle.open,
  stable_primitives.transcript.Pool.Insts.Fiat_shamir_proverSearch.find_first]
 'PcsProofs.commit_eq' depends on axioms: [propext,
  sorryAx,
