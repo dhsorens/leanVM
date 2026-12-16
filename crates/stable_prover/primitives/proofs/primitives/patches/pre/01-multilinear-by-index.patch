@@ -1,0 +1,220 @@
+Gap: `fold`'s `chunks_exact(..).flat_map(|pair| (0..width).map(move |j| ..)).collect()`, `product_sumcheck`'s `for (a, b) in a.chunks_exact(..).zip(b.chunks_exact(..))` inside a `while` that reassigns `a` and `b`, `eq_table_serial`'s `split_at_mut` and `lo.iter_mut().zip(hi)`, and `mle_eval`'s `chunks_exact(..).zip(high).map(..).sum()` - Aeneas reports an internal error on the first and the third and `unreachable` on the second, and finds no `Sum` impl for the fourth, as the scenario excludes the fields'
+`fold`: pair `p` of rows starts at `2 * width * p`, and there are `table.len() / (2 * width)` pairs, the chunks `chunks_exact(2 * width)` yields, so entries past the last whole pair are left out as they were. Entry `j` of each pair is pushed in the `flat_map`'s order. A `width` of zero panics in both, there on the chunk size, here on the division.
+`product_sumcheck`: the zip pairs chunk `p` of `a` with chunk `p` of `b` and ends with the shorter, so the loop runs over the lesser of the two counts of whole pairs and adds to `zero` and `infinity` in the zip's order. The rest of a round is as written.
+`eq_table_serial`: at level `i` the low half is `eq[..1 << i]` and the high half `eq[1 << i..2 << i]`, so the zip's pair `l` is `eq[l]` and `eq[(1 << i) + l]`: the high entry is written from the low one, then added to it.
+`mle_eval`: row `h` is `table[h * low.len()..(h + 1) * low.len()]`, the chunk the zip paired with `high[h]`, and the sum starts at zero and adds the terms in order, as the `Sum` impl folds them. The loop runs over `high`: the function's assertion makes the table `2^n` long, which is `high.len()` rows exactly, so the zip ended on both at once.
+Tests, added here, each against the source's expression copied into it:
+multilinear::tests::fold_by_index_matches_the_chunks: rows of 1 to 5, tables of every length up to four pairs of rows and three entries, so with and without entries past the last whole pair;
+multilinear::tests::product_sumcheck_by_index_matches_the_chunks, over the copy of `fold`: the two rows, the point and the proof's bytes, on rows of 1 to 3, tables of 1 to 16 rows and one entry more, the second table as long, a pair of rows shorter and a pair longer;
+multilinear::tests::eq_table_serial_by_index_matches_the_halves: points of 0 to 12 coordinates;
+multilinear::tests::mle_eval_by_loop_matches_the_sum: tables of 0 to 13 variables, so of one row and of several.
+mutation: `fold` without its last pair -> its test fails, with product_sumcheck's and mle_matches_folding; `fold`'s pairs a row apart (`width * p`) -> the same three fail; `fold`'s two rows swapped -> the same three fail; `fold` without a row's last entry -> the same three fail.
+mutation: `product_sumcheck` without the count of `b`'s pairs -> its test fails; without its last pair -> it fails; `zero` from `b`'s high row -> it fails; `infinity` without `a`'s low row -> it fails; pairs a row apart -> it fails; without a row's last entry -> it fails.
+mutation: `eq_table_serial` with the low half not rewritten -> its test fails, with mle_matches_folding; the high half a copy of the low -> both fail; every level under `r[0]` -> both fail, with parallel_eq_table_matches_serial; without a level's last pair -> the same three fail.
+mutation: `mle_eval` without its last row -> its test fails, with mle_matches_folding; every row under `high[0]` -> both fail; every row the table's first -> both fail.
+
+diff --git a/crates/stable_prover/primitives/src/multilinear.rs b/crates/stable_prover/primitives/src/multilinear.rs
+index bf1e49ae97..44e627d645 100644
+--- a/crates/stable_prover/primitives/src/multilinear.rs
++++ b/crates/stable_prover/primitives/src/multilinear.rs
+@@ -16,10 +16,19 @@ pub fn interp(lo: F192, hi: F192, t: F192) -> F192 {
+ 
+ /// `table`, rows of `width`, with the row index's lowest variable bound at `challenge`.
+ pub fn fold(table: &[F192], width: usize, challenge: F192) -> Vec<F192> {
+-    table
+-        .chunks_exact(2 * width)
+-        .flat_map(|pair| (0..width).map(move |j| interp(pair[j], pair[width + j], challenge)))
+-        .collect()
++    let pairs = table.len() / (2 * width);
++    let mut folded = Vec::with_capacity(table.len() / 2);
++    let mut p = 0;
++    while p < pairs {
++        let pair = 2 * width * p;
++        let mut j = 0;
++        while j < width {
++            folded.push(interp(table[pair + j], table[pair + width + j], challenge));
++            j += 1;
++        }
++        p += 1;
++    }
++    folded
+ }
+ 
+ /// The sumcheck of `scale * sum of a * b` over the row index, rows of `width`, its lowest variable first, down to one
+@@ -35,11 +44,17 @@ pub fn product_sumcheck(
+     let mut point = Vec::new();
+     while a.len() > width {
+         let (mut zero, mut infinity) = (F192::ZERO, F192::ZERO);
+-        for (a, b) in a.chunks_exact(2 * width).zip(b.chunks_exact(2 * width)) {
+-            for j in 0..width {
+-                zero += a[j] * b[j];
+-                infinity += (a[j] + a[width + j]) * (b[j] + b[width + j]);
++        let pairs = (a.len() / (2 * width)).min(b.len() / (2 * width));
++        let mut p = 0;
++        while p < pairs {
++            let pair = 2 * width * p;
++            let mut j = 0;
++            while j < width {
++                zero += a[pair + j] * b[pair + j];
++                infinity += (a[pair + j] + a[pair + width + j]) * (b[pair + j] + b[pair + width + j]);
++                j += 1;
+             }
++            p += 1;
+         }
+         ps.add_round_poly(&[scale * zero, F192::ZERO, scale * infinity], false);
+         let challenge = ps.sample();
+@@ -86,12 +101,17 @@ pub fn eq_table(r: &[F192]) -> Vec<F192> {
+ pub fn eq_table_serial(r: &[F192]) -> Vec<F192> {
+     let mut eq = vec![F192::ZERO; 1 << r.len()];
+     eq[0] = F192::ONE;
+-    for (i, &rk) in r.iter().enumerate() {
+-        let (lo, hi) = eq[..2 << i].split_at_mut(1 << i);
+-        for (l, h) in lo.iter_mut().zip(hi) {
+-            *h = *l * rk;
+-            *l += *h;
++    let mut i = 0;
++    while i < r.len() {
++        let half = 1 << i;
++        let mut l = 0;
++        while l < half {
++            let h = eq[l] * r[i];
++            eq[half + l] = h;
++            eq[l] += h;
++            l += 1;
+         }
++        i += 1;
+     }
+     eq
+ }
+@@ -132,11 +152,13 @@ pub fn mle_eval(table: &[F64], point: &[F192]) -> F192 {
+     let low_vars = point.len().min(MLE_LOW_VARS);
+     let low = eq_table_serial(&point[..low_vars]);
+     let high = eq_table_serial(&point[low_vars..]);
+-    table
+-        .chunks_exact(low.len())
+-        .zip(high)
+-        .map(|(row, h)| h * dot(&low, row))
+-        .sum()
++    let mut sum = F192::ZERO;
++    let mut h = 0;
++    while h < high.len() {
++        sum += high[h] * dot(&low, &table[h * low.len()..(h + 1) * low.len()]);
++        h += 1;
++    }
++    sum
+ }
+ 
+ /// [`mle_eval`] with the rows spread over the pool. A shorter `table` is zero past its end, which must be a whole
+@@ -198,4 +220,112 @@ mod tests {
+             assert_eq!(eq_table(&point), eq_table_serial(&point), "n = {n}");
+         }
+     }
++
++    /// [`fold`] as the source writes it, over the chunks.
++    fn fold_by_chunks(table: &[F192], width: usize, challenge: F192) -> Vec<F192> {
++        table
++            .chunks_exact(2 * width)
++            .flat_map(|pair| (0..width).map(move |j| interp(pair[j], pair[width + j], challenge)))
++            .collect()
++    }
++
++    /// `fold` by index against the chunks it replaces: rows of 1 to 5, tables of every length from none to four pairs
++    /// of rows and three entries more, so with and without entries past the last whole pair.
++    #[test]
++    fn fold_by_index_matches_the_chunks() {
++        let mut rng = StdRng::seed_from_u64(0xF01D);
++        for width in 1..=5 {
++            for len in 0..=8 * width + 3 {
++                let table: Vec<F192> = (0..len).map(|_| rng.random()).collect();
++                let challenge: F192 = rng.random();
++                let want = fold_by_chunks(&table, width, challenge);
++                assert_eq!(fold(&table, width, challenge), want, "width={width}, len={len}");
++            }
++        }
++    }
++
++    /// `product_sumcheck` by index against the zipped chunks it replaces, copied here over [`fold_by_chunks`]: the two
++    /// rows, the point and the proof's bytes. Rows of 1 to 3, tables of 1 to 16 rows and one entry more, a second
++    /// table as long, a pair of rows shorter and a pair of rows longer.
++    #[test]
++    fn product_sumcheck_by_index_matches_the_chunks() {
++        fn by_chunks(
++            ps: &mut ProverState,
++            mut a: Vec<F192>,
++            mut b: Vec<F192>,
++            width: usize,
++            scale: F192,
++        ) -> (Vec<F192>, Vec<F192>, Vec<F192>) {
++            let mut point = Vec::new();
++            while a.len() > width {
++                let (mut zero, mut infinity) = (F192::ZERO, F192::ZERO);
++                for (a, b) in a.chunks_exact(2 * width).zip(b.chunks_exact(2 * width)) {
++                    for j in 0..width {
++                        zero += a[j] * b[j];
++                        infinity += (a[j] + a[width + j]) * (b[j] + b[width + j]);
++                    }
++                }
++                ps.add_round_poly(&[scale * zero, F192::ZERO, scale * infinity], false);
++                let challenge = ps.sample();
++                point.push(challenge);
++                a = fold_by_chunks(&a, width, challenge);
++                b = fold_by_chunks(&b, width, challenge);
++            }
++            (a, b, point)
++        }
++        let mut rng = StdRng::seed_from_u64(0x5C);
++        for width in 1..=3 {
++            for rows in [1, 2, 3, 4, 8, 16] {
++                for (extra, b_rows) in [(0, rows), (1, rows), (0, rows + 2), (0, rows.max(3) - 2)] {
++                    let a: Vec<F192> = (0..rows * width + extra).map(|_| rng.random()).collect();
++                    let b: Vec<F192> = (0..b_rows * width + extra).map(|_| rng.random()).collect();
++                    let scale: F192 = rng.random();
++                    let (mut got_ps, mut want_ps) = (ProverState::from_label(b"t"), ProverState::from_label(b"t"));
++                    let got = product_sumcheck(&mut got_ps, a.clone(), b.clone(), width, scale);
++                    let want = by_chunks(&mut want_ps, a, b, width, scale);
++                    assert_eq!(got, want, "width={width}, rows={rows}, b_rows={b_rows}, extra={extra}");
++                    assert_eq!(got_ps.into_proof(), want_ps.into_proof(), "width={width}, rows={rows}");
++                }
++            }
++        }
++    }
++
++    /// `eq_table_serial` by index against the split halves it replaces, copied here: points of 0 to 12 coordinates.
++    #[test]
++    fn eq_table_serial_by_index_matches_the_halves() {
++        let mut rng = StdRng::seed_from_u64(0xE9);
++        for n in 0..=12 {
++            let r: Vec<F192> = (0..n).map(|_| rng.random()).collect();
++            let mut eq = vec![F192::ZERO; 1 << r.len()];
++            eq[0] = F192::ONE;
++            for (i, &rk) in r.iter().enumerate() {
++                let (lo, hi) = eq[..2 << i].split_at_mut(1 << i);
++                for (l, h) in lo.iter_mut().zip(hi) {
++                    *h = *l * rk;
++                    *l += *h;
++                }
++            }
++            assert_eq!(eq_table_serial(&r), eq, "n={n}");
++        }
++    }
++
++    /// `mle_eval` by a loop against the zipped chunks it replaces, copied here: tables of 0 to 13 variables, so with
++    /// one row and with several.
++    #[test]
++    fn mle_eval_by_loop_matches_the_sum() {
++        let mut rng = StdRng::seed_from_u64(0x31E);
++        for n in 0..=13 {
++            let table: Vec<F64> = (0..1 << n).map(|_| rng.random()).collect();
++            let point: Vec<F192> = (0..n).map(|_| rng.random()).collect();
++            let low_vars = point.len().min(MLE_LOW_VARS);
++            let low = eq_table_serial(&point[..low_vars]);
++            let high = eq_table_serial(&point[low_vars..]);
++            let want: F192 = table
++                .chunks_exact(low.len())
++                .zip(high)
++                .map(|(row, h)| h * dot(&low, row))
++                .sum();
++            assert_eq!(mle_eval(&table, &point), want, "n={n}");
++        }
++    }
+ }

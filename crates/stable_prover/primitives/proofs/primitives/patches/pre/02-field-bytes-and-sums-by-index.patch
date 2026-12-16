@@ -1,0 +1,75 @@
+Gap: `F192::to_le_bytes`'s `bytes.as_chunks_mut::<8>().0.iter_mut().zip(..)` and `F192Unreduced::bitxor_assign`'s `self.0.iter_mut().zip(rhs.0)` - the hax Lean library has no `Iterator` for `IterMut`, so Lean rejects the two translations
+`to_le_bytes`: limb `k` of `c0`, `c1`, `c2`, which is `to_limbs`' order, is copied little-endian to bytes `8k..8k + 8`, the chunk the zip paired it with. It is the rewrite of the verifier's `E::to_bytes` (its patch 10).
+`bitxor_assign`: coefficient `k` of `self` takes coefficient `k` of `rhs`, for the three there are, as the zip paired them.
+Tests, added here, each against the source's loop copied into it (no branches):
+field::gf2_64x3::tests::to_le_bytes_by_limb_matches_the_chunks, on limbs that differ in every byte;
+field::gf2_64x3::tests::bitxor_assign_by_index_matches_the_zip, on coefficients with both halves set.
+mutation: `to_le_bytes` with `c2` where `c1` goes -> its test fails, with bits_follow_the_bytes; `c0` big-endian -> both fail.
+mutation: `bitxor_assign` without its last coefficient -> its test fails, with unreduced_accumulation_matches_reduced_sum, field_lanes_match_the_scalar_field and mle_matches_folding; every coefficient with `rhs.0[0]` -> the same four fail.
+
+diff --git a/crates/stable_prover/primitives/src/field/gf2_64x3.rs b/crates/stable_prover/primitives/src/field/gf2_64x3.rs
+index 99d97a5a53..18ce742300 100644
+--- a/crates/stable_prover/primitives/src/field/gf2_64x3.rs
++++ b/crates/stable_prover/primitives/src/field/gf2_64x3.rs
+@@ -63,9 +63,9 @@ impl F192 {
+     #[inline]
+     pub fn to_le_bytes(self) -> [u8; 24] {
+         let mut bytes = [0; 24];
+-        for (chunk, limb) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(self.to_limbs()) {
+-            *chunk = limb.to_le_bytes();
+-        }
++        bytes[..8].copy_from_slice(&self.c0.to_le_bytes());
++        bytes[8..16].copy_from_slice(&self.c1.to_le_bytes());
++        bytes[16..].copy_from_slice(&self.c2.to_le_bytes());
+         bytes
+     }
+ 
+@@ -254,8 +254,10 @@ impl BitXor for F192Unreduced {
+ impl BitXorAssign for F192Unreduced {
+     #[inline]
+     fn bitxor_assign(&mut self, rhs: Self) {
+-        for (a, b) in self.0.iter_mut().zip(rhs.0) {
+-            *a ^= b;
++        let mut k = 0;
++        while k < 3 {
++            self.0[k] ^= rhs.0[k];
++            k += 1;
+         }
+     }
+ }
+@@ -294,4 +296,35 @@ mod tests {
+             );
+         }
+     }
++
++    /// `to_le_bytes` limb by limb against the source's loop over the chunks, on limbs that differ in every byte.
++    #[test]
++    fn to_le_bytes_by_limb_matches_the_chunks() {
++        let mut rng = StdRng::seed_from_u64(0xB7);
++        for _ in 0..20 {
++            let value: F192 = rng.random();
++            let mut bytes = [0; 24];
++            for (chunk, limb) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(value.to_limbs()) {
++                *chunk = limb.to_le_bytes();
++            }
++            assert_eq!(value.to_le_bytes(), bytes);
++        }
++    }
++
++    /// `bitxor_assign` by index against the source's loop over the zipped coefficients, on coefficients with both
++    /// halves set.
++    #[test]
++    fn bitxor_assign_by_index_matches_the_zip() {
++        let mut rng = StdRng::seed_from_u64(0xA55);
++        for _ in 0..20 {
++            let (a, b) = (F192Unreduced(rng.random()), F192Unreduced(rng.random()));
++            let mut want = a;
++            for (a, b) in want.0.iter_mut().zip(b.0) {
++                *a ^= b;
++            }
++            let mut got = a;
++            got ^= b;
++            assert_eq!(got, want);
++        }
++    }
+ }

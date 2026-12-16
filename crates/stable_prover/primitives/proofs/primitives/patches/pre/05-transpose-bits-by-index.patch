@@ -1,0 +1,119 @@
+Gap: the portable `transpose_bits`' `for (j, mask) in [..]` over an array of pairs, around `for i in (0..8).filter(|i| i & j == 0)`, and `w.map(|mut x| { for (s, mask) in [..] { .. } x })` - Aeneas reports an internal error
+The two tables of shifts and masks are named, and each is walked by index, its three steps in order. A gather step visits `i` from 0 to 7 and skips those with `i & j != 0`, which is the filter. The swaps are applied to each word in place, `w[c]` for `c` from 0 to 7, where the `map` built the array of the swapped words: a word's swaps read that word alone.
+Tests: field::lanes::tests::transpose_bits_by_index_matches_the_iterators, added here, against the source's body copied into it: random rows, and every row with each one bit set. byte_operations_match_their_definitions checks the portable body against the transpose's definition, bit by bit.
+mutation: word 0 never gathered -> both fail; without the last gather -> both fail; a swap that moves one side only (`t << s`) -> both fail; the last word's bits left in place -> both fail; without the last swap -> both fail; a mask a bit short (`ccc4`) -> both fail.
+
+diff --git a/crates/stable_prover/primitives/src/field/lanes.rs b/crates/stable_prover/primitives/src/field/lanes.rs
+index ef6d1ec241..bf5c672213 100644
+--- a/crates/stable_prover/primitives/src/field/lanes.rs
++++ b/crates/stable_prover/primitives/src/field/lanes.rs
+@@ -332,4 +332,45 @@ mod tests {
+             assert!(stored.is_err(), "a store over {len} elements");
+         }
+     }
++
++    /// The portable `transpose_bits` by index against the source's loops, copied here: random rows, and each row with
++    /// one bit set.
++    #[test]
++    fn transpose_bits_by_index_matches_the_iterators() {
++        fn by_iterators(rows: [u64; 8]) -> [u64; 8] {
++            let mut w = rows;
++            for (j, mask) in [
++                (4usize, 0x0000_0000_ffff_ffffu64),
++                (2, 0x0000_ffff_0000_ffff),
++                (1, 0x00ff_00ff_00ff_00ff),
++            ] {
++                for i in (0..8).filter(|i| i & j == 0) {
++                    let t = ((w[i] >> (8 * j)) ^ w[i + j]) & mask;
++                    w[i + j] ^= t;
++                    w[i] ^= t << (8 * j);
++                }
++            }
++            w.map(|mut x| {
++                for (s, mask) in [
++                    (7, 0x00aa_00aa_00aa_00aau64),
++                    (14, 0x0000_cccc_0000_cccc),
++                    (28, 0x0000_0000_f0f0_f0f0),
++                ] {
++                    let t = (x ^ (x >> s)) & mask;
++                    x ^= t ^ (t << s);
++                }
++                x
++            })
++        }
++        let mut rng = StdRng::seed_from_u64(0x7B17);
++        for _ in 0..200 {
++            let rows: [u64; 8] = rng.random();
++            assert_eq!(portable::transpose_bits(rows), by_iterators(rows));
++        }
++        for (k, n) in (0..8).flat_map(|k| (0..64).map(move |n| (k, n))) {
++            let mut rows = [0; 8];
++            rows[k] = 1 << n;
++            assert_eq!(portable::transpose_bits(rows), by_iterators(rows), "bit {n} of row {k}");
++        }
++    }
+ }
+diff --git a/crates/stable_prover/primitives/src/field/lanes/portable.rs b/crates/stable_prover/primitives/src/field/lanes/portable.rs
+index 426b8a0a8e..eba2e0af07 100644
+--- a/crates/stable_prover/primitives/src/field/lanes/portable.rs
++++ b/crates/stable_prover/primitives/src/field/lanes/portable.rs
+@@ -192,29 +192,43 @@ pub fn transpose_words(rows: &[[u64; 8]; 8]) -> [[u64; 8]; 8] {
+ pub fn transpose_bits(rows: [u64; 8]) -> [u64; 8] {
+     // Byte `k` of word `c` is byte `c` of row `k`.
+     let mut w = rows;
+-    for (j, mask) in [
++    let gathers = [
+         (4usize, 0x0000_0000_ffff_ffffu64),
+         (2, 0x0000_ffff_0000_ffff),
+         (1, 0x00ff_00ff_00ff_00ff),
+-    ] {
+-        for i in (0..8).filter(|i| i & j == 0) {
+-            let t = ((w[i] >> (8 * j)) ^ w[i + j]) & mask;
+-            w[i + j] ^= t;
+-            w[i] ^= t << (8 * j);
++    ];
++    let mut g = 0;
++    while g < 3 {
++        let (j, mask) = gathers[g];
++        let mut i = 0;
++        while i < 8 {
++            if i & j == 0 {
++                let t = ((w[i] >> (8 * j)) ^ w[i + j]) & mask;
++                w[i + j] ^= t;
++                w[i] ^= t << (8 * j);
++            }
++            i += 1;
+         }
++        g += 1;
+     }
+     // Bit `k` of byte `b` swaps with bit `b` of byte `k`.
+-    w.map(|mut x| {
+-        for (s, mask) in [
+-            (7, 0x00aa_00aa_00aa_00aau64),
+-            (14, 0x0000_cccc_0000_cccc),
+-            (28, 0x0000_0000_f0f0_f0f0),
+-        ] {
+-            let t = (x ^ (x >> s)) & mask;
+-            x ^= t ^ (t << s);
++    let swaps = [
++        (7, 0x00aa_00aa_00aa_00aau64),
++        (14, 0x0000_cccc_0000_cccc),
++        (28, 0x0000_0000_f0f0_f0f0),
++    ];
++    let mut c = 0;
++    while c < 8 {
++        let mut g = 0;
++        while g < 3 {
++            let (s, mask) = swaps[g];
++            let t = (w[c] ^ (w[c] >> s)) & mask;
++            w[c] ^= t ^ (t << s);
++            g += 1;
+         }
+-        x
+-    })
++        c += 1;
++    }
++    w
+ }
+ 
+ /// Sixteen rows of 64 bytes transposed: byte `b` of output `n` is byte `n` of `rows[b]`.
