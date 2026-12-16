@@ -19,6 +19,12 @@ namespace PcsProofs.Basis
 
 attribute [local instance] VerifierProofs.Multilinear.E.commRing
 
+/-- The weight table has an entry per stack position. -/
+theorem basisTableA_size (μ : ℕ) (scales : List E) (claims : List ClaimDesc) :
+    (basisTableA μ scales claims).size = 2 ^ μ := by
+  unfold basisTableA
+  split_ifs <;> exact Array.size_ofFn
+
 /-- **The weight table is `A` against the terms**, for the table `a` of `initial_basis` on one
 ring-switched claim, the column claims and the out-of-domain claim. -/
 theorem weight_eq (μ lv : ℕ) (hlv : lv + 6 = μ) (layout : Layout) (hμ : μ = layout.stackLog)

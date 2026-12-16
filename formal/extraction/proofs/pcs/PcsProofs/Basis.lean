@@ -142,15 +142,17 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
       have := hR i 0 w (by simp) hi hw
       simpa [ringFactors, hrp] using this)
   refine ⟨terms, a, hrun, fun stack lanes hl1 hl hstack ↦ ?_⟩
+  have hstack' : stack.val.length = lanes * 2 ^ lane_vars.val := by
+    have : stack.length = lanes * 2 ^ (log_n.val - 6) := hstack
+    rw [← hlane', Nat.add_sub_cancel] at this
+    exact this
+  have hWs : (basisTableA log_n.val (ringScale :: es point_lambdas.val)
+      (.ring layout target point f g :: restClaims layout columns z value)).size =
+        2 ^ lane_vars.val * 64 := by
+    rw [basisTableA_size, ← hlane', pow_add]
+    rfl
   obtain ⟨l, hl', hinv⟩ := new_inv h64 hT (by omega) (by rw [hnt]; omega)
-    (by rw [hnt]; exact hfit) a (by rw [hal, hnt]) _
-    (by
-      rw [← hlane', pow_add]
-      simp [basisTableA]
-      split_ifs <;> simp) hW stack lanes hl1 hl (by
-      have : stack.length = lanes * 2 ^ (log_n.val - 6) := hstack
-      rw [← hlane'] at this
-      simpa using this) hthreads
+    (by rw [hnt]; exact hfit) a (by rw [hal, hnt]) _ hWs hW stack lanes hl1 hl hstack' hthreads
   refine ⟨l, hl', ?_⟩
   have := rounds_of_inv h64 (by omega) 6 0 l _ rfl hinv
   rw [hlane'] at this
