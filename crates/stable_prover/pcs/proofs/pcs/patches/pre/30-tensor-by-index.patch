@@ -1,0 +1,59 @@
+Gap: `tensor`'s `t.extend_from_within(..)` and `t[half..].iter_mut().for_each(|v| *v *= x)` - the hax Lean library has no model of `Vec::extend_from_within`, and a closure that takes a `&mut` is translated to a function that returns its argument written back, which the library's `FnMut` has no place for: Lean reports a type mismatch
+Each factor's step pushes, for every `j` below the length `half` the table has before the step, the entry `t[j] * x`: the copy `extend_from_within` appends, scaled as the `for_each` scales it, entry by entry in the same order. The lower half is never written, as in the source.
+Tests: tensor_by_index_matches_the_doubling, against `tensor` copied from the source: no factor, and one to twelve, random and with zeros and ones among them.
+mutation: the new half not scaled (`t[j]`) -> it fails, with induce_matches_the_basis_written_out; the new half without its first entry (`1..half`) -> it fails, with induce_matches_the_basis_written_out; the new half in reverse (`t[half - 1 - j]`) -> it fails, with induce_matches_the_basis_written_out; the new half scaled twice (`* x * x`) -> it fails, with induce_matches_the_basis_written_out.
+diff --git a/crates/stable_prover/pcs/src/whir_induce.rs b/crates/stable_prover/pcs/src/whir_induce.rs
+index 080fabc5b3..12fe17e187 100644
+--- a/crates/stable_prover/pcs/src/whir_induce.rs
++++ b/crates/stable_prover/pcs/src/whir_induce.rs
+@@ -45,9 +45,10 @@ pub(crate) fn induce_basis(log_msg_cols: usize, queries: &[usize], weights: &[F1
+ fn tensor(s: &[F64]) -> Vec<F64> {
+     let mut t = vec![F64::ONE];
+     for &x in s {
+-        t.extend_from_within(..);
+-        let half = t.len() / 2;
+-        t[half..].iter_mut().for_each(|v| *v *= x);
++        let half = t.len();
++        for j in 0..half {
++            t.push(t[j] * x);
++        }
+     }
+     t
+ }
+@@ -111,4 +112,36 @@ pub(crate) mod tests {
+             );
+         }
+     }
++
++    /// `tensor` as the source has it: the table doubled in place, its new half scaled.
++    fn tensor_in_place(s: &[F64]) -> Vec<F64> {
++        let mut t = vec![F64::ONE];
++        for &x in s {
++            t.extend_from_within(..);
++            let half = t.len() / 2;
++            t[half..].iter_mut().for_each(|v| *v *= x);
++        }
++        t
++    }
++
++    /// The tensor, its new half pushed entry by entry, against the source's doubling in place: no factor, and one to
++    /// twelve, random and with zeros and ones among them.
++    #[test]
++    fn tensor_by_index_matches_the_doubling() {
++        let mut rng = StdRng::seed_from_u64(0x7E50);
++        for bits in 0..=12 {
++            for round in 0..4 {
++                let s: Vec<F64> = (0..bits)
++                    .map(|b| match (round + b) % 4 {
++                        0 if round > 0 => F64::ZERO,
++                        1 if round > 1 => F64::ONE,
++                        _ => rng.random(),
++                    })
++                    .collect();
++                let got = tensor(&s);
++                assert_eq!(got.len(), 1 << bits);
++                assert_eq!(got, tensor_in_place(&s), "bits={bits}, round={round}");
++            }
++        }
++    }
+ }

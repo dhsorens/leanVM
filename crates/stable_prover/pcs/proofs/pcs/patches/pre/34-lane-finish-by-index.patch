@@ -1,0 +1,112 @@
+Gap: `LaneRounds::finish`'s `.into_iter().map(F192x8::splat).collect()` and its pool task `|k| stack.chunks_exact(len).zip(&weights).fold(Acc8::ZERO, |acc, (lane, weight)| ..)` - a function item of another crate as a closure, for which Lean has no `FnMut` instance (unknown identifier `stable_primitives.P.Insts.CoreOpsFunctionFnMut..`), then a `fold` over a `Zip` of `ChunksExact` under a closure, inside a closure
+The weights are pushed in a loop, `F192x8::splat(eq[l])` for each entry of the `eq` table in order. The task's body is the function `lane_chunk`, which takes the stack and the weights as slices; the closure handed to `collect_chunks` only calls it. In it the zip is a loop to the shorter of the two: `stack.len() / len` whole lanes, which is what `chunks_exact(len)` yields, and the weights; lane `l` is `stack[l * len..(l + 1) * len]`, and the accumulator takes the same sum in the same order, by `+=`. `collect_chunks`, so the pool's `map_collect`, stays.
+Tests: finish_by_index_matches_the_zip, against `LaneRounds::finish` copied from the source, after level 0's rounds on one lane, odd and even counts of lanes and every lane (fewer lanes than weights, and as many), the folded lane and the lifted weight; lane_chunk_stops_at_the_shorter, against the source's zip and fold: more lanes than weights, fewer, a stack that ends inside a lane, no lane, no weight.
+mutation: every weight the table's first (`eq[0]`) -> it fails; half the weights (`0..eq.len() / 2`) -> it fails; the lanes without the first (`1..`) -> it fails; a lane for every weight (`0..weights.len()`) -> it fails; a weight for every lane (`0..stack.len() / len`) -> it fails; a lane cut short counted (`div_ceil(len)`) -> it fails; every chunk the lane's first words (`lane[..8]`) -> it fails; every lane the first (`stack[..len]`) -> it fails; every chunk the first (`lane_chunk(stack, weights, len, 0)`) -> it fails; the accumulator overwritten (`acc = ..`) -> it fails.
+diff --git a/crates/stable_prover/pcs/src/whir_lanes.rs b/crates/stable_prover/pcs/src/whir_lanes.rs
+index d04d0ca2b9..77ec2b2f50 100644
+--- a/crates/stable_prover/pcs/src/whir_lanes.rs
++++ b/crates/stable_prover/pcs/src/whir_lanes.rs
+@@ -60,22 +60,28 @@ impl LaneRounds {
+     pub(crate) fn finish(self) -> (Vec<F192>, Vec<F192>) {
+         assert_eq!(self.a.len(), self.terms.n_terms(), "every lane variable is folded");
+         let len = 1 << self.terms.lane_vars;
+-        let weights: Vec<F192x8> = eq_table(&self.alphas).into_iter().map(F192x8::splat).collect();
+-        let stack = &self.stack;
+-        let lane = {
+-            crate::collect_chunks(len, |k| {
+-                let lanes = stack.chunks_exact(len).zip(&weights);
+-                let acc = lanes.fold(Acc8::ZERO, |acc, (lane, weight)| {
+-                    acc + weight.mul_base_unreduced(F64x8::load(&lane[8 * k..][..8]))
+-                });
+-                acc.reduce().to_array()
+-            })
+-        };
++        let eq = eq_table(&self.alphas);
++        let mut weights = Vec::with_capacity(eq.len());
++        for l in 0..eq.len() {
++            weights.push(F192x8::splat(eq[l]));
++        }
++        let (stack, weights) = (&self.stack[..], &weights[..]);
++        let lane = crate::collect_chunks(len, |k| lane_chunk(stack, weights, len, k));
+         let w = self.terms.lift(&self.a);
+         (lane, w)
+     }
+ }
+ 
++/// Words `8 k..8 k + 8` of the lanes of `stack`, each `len` words, weighed by `weights`: the lanes that have a weight.
++fn lane_chunk(stack: &[F64], weights: &[F192x8], len: usize, k: usize) -> [F192; 8] {
++    let mut acc = Acc8::ZERO;
++    for l in 0..(stack.len() / len).min(weights.len()) {
++        let lane = &stack[l * len..(l + 1) * len];
++        acc += weights[l].mul_base_unreduced(F64x8::load(&lane[8 * k..][..8]));
++    }
++    acc.reduce().to_array()
++}
++
+ impl FoldRounds for LaneRounds {
+     fn message(&mut self) -> [F192; 2] {
+         let nt = self.terms.n_terms();
+@@ -177,4 +183,63 @@ pub(crate) mod tests {
+             }
+         }
+     }
++
++    /// `LaneRounds::finish` as the source has it: the lanes zipped with their weights and folded, in a pool task.
++    fn finish_by_zip(lanes: LaneRounds) -> (Vec<F192>, Vec<F192>) {
++        assert_eq!(lanes.a.len(), lanes.terms.n_terms(), "every lane variable is folded");
++        let len = 1 << lanes.terms.lane_vars;
++        let weights: Vec<F192x8> = eq_table(&lanes.alphas).into_iter().map(F192x8::splat).collect();
++        let stack = &lanes.stack;
++        let lane = crate::collect_chunks(len, |k| {
++            let lanes = stack.chunks_exact(len).zip(&weights);
++            let acc = lanes.fold(Acc8::ZERO, |acc, (lane, weight)| {
++                acc + weight.mul_base_unreduced(F64x8::load(&lane[8 * k..][..8]))
++            });
++            acc.reduce().to_array()
++        });
++        let w = lanes.terms.lift(&lanes.a);
++        (lane, w)
++    }
++
++    /// The last lane and the lifted weight, the lanes weighed in a loop, against the source's zip: after level 0's
++    /// rounds on each shape, so fewer lanes than weights and as many.
++    #[test]
++    fn finish_by_index_matches_the_zip() {
++        let mut rng = StdRng::seed_from_u64(0xF1215);
++        for (seed, (lane_vars, n_lanes, n_rings)) in SHAPES.into_iter().enumerate() {
++            let (_, mut got) = rounds(seed as u64, lane_vars, n_lanes, n_rings);
++            let (_, mut want) = rounds(seed as u64, lane_vars, n_lanes, n_rings);
++            for _ in 0..INITIAL_FOLDING_FACTOR {
++                let alpha: F192 = rng.random();
++                got.fold(alpha);
++                want.fold(alpha);
++            }
++            let (lane, w) = got.finish();
++            assert_eq!(lane.len(), 1 << lane_vars);
++            let at = format!("lane_vars={lane_vars}, lanes={n_lanes}, rings={n_rings}");
++            let (want_lane, want_w) = finish_by_zip(want);
++            assert_eq!(lane, want_lane, "lane, {at}");
++            assert_eq!(w, want_w, "weight, {at}");
++        }
++    }
++
++    /// A lane's chunk stops at the shorter of the lanes and the weights, as the source's zip does: more lanes than
++    /// weights, fewer, a stack that ends inside a lane, no lane and no weight.
++    #[test]
++    fn lane_chunk_stops_at_the_shorter() {
++        let mut rng = StdRng::seed_from_u64(0xC4A2);
++        let len = 16;
++        for (words, n_weights) in [(5 * len, 3usize), (3 * len, 5), (3 * len + 9, 4), (0, 2), (2 * len, 0)] {
++            let stack: Vec<F64> = (0..words).map(|_| rng.random()).collect();
++            let weights: Vec<F192x8> = (0..n_weights).map(|_| F192x8::splat(rng.random())).collect();
++            for k in 0..len / 8 {
++                let lanes = stack.chunks_exact(len).zip(&weights);
++                let acc = lanes.fold(Acc8::ZERO, |acc, (lane, weight)| {
++                    acc + weight.mul_base_unreduced(F64x8::load(&lane[8 * k..][..8]))
++                });
++                let want = acc.reduce().to_array();
++                assert_eq!(lane_chunk(&stack, &weights, len, k), want, "words={words}, weights={n_weights}");
++            }
++        }
++    }
+ }

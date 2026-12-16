@@ -10,24 +10,10 @@ opaque = [
   # Each group is under what stops it, with what Aeneas or Lean reports at the entry.
   # formal/extraction/notes/whir-prover-triage.md has the cheapest fix for each.
 
-  # A closure that takes a `&mut` argument (a pool task's chunk):
-  # Aeneas returns the argument written back, which the hax Lean library's `Fn` has no place for.
-  "crate::whir_induce::tensor",  # Lean: type mismatch
-  # The call of such a closure, for the same reason: the NTT's one call of its caller's `done`,
-  # which patches/pre/05 puts in a function of its own.
+  # The call of a closure that takes a `&mut` argument: Aeneas returns the argument written back,
+  # which the hax Lean library's `Fn` has no place for. It is the NTT's one call of its caller's
+  # `done`, which patches/pre/05 puts in a function of its own; the commitments no longer pass one.
   "crate::ntt::sink",  # Lean: expected a product type, got
-  # The same closures, around loops over borrowed tables that Aeneas cannot join or end.
-  "crate::whir::_::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
-  "{impl crate::whir::FoldRounds for crate::whir::Dense}::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
-  "crate::whir_induce::induce_basis",  # Aeneas: joining region abstractions containing shared loans whose shared value
-  # The level loop: a `return` inside it, and a pool task that writes the weight's chunks.
-  "crate::whir::open",  # Aeneas: unreachable
-
-  # Iterator chains with closures (`map`, `chain`, `flat_map`, `position`, `find`, `from_fn`), a
-  # function item as a closure (`Vec::len`, `F192x8::splat`), `get_or_insert_with`.
-  "crate::whir_lanes::_::fold",  # Aeneas: unreachable
-  "{impl crate::whir::FoldRounds for crate::whir_lanes::LaneRounds}::fold",  # Aeneas: unreachable
-  "crate::whir_lanes::_::finish",  # Lean: unknown identifier `stable_primitives.p.insts.coreopsfunctionfnmuttupl
 
   # `assert!(cfg!(target_endian = "little"))`, named by mechanical.py.
   "crate::_ASSERT_4308D381",  # Aeneas: there should be no bottoms in the value

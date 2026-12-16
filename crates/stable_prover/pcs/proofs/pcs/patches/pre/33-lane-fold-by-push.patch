@@ -1,0 +1,128 @@
+Gap: `LaneRounds::fold`'s `self.p = (0..n_pairs * nt).map(|i| { let at = |l| ..; .. }).collect()` - a `map` over a closure that captures the projections and `alpha` and defines and calls a second closure, collected: Aeneas reports `unreachable`
+The collect is a loop that pushes, over the same range in the same order: entry `i` is term `t = i % nt` of pair `m = i / nt`, the closure `at` written out twice, as `even` for lane `2m` and `odd` for lane `2m + 1`, each zero past the projections, and the value pushed is the map's, `even + alpha * (even + odd)`. The new table replaces `self.p` after the loop, which read the old one throughout.
+The patch also adds `stack_open::test_basis`, a `#[cfg(test)]` wrapper of `basis::initial_basis`, which is private to `stack_open`: a `LaneRounds` needs a `Terms`, whose fields are private to `basis`, and the test reads `LaneRounds`'s private fields, so it lives in `whir_lanes`. The wrapper is not extracted and changes no line another patch touches.
+Tests: fold_by_push_matches_the_map, against `LaneRounds::fold` copied from the source: every round of level 0 on one lane, on odd counts of lanes (a last lane with no partner at the first round and at a later one), on an even count and on every lane, with no ring claim and with one, comparing the projections, the table and the challenges after each round.
+mutation: the fold without the even lane in its slope (`even + alpha * odd`) -> it fails, with projected_lane_rounds_match_the_dense_rounds; the fold from the odd lane (`odd + alpha * ..`) -> it fails, with projected_lane_rounds_match_the_dense_rounds; the odd lane's first term for every term (`(2 * m + 1) * nt`) -> it fails, with projected_lane_rounds_match_the_dense_rounds; the even lane `m` for `2m` -> it fails, with projected_lane_rounds_match_the_dense_rounds and truncated_lanes_match_an_explicit_zero_tail; a last lane with no partner dropped (`/ 2` for `div_ceil(2)`) -> it fails, with projected_lane_rounds_match_the_dense_rounds and truncated_lanes_match_an_explicit_zero_tail; a missing partner read as one (`unwrap_or(F192::ONE)`) -> it fails; every term the pair's first (`t = 0`) -> it fails.
+diff --git a/crates/stable_prover/pcs/src/stack_open.rs b/crates/stable_prover/pcs/src/stack_open.rs
+index 037ab877b8..39f3bc46ca 100644
+--- a/crates/stable_prover/pcs/src/stack_open.rs
++++ b/crates/stable_prover/pcs/src/stack_open.rs
+@@ -29,6 +29,19 @@ mod basis;
+ 
+ pub(crate) use basis::Terms;
+ 
++/// [`basis::initial_basis`], for the tests of the rounds that run on its terms.
++#[cfg(test)]
++pub(crate) fn test_basis(
++    log_n: usize,
++    lane_vars: usize,
++    claims: &[StackClaim],
++    lambdas: &[F192],
++    ring_offset: usize,
++    rings: &[RingWeight],
++) -> (Terms, Vec<F192>) {
++    basis::initial_basis(log_n, lane_vars, claims, lambdas, ring_offset, rings)
++}
++
+ /// A point claim on the stack: `eq(low_point, .)` on the aligned slice `[offset, offset + 2^|low_point|)`; `offset`
+ /// must be a multiple of `2^|low_point|`.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+diff --git a/crates/stable_prover/pcs/src/whir_lanes.rs b/crates/stable_prover/pcs/src/whir_lanes.rs
+index cbbc14704b..d04d0ca2b9 100644
+--- a/crates/stable_prover/pcs/src/whir_lanes.rs
++++ b/crates/stable_prover/pcs/src/whir_lanes.rs
+@@ -91,16 +91,90 @@ impl FoldRounds for LaneRounds {
+ 
+     fn fold(&mut self, alpha: F192) {
+         let nt = self.terms.n_terms();
+-        let p = &self.p;
++        let n_pairs = (self.p.len() / nt).div_ceil(2);
++        let mut p = Vec::with_capacity(n_pairs * nt);
++        for i in 0..n_pairs * nt {
++            let (m, t) = (i / nt, i % nt);
++            let even = self.p.get(2 * m * nt + t).copied().unwrap_or(F192::ZERO);
++            let odd = self.p.get((2 * m + 1) * nt + t).copied().unwrap_or(F192::ZERO);
++            p.push(even + alpha * (even + odd));
++        }
++        self.p = p;
++        self.a = fold(&self.a, nt, alpha);
++        self.alphas.push(alpha);
++    }
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++    use crate::ring_switch::RingWeight;
++    use crate::stack_open::{StackClaim, test_basis};
++    use rand::{Rng, SeedableRng, rngs::StdRng};
++    use verifier::INITIAL_FOLDING_FACTOR;
++
++    /// `n_lanes` random lanes of `2^lane_vars` words, and the rounds on them against a weight of three point claims
++    /// (the first and the last lane, and the whole stack) and `n_rings` ring claims.
++    pub(crate) fn rounds(seed: u64, lane_vars: usize, n_lanes: usize, n_rings: usize) -> (Vec<F64>, LaneRounds) {
++        let mut rng = StdRng::seed_from_u64(seed);
++        let log_n = lane_vars + INITIAL_FOLDING_FACTOR;
++        let stack: Vec<F64> = (0..n_lanes << lane_vars).map(|_| rng.random()).collect();
++        let claims: Vec<StackClaim> = [(0, lane_vars), ((n_lanes - 1) << lane_vars, lane_vars), (0, log_n)]
++            .into_iter()
++            .map(|(offset, vars)| StackClaim {
++                offset,
++                low_point: (0..vars).map(|_| rng.random()).collect(),
++            })
++            .collect();
++        let rings: Vec<RingWeight> = (0..n_rings)
++            .map(|_| RingWeight {
++                phi: rng.random(),
++                point: (0..lane_vars).map(|_| rng.random()).collect(),
++            })
++            .collect();
++        let lambdas: Vec<F192> = (0..claims.len()).map(|_| rng.random()).collect();
++        let (terms, a) = test_basis(log_n, lane_vars, &claims, &lambdas, 0, &rings);
++        (stack.clone(), LaneRounds::new(stack, terms, a))
++    }
++
++    /// `LaneRounds::fold` as the source has it: the projections' pairs mapped and collected.
++    fn fold_by_map(lanes: &mut LaneRounds, alpha: F192) {
++        let nt = lanes.terms.n_terms();
++        let p = &lanes.p;
+         let n_pairs = (p.len() / nt).div_ceil(2);
+-        self.p = (0..n_pairs * nt)
++        lanes.p = (0..n_pairs * nt)
+             .map(|i| {
+                 let (m, t) = (i / nt, i % nt);
+                 let at = |l: usize| p.get(l * nt + t).copied().unwrap_or(F192::ZERO);
+                 at(2 * m) + alpha * (at(2 * m) + at(2 * m + 1))
+             })
+             .collect();
+-        self.a = fold(&self.a, nt, alpha);
+-        self.alphas.push(alpha);
++        lanes.a = fold(&lanes.a, nt, alpha);
++        lanes.alphas.push(alpha);
++    }
++
++    /// The shapes of the tests, as lane variables, lanes and ring claims: one lane, an odd count (a last lane with no
++    /// partner at the first round, at a later one), an even count, every lane; no ring claim and one.
++    const SHAPES: [(usize, usize, usize); 6] = [(6, 1, 0), (6, 3, 1), (7, 5, 0), (7, 6, 1), (6, 13, 0), (6, 64, 1)];
++
++    /// A fold that pushes pair by pair, against the source's map: every round of level 0, on each shape, comparing
++    /// the projections, the table and the challenges after each round.
++    #[test]
++    fn fold_by_push_matches_the_map() {
++        let mut rng = StdRng::seed_from_u64(0xF01D5);
++        for (seed, (lane_vars, n_lanes, n_rings)) in SHAPES.into_iter().enumerate() {
++            let (_, mut got) = rounds(seed as u64, lane_vars, n_lanes, n_rings);
++            let (_, mut want) = rounds(seed as u64, lane_vars, n_lanes, n_rings);
++            assert_eq!(got.p.len(), n_lanes * got.terms.n_terms());
++            for round in 0..INITIAL_FOLDING_FACTOR {
++                let alpha: F192 = rng.random();
++                got.fold(alpha);
++                fold_by_map(&mut want, alpha);
++                let at = format!("lane_vars={lane_vars}, lanes={n_lanes}, rings={n_rings}, round={round}");
++                assert_eq!(got.p, want.p, "projections, {at}");
++                assert_eq!(got.a, want.a, "table, {at}");
++                assert_eq!(got.alphas, want.alphas, "challenges, {at}");
++            }
++        }
+     }
+ }
