@@ -41,6 +41,33 @@ def stagePt (i : ℕ) (f : ℕ → K) (p : ℕ) : K :=
   let u := f lo + hatAt i (p / 2 ^ (i + 1) * 2 ^ (i + 1)) * f (lo + 2 ^ i)
   if p % 2 ^ (i + 1) < 2 ^ i then u else u + f (lo + 2 ^ i)
 
+/-- A stage at the lower position of a pair. -/
+theorem stagePt_lo (i : ℕ) (f : ℕ → K) (B j : ℕ) (hj : j < 2 ^ i) :
+    stagePt i f (B * 2 ^ (i + 1) + j) =
+      f (B * 2 ^ (i + 1) + j) + hatAt i (B * 2 ^ (i + 1)) * f (B * 2 ^ (i + 1) + j + 2 ^ i) := by
+  have hpos : 0 < 2 ^ (i + 1) := Nat.two_pow_pos _
+  have hj' : j < 2 ^ (i + 1) := by rw [Nat.pow_succ]; omega
+  have hdiv : (B * 2 ^ (i + 1) + j) / 2 ^ (i + 1) = B := by
+    rw [Nat.mul_comm, Nat.mul_add_div hpos, Nat.div_eq_of_lt hj', Nat.add_zero]
+  have hmod : (B * 2 ^ (i + 1) + j) % 2 ^ (i + 1) = j := by
+    rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hj']
+  simp only [stagePt, hdiv, hmod, Nat.mod_eq_of_lt hj, hj, ↓reduceIte]
+
+/-- A stage at the upper position of a pair. -/
+theorem stagePt_hi (i : ℕ) (f : ℕ → K) (B j : ℕ) (hj : j < 2 ^ i) :
+    stagePt i f (B * 2 ^ (i + 1) + 2 ^ i + j) =
+      f (B * 2 ^ (i + 1) + j) + hatAt i (B * 2 ^ (i + 1)) * f (B * 2 ^ (i + 1) + 2 ^ i + j) +
+        f (B * 2 ^ (i + 1) + 2 ^ i + j) := by
+  have hpos : 0 < 2 ^ (i + 1) := Nat.two_pow_pos _
+  have hj' : 2 ^ i + j < 2 ^ (i + 1) := by rw [Nat.pow_succ]; omega
+  have hdiv : (B * 2 ^ (i + 1) + 2 ^ i + j) / 2 ^ (i + 1) = B := by
+    rw [Nat.add_assoc, Nat.mul_comm, Nat.mul_add_div hpos, Nat.div_eq_of_lt hj', Nat.add_zero]
+  have hmod : (B * 2 ^ (i + 1) + 2 ^ i + j) % 2 ^ (i + 1) = 2 ^ i + j := by
+    rw [Nat.add_assoc, Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hj']
+  have hmod2 : (2 ^ i + j) % 2 ^ i = j := by rw [Nat.add_mod_left, Nat.mod_eq_of_lt hj]
+  simp only [stagePt, hdiv, hmod, hmod2, show ¬ 2 ^ i + j < 2 ^ i by omega, ↓reduceIte]
+  rw [show B * 2 ^ (i + 1) + j + 2 ^ i = B * 2 ^ (i + 1) + 2 ^ i + j by omega]
+
 /-- The stages `top - 1, …, top - g`, in that order. -/
 def stagesDown (top : ℕ) : ℕ → (ℕ → K) → ℕ → K
   | 0, f => f
