@@ -93,6 +93,7 @@ theorem add_scalar_at (fuel : Nat) (ps : PS) (x : F192) (kP : E → VerifierProg
 
 /-! ## `add_scalars` -/
 
+/-- `readScalars` of one more, before a continuation: a `read`, then the rest. -/
 theorem readScalars_succ (n : ℕ) (kP : List E → VerifierProgram α) :
     (VerifierProgram.readScalars (n + 1)).bind kP =
       .read fun x ↦ (VerifierProgram.readScalars n).bind fun xs ↦ kP (x :: xs) := by
@@ -173,6 +174,7 @@ theorem sample_at (fuel : Nat) (ps : PS) (kP : E → VerifierProgram α) (kS : E
 
 /-! ## `sample_vec` -/
 
+/-- `sampleChallenges` of one more, before a continuation: a `sample`, then the rest. -/
 theorem sampleChallenges_succ (n : ℕ) (kP : List E → VerifierProgram α) :
     (VerifierProgram.sampleChallenges (n + 1)).bind kP =
       .sample fun c ↦ (VerifierProgram.sampleChallenges n).bind fun xs ↦ kP (c :: xs) := by
@@ -182,6 +184,7 @@ theorem sampleChallenges_succ (n : ℕ) (kP : List E → VerifierProgram α) :
   funext c
   exact program_bind_assoc _ _ _
 
+/-- `sampleN` of one more, before a continuation: a `sample`, then the rest. -/
 theorem sampleN_succ (n : ℕ) (kS : List E → Script β) :
     (Script.sampleN (n + 1)).bind kS =
       .sample fun c ↦ (Script.sampleN n).bind fun xs ↦ kS (c :: xs) := by
@@ -443,6 +446,7 @@ theorem into_proof_spec (ps : PS) (h : (proofOf ps).length ≤ Usize.max) :
 /-- The iterator of `add_round_poly`'s loop. -/
 abbrev EnumIter : Type := core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter F192)
 
+/-- The loop of `add_scalars` ends where no scalar is left. -/
 theorem scalars_done (it : core.slice.iter.Iter F192) (ps : PS) (h : it.val = []) :
     ProverState.add_scalars_loop scalar search it ps = ok ps := by
   unfold ProverState.add_scalars_loop
@@ -451,6 +455,7 @@ theorem scalars_done (it : core.slice.iter.Iter F192) (ps : PS) (h : it.val = []
   unfold ProverState.add_scalars_loop.body
   exact Keccak256Proofs.bind_of_eq (VerifierProofs.Transcript.Duplex.iter_next_nil it h) _
 
+/-- A turn of the loop of `add_scalars`: `add_scalar` of the next scalar, then the loop. -/
 theorem scalars_step (it it' : core.slice.iter.Iter F192) (ps : PS) (x : F192) (xs : List F192)
     (h : it.val = x :: xs) (h' : it'.val = xs) :
     ProverState.add_scalars_loop scalar search it ps = (do
@@ -465,6 +470,7 @@ theorem scalars_step (it it' : core.slice.iter.Iter F192) (ps : PS) (x : F192) (
   unfold ProverState.add_scalars_loop.body
   exact Keccak256Proofs.bind_of_eq hnext _
 
+/-- The loop of `add_round_poly` ends where no coefficient is left. -/
 theorem round_done (it : EnumIter) (ps : PS) (f : Std.Usize) (h : it.iter.val = []) :
     ProverState.add_round_poly_loop scalar search it ps f = ok ps := by
   unfold ProverState.add_round_poly_loop
@@ -473,6 +479,7 @@ theorem round_done (it : EnumIter) (ps : PS) (f : Std.Usize) (h : it.iter.val = 
   unfold ProverState.add_round_poly_loop.body
   exact Keccak256Proofs.bind_of_eq (VerifierProofs.Transcript.Duplex.enum_next_nil it h) _
 
+/-- A turn of the loop of `add_round_poly` on a coefficient it sends. -/
 theorem round_send (it it' : EnumIter) (ps : PS) (f : Std.Usize) (x : F192)
     (hnext : core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.next
       (core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT F192) it =
@@ -489,6 +496,7 @@ theorem round_send (it it' : EnumIter) (ps : PS) (f : Std.Usize) (x : F192)
   show (if it.count != f then _ else _) = _
   rw [ite_eq_left (bne_iff_ne.mpr hne)]
 
+/-- A turn of the loop of `add_round_poly` on the coefficient it leaves out. -/
 theorem round_skip (it it' : EnumIter) (ps : PS) (f : Std.Usize) (x : F192)
     (hnext : core.iter.adapters.enumerate.Enumerate.Insts.CoreIterTraitsIteratorIteratorPairUsizeClause0_Item.next
       (core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT F192) it =

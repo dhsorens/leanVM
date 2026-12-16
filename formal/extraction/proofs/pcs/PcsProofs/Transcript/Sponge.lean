@@ -24,6 +24,7 @@ namespace PcsProofs.Transcript.Sponge
 
 theorem pure_eq_ok {α : Type} (x : α) : (pure x : RustM α) = ok x := rfl
 
+/-- The rate is sixteen lanes. -/
 theorem rate_lanes : RATE_LANES = ok 16#usize := by
   have h : RATE_LANES ⦃ r => r.val = 16 ⦄ := by
     unfold RATE_LANES
@@ -76,6 +77,10 @@ theorem input_of (sp : Sponge) (a : Array Std.U64 25#usize)
       ⦃ r => r.val = List.replicate s.length v ⦄ :=
   Keccak256Proofs.spec_of_exists (VerifierProofs.Transcript.Duplex.slice_fill_u64 s v)
 
+/-! ## `duplex` -/
+
+/-- **`duplex` is the statement's**: the permutation of the waiting scalars over the capacity,
+and the challenge its output gives. It keeps the ground challenge, and nothing waits after it. -/
 theorem duplex_spec (fs : FS) (sp : Sponge) (h : FsIs fs sp) :
     ∃ c fs', FiatShamirState.duplex scalar fs = ok (c, fs') ∧
       FsIs fs' (Id.run (duplex perm sp)) ∧
