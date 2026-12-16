@@ -1,0 +1,163 @@
+Gap: `written`'s `fill`, a closure with a `&mut` argument, and in `encode_lane_major`'s `chunks_exact(..).rev().enumerate()` around `checked_sub(w).and_then(|i| out.get_mut(i))` - Aeneas returns the closure's `&mut` argument written back, which the hax Lean library's `Fn` has no place for, and reports "there should be no bottoms in the value" on the loops
+`written` takes a `fill` that returns an item, `fill(w)` giving the `ITEM` words from `w`, in place of one that writes them into the buffer it is handed. Its task for `collect_chunks` is `|i| fill(i * ITEM)`, on the pool as before. The two fills are functions. `cyclic_item` is `copy_cyclic` into a zeroed item. `lane_major_item` is the lane-major fill by index: lane `t` reads block `n_lanes - 1 - t`, the one `rev().enumerate()` numbers `t`, over the rows `w / n_lanes` to `(w + ITEM).div_ceil(n_lanes)`, and writes word `r * n_lanes + t - w` where it lies in the item, which is what `checked_sub` and `get_mut` test.
+Tests: cyclic_items_match_the_fill, against `written` copied from the source over `copy_cyclic`: messages of 1 word to three items, at two rates, and an item from five words. lane_major_items_match_the_fill, against the same copy over the source's fill, copied: 1 to 4105 lanes of 1 to 8192 rows, and an item from seven words, at a row's start and inside one.
+mutation: the blocks in lane order (`t * msg_rows`) -> the second fails; an item's last word left out (`< ITEM - 1`) -> the second fails; word `w` left out (`i > w`) -> the second fails; the last, partial row left out (`/` for `div_ceil`) -> the second fails; the first, partial row left out (`w.div_ceil(n_lanes)`) -> the second fails; the rows not repeated (`r.min(msg_rows - 1)`) -> the second fails; the cyclic item from word 0 -> the first fails; `written` asking for the item from word `i` -> both fail; no lower bound (`i.wrapping_sub(w) < ITEM`) -> NOT caught, by any test: the same function, a word before `w` wrapping past the item; a word before `w` written at 0 (`saturating_sub`) -> NOT caught, by any test: the same function, as word `w` is written after them, in a later lane.
+
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -87,16 +87,39 @@
+     }
+ }
+ 
+-/// A buffer of `len` words written once, by the pool, [`ITEM`] words at a time: `fill(w, out)` writes the words from
+-/// `w`, and may run past `len`. It saves the zero fill of a buffer then overwritten.
+-fn written(len: usize, fill: impl Fn(usize, &mut [F64]) + Sync) -> Vec<F64> {
+-    crate::collect_chunks(len, |i| {
+-        let mut out = [F64::ZERO; ITEM];
+-        fill(i * ITEM, &mut out);
+-        out
+-    })
++/// The [`ITEM`] words of `msg` repeated end to end, from word `at`.
++fn cyclic_item(msg: &[F64], at: usize) -> [F64; ITEM] {
++    let mut out = [F64::ZERO; ITEM];
++    copy_cyclic(msg, at, &mut out);
++    out
+ }
+ 
++/// The [`ITEM`] words from word `w` of the lane-major message `msg` laid out in rows and repeated: a row holds one
++/// word of each of the `n_lanes` blocks of `msg_rows` words, block `n_lanes - 1 - t` in lane `t`.
++fn lane_major_item(msg: &[F64], n_lanes: usize, msg_rows: usize, w: usize) -> [F64; ITEM] {
++    let mut out = [F64::ZERO; ITEM];
++    let mut t = 0;
++    while t < n_lanes {
++        let block = &msg[(n_lanes - 1 - t) * msg_rows..(n_lanes - t) * msg_rows];
++        let mut r = w / n_lanes;
++        while r < (w + ITEM).div_ceil(n_lanes) {
++            let i = r * n_lanes + t;
++            if i >= w && i - w < ITEM {
++                out[i - w] = block[r & (msg_rows - 1)];
++            }
++            r += 1;
++        }
++        t += 1;
++    }
++    out
++}
++
++/// A buffer of `len` words written once, by the pool, [`ITEM`] words at a time: `fill(w)` gives the words from `w`,
++/// and may run past `len`. It saves the zero fill of a buffer then overwritten.
++fn written(len: usize, fill: impl Fn(usize) -> [F64; ITEM] + Sync) -> Vec<F64> {
++    crate::collect_chunks(len, |i| fill(i * ITEM))
++}
++
+ /// A block of finished rows and the run of outputs at the same place, handed to the caller's `done`.
+ fn sink<O>(done: &impl Fn(&[F64], &mut [O]), rows: &[F64], out: &mut [O]) {
+     done(rows, out);
+@@ -266,7 +289,7 @@
+         out: &mut [O],
+         done: impl Fn(&[F64], &mut [O]) + Sync,
+     ) -> Vec<F64> {
+-        let mut data = written(msg.len() << log_inv_rate, |w, out| copy_cyclic(msg, w, out));
++        let mut data = written(msg.len() << log_inv_rate, |w| cyclic_item(msg, w));
+         self.transform(&mut data, num_ntts, log_inv_rate, out, done);
+         data
+     }
+@@ -288,14 +311,8 @@
+         );
+         // A piece of the codeword reads each lane block along the rows it covers: the blocks lie a power of two apart,
+         // and reading them across would keep evicting each other from the cache.
+-        let mut data = written(msg.len() << log_inv_rate, |w, out| {
+-            for (t, block) in msg.chunks_exact(msg_rows).rev().enumerate() {
+-                for r in w / n_lanes..(w + out.len()).div_ceil(n_lanes) {
+-                    if let Some(o) = (r * n_lanes + t).checked_sub(w).and_then(|i| out.get_mut(i)) {
+-                        *o = block[r & (msg_rows - 1)];
+-                    }
+-                }
+-            }
++        let mut data = written(msg.len() << log_inv_rate, |w| {
++            lane_major_item(msg, n_lanes, msg_rows, w)
+         });
+         self.transform(&mut data, n_lanes, log_inv_rate, out, done);
+         data
+@@ -890,4 +907,80 @@
+             assert!(got == want, "log_d={log_d}, lanes={lanes}, rate={rate}");
+         }
+     }
++
++    /// The source's `written`, copied: `fill(w, out)` writes the words from `w`.
++    fn written_in_place(len: usize, fill: impl Fn(usize, &mut [F64]) + Sync) -> Vec<F64> {
++        crate::collect_chunks(len, |i| {
++            let mut out = [F64::ZERO; ITEM];
++            fill(i * ITEM, &mut out);
++            out
++        })
++    }
++
++    /// The source's fill of the lane-major codeword, copied from `encode_lane_major`.
++    fn lane_major_fill(msg: &[F64], n_lanes: usize, msg_rows: usize, w: usize, out: &mut [F64]) {
++        for (t, block) in msg.chunks_exact(msg_rows).rev().enumerate() {
++            for r in w / n_lanes..(w + out.len()).div_ceil(n_lanes) {
++                if let Some(o) = (r * n_lanes + t).checked_sub(w).and_then(|i| out.get_mut(i)) {
++                    *o = block[r & (msg_rows - 1)];
++                }
++            }
++        }
++    }
++
++    /// The first write of the row-major codeword, an item by value, against the source's fill in place: messages
++    /// shorter than an item, as long and longer, whole items and not, and an item from any word.
++    #[test]
++    fn cyclic_items_match_the_fill() {
++        let mut rng = StdRng::seed_from_u64(0xC1C);
++        for msg_len in [1usize, 3, ITEM - 1, ITEM, ITEM + 5, 3 * ITEM] {
++            let msg = random(&mut rng, msg_len);
++            for rate in [0usize, 2] {
++                let want = written_in_place(msg_len << rate, |w, out| copy_cyclic(&msg, w, out));
++                let got = written(msg_len << rate, |w| cyclic_item(&msg, w));
++                assert_eq!(got, want, "msg_len={msg_len}, rate={rate}");
++            }
++            for at in [0usize, 1, msg_len - 1, msg_len, ITEM + 7] {
++                let mut want = [F64::ZERO; ITEM];
++                copy_cyclic(&msg, at, &mut want);
++                assert_eq!(cyclic_item(&msg, at), want, "msg_len={msg_len}, at={at}");
++            }
++        }
++    }
++
++    /// The first write of the lane-major codeword, an item by value and by index, against the source's fill in place
++    /// and its iterators: one lane and many, more lanes than an item has words, one row and many, and an item from
++    /// any word, inside a row or at its start.
++    #[test]
++    fn lane_major_items_match_the_fill() {
++        let mut rng = StdRng::seed_from_u64(0x1A3E);
++        for (log_rows, rate, n_lanes) in [
++            (0usize, 0usize, 1usize),
++            (0, 3, 5),
++            (2, 1, 3),
++            (3, 1, 1),
++            (5, 2, 7),
++            (9, 1, 5),
++            (12, 2, 37),
++            (13, 0, 2),
++            (1, 1, ITEM + 9),
++        ] {
++            let msg_rows = 1usize << log_rows;
++            let msg = random(&mut rng, n_lanes << log_rows);
++            let want = written_in_place(msg.len() << rate, |w, out| {
++                lane_major_fill(&msg, n_lanes, msg_rows, w, out)
++            });
++            let got = written(msg.len() << rate, |w| lane_major_item(&msg, n_lanes, msg_rows, w));
++            assert_eq!(got, want, "log_rows={log_rows}, rate={rate}, n_lanes={n_lanes}");
++            for w in [0usize, 1, n_lanes - 1, n_lanes, n_lanes + 1, 3 * ITEM + 2, 7 * n_lanes] {
++                let mut want = [F64::ZERO; ITEM];
++                lane_major_fill(&msg, n_lanes, msg_rows, w, &mut want);
++                assert_eq!(
++                    lane_major_item(&msg, n_lanes, msg_rows, w),
++                    want,
++                    "log_rows={log_rows}, n_lanes={n_lanes}, w={w}"
++                );
++            }
++        }
++    }
+ }

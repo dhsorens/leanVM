@@ -10,11 +10,9 @@ opaque = [
   # Each group is under what stops it, with what Aeneas or Lean reports at the entry.
   # formal/extraction/notes/whir-prover-triage.md has the cheapest fix for each.
 
-  # A closure that takes a `&mut` argument (a pool task's chunk, an encode's `done(rows, out)`):
+  # A closure that takes a `&mut` argument (a pool task's chunk, a commitment's `done(rows, out)`):
   # Aeneas returns the argument written back, which the hax Lean library's `Fn` has no place for.
   "crate::merkle::_::from_leaves",  # Lean: type mismatch
-  "crate::ntt::_::encode_rows",  # Lean: type mismatch
-  "crate::ntt::written",  # Lean: expected a product type, got
   "crate::whir::commit",  # Lean: type mismatch
   "crate::whir::commit_ext",  # Lean: type mismatch
   "crate::whir_induce::tensor",  # Lean: type mismatch
@@ -22,7 +20,6 @@ opaque = [
   # which patches/pre/05 puts in a function of its own.
   "crate::ntt::sink",  # Lean: expected a product type, got
   # The same closures, around loops over borrowed tables that Aeneas cannot join or end.
-  "crate::ntt::_::encode_lane_major",  # Aeneas: there should be no bottoms in the value
   "crate::stack_open::basis::_::lift",  # Aeneas: can't end abstraction 19 as it is set as non-endable
   "crate::stack_open::basis::_::project",  # Aeneas: joining region abstractions containing shared loans whose shared value
   "crate::whir::_::message",  # Aeneas: joining region abstractions containing shared loans whose shared value
