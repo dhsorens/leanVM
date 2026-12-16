@@ -81,9 +81,10 @@ theorem point_factors_spec (h64 : System.Platform.numBits = 64) (point : Slice F
 
 /-- **`initial_basis` returns terms and a table that stand for the statement's weight table**
 (`basisTableA`) of the claims: the ring-switched claims first, their images scaled, then the
-point claims with their scales, the last of them the out-of-domain claim. The table, 64 rows of
-a term per point claim and 192 for the ring claim, fits a `usize`, and so does eight times the
-pool's thread count, which `Terms::project` computes. -/
+point claims with their scales, the last of them the out-of-domain claim. `2^18` rows of a term
+per point claim and 192 for the ring claim fit a `usize`: the table has 64, and `Terms::project`
+indexes a pattern's dots by its row of at most `2^18` blocks plus the block. So does eight times
+the pool's thread count, which `Terms::project` computes. -/
 theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars : Std.Usize)
     (point_claims : Slice stack_open.StackClaim) (point_lambdas : Slice F192)
     (ring_offset : Std.Usize) (rings : Slice ring_switch.RingWeight) (layout : Layout)
@@ -102,7 +103,7 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
     (hinside : (layout.placement qkeccak).variableCount ≤ layout.stackLog)
     (hoffset : ring_offset.val = blockOff layout.stackLog (layout.placement qkeccak).variableCount
       (layout.placement qkeccak).index)
-    (hfit : 64 * (point_claims.length + 192) ≤ Usize.max)
+    (hfit : 2 ^ 18 * (point_claims.length + 192) ≤ Usize.max)
     (hthreads : ∃ n, stable_parallel.num_threads = ok n ∧ 8 * n.val ≤ Usize.max) :
     ∃ terms a, stack_open.basis.initial_basis log_n lane_vars point_claims point_lambdas
         ring_offset rings = ok (terms, a) ∧
@@ -123,7 +124,7 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
     simp [es]
   obtain ⟨terms, a, hrun, hT, hal, hA, hR⟩ := initial_basis_terms h64 log_n lane_vars
     point_claims point_lambdas ring_offset rings hmax' hlane' (by omega) hlen
-    (by rw [hrl]; omega) (by rw [hrl]; exact hfit) (fun rw' hrw' ↦ by
+    (by rw [hrl]; omega) (by rw [hrl]; omega) (fun rw' hrw' ↦ by
       rw [hrings, List.mem_singleton] at hrw'
       subst hrw'
       rw [hpl, hpoint, hoffset]
@@ -151,8 +152,11 @@ theorem initial_basis_spec (h64 : System.Platform.numBits = 64) (log_n lane_vars
         2 ^ lane_vars.val * 64 := by
     rw [basisTableA_size, ← hlane', pow_add]
     rfl
+  have hblocks : 2 ^ (lane_vars.val - 6) ≤ 2 ^ 18 := Nat.pow_le_pow_right (by omega) (by omega)
+  have hrow : (point_claims.length + 1) * 2 ^ (lane_vars.val - 6) ≤
+      (point_claims.length + 192) * 2 ^ 18 := Nat.mul_le_mul (by omega) hblocks
   obtain ⟨l, hl', hinv⟩ := new_inv h64 hT (by omega) (by rw [hnt]; omega)
-    (by rw [hnt]; exact hfit) a (by rw [hal, hnt]) _ hWs hW stack lanes hl1 hl hstack' hthreads
+    (by rw [hnt]; omega) (by rw [hcl]; omega) a (by rw [hal, hnt]) _ hWs hW stack lanes hl1 hl hstack' hthreads
   refine ⟨l, hl', ?_⟩
   have := rounds_of_inv h64 (by omega) 6 0 l _ rfl hinv
   rw [hlane'] at this

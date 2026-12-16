@@ -235,7 +235,8 @@ theorem stackTable_getD (lv : ℕ) (stack : List F64) (i x : ℕ) (hi : i < 64) 
 and a stack of whole lanes, the rounds of `W` and the stack's table. -/
 theorem new_inv (h64 : System.Platform.numBits = 64) {terms : stack_open.basis.Terms}
     (hT : TermsIs terms lv cl rg) (hlv : lv ≤ 24) (hpos : 0 < nTerms cl rg)
-    (hfits : 64 * nTerms cl rg ≤ Usize.max) (a : alloc.vec.Vec F192)
+    (hfits : 64 * nTerms cl rg ≤ Usize.max)
+    (hdots : (cl.length + 1) * 2 ^ (lv - 6) ≤ Usize.max) (a : alloc.vec.Vec F192)
     (ha : a.val.length = 64 * nTerms cl rg) (W : Array E) (hWs : W.size = 2 ^ lv * 64)
     (hW : ∀ i x, i < 64 → x < 2 ^ lv → W.getD (x * 64 + i) 0 =
       ∑ t ∈ Finset.range (nTerms cl rg),
@@ -261,7 +262,7 @@ theorem new_inv (h64 : System.Platform.numBits = 64) {terms : stack_open.basis.T
   obtain ⟨i3, hi3, hi3v⟩ := VerifierProofs.Multilinear.usize_mul q nt (by
     rw [hqv', hntv]
     exact le_trans (Nat.mul_le_mul_right _ hl) hfits)
-  obtain ⟨p, hp, hpl, hpv⟩ := project_spec h64 hT hlv hfits (stack : Slice F64) lanes hl hstack
+  obtain ⟨p, hp, hpl, hpv⟩ := project_spec h64 hT hlv hfits hdots (stack : Slice F64) lanes hl hstack
     hthreads
   obtain ⟨v, hv, hvv⟩ := VerifierProofs.Loops.vec_new F192
   refine ⟨{ terms, a, stack, p, alphas := v }, ?_, ?_⟩
