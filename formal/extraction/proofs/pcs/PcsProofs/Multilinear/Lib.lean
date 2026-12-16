@@ -91,7 +91,8 @@ theorem toE_xor3 (a b : F192) : toE (xor3 a b) = toE a + toE b := rfl
 
 /-- A left fold of `xor3` stands for the sum. -/
 theorem toE_foldl_xor3 (g : ℕ → F192) (l : List ℕ) : ∀ e : F192,
-    toE (l.foldl (fun acc i ↦ xor3 acc (g i)) e) = l.foldl (fun acc i ↦ acc + toE (g i)) (toE e) := by
+    toE (l.foldl (fun acc i ↦ xor3 acc (g i)) e) =
+      l.foldl (fun acc i ↦ acc + toE (g i)) (toE e) := by
   induction l with
   | nil => intro e; rfl
   | cons a l ih => intro e; rw [List.foldl_cons, List.foldl_cons, ih, toE_xor3]

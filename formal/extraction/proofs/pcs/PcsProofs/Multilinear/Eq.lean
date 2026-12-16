@@ -76,11 +76,13 @@ theorem eq_level (r : Slice F192) (i half : Std.Usize) (rk : F192) (hrk : r.val[
     have hl1' : l1.val = l.val + 1 := hl1v
     have hfG : toE f2 = G l.val := by
       rw [← tableE_getD _ _ _ hfv, hv]
-      simp only [lt_irrefl, ↓reduceIte, show ¬ (half.val ≤ l.val ∧ l.val < half.val + l.val) by omega]
+      simp only [lt_irrefl, ↓reduceIte,
+        show ¬ (half.val ≤ l.val ∧ l.val < half.val + l.val) by omega]
     refine ⟨.cont (back1 f3, l1), ?_, ⟨by scalar_tac, ?_, fun j ↦ ?_⟩, by scalar_tac⟩
     · simp only [multilinear.eq_table_serial_loop0_loop0.body, hlt, ↓reduceIte, hf, hf1, hh, hi1,
         hback, hl1, Aeneas.Std.bind_ok]
-      exact (Keccak256Proofs.bind_of_eq hback1 _).trans ((Keccak256Proofs.bind_of_eq hf3 _).trans rfl)
+      exact (Keccak256Proofs.bind_of_eq hback1 _).trans
+        ((Keccak256Proofs.bind_of_eq hf3 _).trans rfl)
     · show (back1 f3).val.length = _
       rw [hback1v, hbackv, List.length_set, List.length_set, hvl]
     · show (tableE (back1 f3).val).getD j 0 = _
@@ -97,7 +99,8 @@ theorem eq_level (r : Slice F192) (i half : Std.Usize) (rk : F192) (hrk : r.val[
             and_self, hhv, hfG, Nat.add_sub_cancel_left]
         · simp only [h1, h2, ↓reduceIte, show (j < l.val + 1) = (j < l.val) by
               exact propext ⟨by omega, by omega⟩,
-            show (half.val ≤ j ∧ j < half.val + (l.val + 1)) = (half.val ≤ j ∧ j < half.val + l.val) by
+            show (half.val ≤ j ∧ j < half.val + (l.val + 1)) =
+                (half.val ≤ j ∧ j < half.val + l.val) by
               exact propext ⟨by omega, by omega⟩]
   · have hle : l.val = half.val := by scalar_tac
     refine ⟨.done v, ?_, hvl, fun j ↦ ?_⟩

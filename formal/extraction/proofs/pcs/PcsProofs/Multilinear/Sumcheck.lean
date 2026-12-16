@@ -44,7 +44,8 @@ theorem wire_prodRound (w p : Array E) :
     wire none (prodRound (w, p)) =
       [∑ u ∈ Finset.range (w.size / 2), w.getD (2 * u) 0 * p.getD (2 * u) 0,
         ∑ u ∈ Finset.range (w.size / 2),
-          (w.getD (2 * u) 0 + w.getD (2 * u + 1) 0) * (p.getD (2 * u) 0 + p.getD (2 * u + 1) 0)] := by
+          (w.getD (2 * u) 0 + w.getD (2 * u + 1) 0) *
+            (p.getD (2 * u) 0 + p.getD (2 * u + 1) 0)] := by
   unfold prodRound
   rw [sumCoeffs_three]
   rfl
@@ -294,7 +295,8 @@ theorem sumcheck_rounds (fuel : Nat) (one : F192) (hone : toE one = 1) (cs : Lis
       rw [hts] at this
       have ht1s : (tableE t1.val).size = t1.length := by simp [tableE, es]
       omega
-    have hfold : prodFold (tableE b.val, tableE a.val) (toE c) = (tableE b1.val, tableE a1.val) := by
+    have hfold :
+        prodFold (tableE b.val, tableE a.val) (toE c) = (tableE b1.val, tableE a1.val) := by
       rw [prodFold, hb1v, ha1v]
     rw [hfold] at h2
     obtain ⟨r, out, st, hr, hat⟩ := ih ps2 a1 b1 point1 _ _ _ (hlen1 a a1 ha ha1v)

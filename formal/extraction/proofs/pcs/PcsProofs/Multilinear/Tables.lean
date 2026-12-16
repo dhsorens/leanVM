@@ -174,7 +174,8 @@ theorem mleA_eq_sum (p : List E) : ∀ (t : Array E), 2 ^ p.length ≤ t.size �
     have hi' : i < 2 ^ p.length := Finset.mem_range.1 hi
     have e0 : (eqTable (r :: p)).getD (2 * i) 0 = (eqTable p).getD i 0 * (1 + r) := by
       have := eqTable_append_getD [r] p (2 * i)
-      rw [List.singleton_append, List.length_singleton, pow_one, Nat.mul_div_cancel_left _ (by omega),
+      rw [List.singleton_append, List.length_singleton, pow_one,
+        Nat.mul_div_cancel_left _ (by omega),
         Nat.mul_mod_right] at this
       rw [this]
       congr 1
