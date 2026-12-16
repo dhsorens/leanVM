@@ -110,13 +110,26 @@ theorem runTo_fst (fuel : Nat) {α β : Type} (P : VerifierProgram α) (S : Opti
 /-- **The Rust transcript `ps` stands where the script `S`, against the program `P` and the trees
 `cs`, completes the proof `proof`**, a ground challenge possibly waiting: its sponge stands for a
 statement's sponge from which the run reaches the program's end, and `proof` is what `ps` sent,
-what the run writes, and the openings `ps` holds. The proof, with one byte for each opening `ps`
-holds, fits a `usize`: the model's `Vec` holds no more. -/
+what the run writes, and the openings `ps` holds. The proof fits a `usize`, and so does what `ps`
+sent and the run writes with one byte for each opening `ps` holds: the model's `Vec` holds no
+more, and an opening of at least one byte, which the run writes, leaves room for itself. -/
 def AtG (fuel : Nat) (ps : PS) {α β : Type} (P : VerifierProgram α) (S : Script β)
     (cs : List (Tree × Nat)) (proof : Bytes) : Prop :=
   ∃ sp rest, FsIs ps.fs sp ∧ runTo fuel P (some S) sp cs = some (rest, true) ∧
     proof = bytes ps.proof.val ++ rest ++ openingsOf ps ∧
-    proof.length + ps.openings.val.length < Usize.max
+    proof.length < Usize.max ∧
+    (bytes ps.proof.val ++ rest).length + ps.openings.val.length < Usize.max
+
+/-- **The end theorems' fit gives `AtG`'s**: the finished proof with one byte for each opening
+the transcript holds fits a `usize`, so the proof does, and so does what precedes the openings
+with those bytes. A coercion, so that a proof of the first stands where `AtG` asks the second. -/
+instance fitCoe {ps : PS} {rest : Bytes} :
+    Coe ((bytes ps.proof.val ++ rest ++ openingsOf ps).length + ps.openings.val.length < Usize.max)
+      ((bytes ps.proof.val ++ rest ++ openingsOf ps).length < Usize.max ∧
+        (bytes ps.proof.val ++ rest).length + ps.openings.val.length < Usize.max) where
+  coe h := by
+    rw [List.length_append] at h
+    exact ⟨by rw [List.length_append]; omega, by omega⟩
 
 /-- **`AtG` with no ground challenge waiting**, which is where the transcript may absorb: between
 a grind and the challenge after it the Rust sponge refuses a scalar. -/
@@ -127,7 +140,7 @@ def At (fuel : Nat) (ps : PS) {α β : Type} (P : VerifierProgram α) (S : Scrip
 /-- **At the end of both, the proof is what the Rust transcript holds.** -/
 theorem AtG.done {fuel : Nat} {ps : PS} {α β : Type} {a : α} {b : β} {cs : List (Tree × Nat)}
     {proof : Bytes} (h : AtG fuel ps (.ret a) (.ret b) cs proof) : proofOf ps = proof := by
-  obtain ⟨sp, rest, -, hrun, rfl, -⟩ := h
+  obtain ⟨sp, rest, -, hrun, rfl, -, -⟩ := h
   simp only [runTo, Option.some.injEq, Prod.mk.injEq, and_true] at hrun
   subst hrun
   simp [proofOf]

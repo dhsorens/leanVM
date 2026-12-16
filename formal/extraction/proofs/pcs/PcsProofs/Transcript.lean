@@ -19,9 +19,9 @@ statement's found one.
 `add_round_poly` is stated on the Rust alone, as the `add_scalars` of the coefficients it sends:
 which coefficient a round leaves out is the statement's `wire`.
 
-`At` carries that the proof, with one byte for each opening the transcript holds, fits a `usize`.
-`add_merkle_opening` holds one opening more and leaves the proof as it is, so it asks for the
-room (`hroom`).
+`At` carries that what the transcript sent and the run writes, with one byte for each opening the
+transcript holds, fits a `usize`. `add_merkle_opening` holds one opening more, which the run
+writes, so it asks that the opening has at least one byte (`hroom`).
 
 The proofs are in `Transcript/`: `Sponge.lean` (the sponge), `Library.lean` (the library models),
 `Moves.lean` (the transport), `Grind.lean` (the grind).
@@ -122,14 +122,14 @@ theorem add_root_at (fuel : Nat) (ps : PS) (root : Array Std.U8 32#usize) (ht wi
   Moves.add_root_at fuel ps root ht width row word kP kS cs proof hroot h
 
 /-- **`add_merkle_opening` is a `query` against a `query`**, for the pruned opening of the
-queried tree at the program's positions, where the transcript has room for one more opening. The
+queried tree at the program's positions, an opening of at least one byte. The
 script continues with the rows there. -/
 theorem add_merkle_opening_at (fuel : Nat) (ps : PS) (opening : alloc.vec.Vec Std.U8) (i : Nat)
     (positions : List Nat) (kP : List (List K) → VerifierProgram α)
     (kS : List (List K) → Script β) (cs : List (Tree × Nat)) (proof : Bytes) (tree : Tree)
     (row : Nat) (hcs : cs[i]? = some (tree, row))
     (hopening : bytes opening.val = tree.openingBytes row positions)
-    (hroom : proof.length + ps.openings.val.length + 1 < Usize.max)
+    (hroom : opening.val ≠ [])
     (h : At fuel ps (.query i positions kP) (.query kS) cs proof) :
     ∃ ps', ProverState.add_merkle_opening scalar search ps opening = ok ps' ∧
       At fuel ps' (kP (positions.map fun q ↦ tree.word (q % 2 ^ tree.height)))
