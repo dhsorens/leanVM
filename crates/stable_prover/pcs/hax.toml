@@ -12,7 +12,6 @@ opaque = [
 
   # A closure that takes a `&mut` argument (a pool task's chunk, a commitment's `done(rows, out)`):
   # Aeneas returns the argument written back, which the hax Lean library's `Fn` has no place for.
-  "crate::merkle::_::from_leaves",  # Lean: type mismatch
   "crate::whir::commit",  # Lean: type mismatch
   "crate::whir::commit_ext",  # Lean: type mismatch
   "crate::whir_induce::tensor",  # Lean: type mismatch
@@ -30,7 +29,6 @@ opaque = [
 
   # Mutable iterators (`iter_mut`, `chunks_exact_mut`): the hax Lean library has no
   # `Iterator for IterMut`.
-  "crate::merkle::_::hash",  # Aeneas: unreachable
   "crate::stack_open::basis::_::end_run",  # Aeneas: unimplemented
 
   # Iterator chains with closures (`map`, `chain`, `flat_map`, `position`, `find`, `from_fn`), a

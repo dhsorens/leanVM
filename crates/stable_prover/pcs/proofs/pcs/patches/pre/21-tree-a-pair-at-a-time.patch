@@ -1,0 +1,110 @@
+Gap: `MerkleTree::from_leaves`'s `while let Some(children) = levels.last().filter(|level| level.len() > 1)`, its `parallel::chunks_mut` task, a closure with a `&mut` argument, and the batched `hash_many` - `filter` is excluded (its signature crashes Aeneas), Aeneas returns the closure's `&mut` argument written back, which the hax Lean library's `Fn` has no place for (Lean: type mismatch), and `keccak256` keeps its batched entry points opaque
+The levels are built by a loop on the last level's width, a pair at a time through `hash_pair`, which is extracted and proved. `parents`, new, is the level above `children`: `hash_pair(children[2i], children[2i + 1])` for `i` below half their count, pushed in order, where the source hashed the same pairs, 64 bytes each, in batches, a pool task per `CHUNK` parents; `hash_many` is documented, and tested in `keccak256`, to give each input's `hash`, and `hash_pair` is the `hash` of the two digests end to end. `from_leaves` keeps `width`, the last level's length, halves it for each level it pushes, and stops at 1, which is the source's `filter`: the leaf count is a power of two, asserted as before, so a level of more than one node has an even count and its parents are half as many. The constant `CHUNK` goes with the task that read it.
+Tests: tree_a_pair_at_a_time_matches_the_batched_levels, against `from_leaves` copied from the source: every level, from one leaf (no level above) to `2^13` leaves, levels of one task, of exactly one and of several; a leaf count of zero or not a power of two panics in both.
+mutation: the pair swapped -> it fails, with tree_matches_the_sequential_reference; the pair `(i, i + 1)` -> both fail; half the parents -> both fail, with truncated_lanes_match_an_explicit_zero_tail and ood_value_is_the_padded_stack_evaluation; the loop stopped at two nodes (`width > 2`) -> both fail; every level from the leaves (`levels[0]`) -> both fail; the width quartered -> both fail, with truncated_lanes_match_an_explicit_zero_tail; the power-of-two assertion dropped -> it fails, alone.
+diff --git a/crates/stable_prover/pcs/src/merkle.rs b/crates/stable_prover/pcs/src/merkle.rs
+index cadda54c62..b4ac77c4f5 100644
+--- a/crates/stable_prover/pcs/src/merkle.rs
++++ b/crates/stable_prover/pcs/src/merkle.rs
+@@ -3,10 +3,7 @@
+ 
+ use fiat_shamir::merkle::Hash;
+ use primitives::field::F64;
+-use primitives::hash::{OUT_LEN, RATE, STATE_LANES, hash_from_state, hash_many, zero_prefix_state};
+-
+-/// Nodes a task hashes at a time.
+-const CHUNK: usize = 1 << 10;
++use primitives::hash::{RATE, STATE_LANES, hash_from_state, hash_pair, zero_prefix_state};
+ 
+ /// Hashes rows into leaf digests, a leaf being `zeros(leaf_words - row_words) ‖ row`.
+ ///
+@@ -56,17 +53,24 @@ pub(crate) struct MerkleTree {
+ }
+ 
+ impl MerkleTree {
++    /// The level above `children`: the hash of each pair.
++    fn parents(children: &[Hash]) -> Vec<Hash> {
++        let mut parents = Vec::with_capacity(children.len() / 2);
++        for i in 0..children.len() / 2 {
++            parents.push(hash_pair(&children[2 * i], &children[2 * i + 1]));
++        }
++        parents
++    }
++
+     /// The tree over its leaf digests.
+     pub(crate) fn from_leaves(leaves: Vec<Hash>) -> Self {
+         assert!(leaves.len().is_power_of_two());
++        let mut width = leaves.len();
+         let mut levels = vec![leaves];
+-        while let Some(children) = levels.last().filter(|level| level.len() > 1) {
+-            let mut parents = vec![[0u8; OUT_LEN]; children.len() / 2];
+-            parallel::chunks_mut(&mut parents, CHUNK, |i, out| {
+-                let children = &children[2 * i * CHUNK..][..2 * out.len()];
+-                hash_many(children.as_flattened(), 2 * OUT_LEN, out.as_flattened_mut());
+-            });
++        while width > 1 {
++            let parents = Self::parents(&levels[levels.len() - 1]);
+             levels.push(parents);
++            width /= 2;
+         }
+         Self { levels }
+     }
+@@ -86,7 +90,7 @@ impl MerkleTree {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use primitives::hash::{hash, hash_many_from_state, hash_pair};
++    use primitives::hash::{OUT_LEN, hash, hash_many, hash_many_from_state};
+ 
+     /// `LeafHasher::hash` as the source has it: the leaves' images in one buffer, hashed in batches.
+     fn hash_batched(hasher: &LeafHasher, rows: &[F64], out: &mut [Hash]) {
+@@ -100,6 +104,49 @@ mod tests {
+         hash_many_from_state(&images, image, &hasher.state, out.as_flattened_mut());
+     }
+ 
++    /// Nodes a task of the source's tree hashes at a time.
++    const CHUNK: usize = 1 << 10;
++
++    /// `MerkleTree::from_leaves` as the source has it: a level's pairs hashed in batches, a task per `CHUNK` parents.
++    fn from_leaves_batched(leaves: Vec<Hash>) -> MerkleTree {
++        assert!(leaves.len().is_power_of_two());
++        let mut levels = vec![leaves];
++        while let Some(children) = levels.last().filter(|level| level.len() > 1) {
++            let mut parents = vec![[0u8; OUT_LEN]; children.len() / 2];
++            parallel::chunks_mut(&mut parents, CHUNK, |i, out| {
++                let children = &children[2 * i * CHUNK..][..2 * out.len()];
++                hash_many(children.as_flattened(), 2 * OUT_LEN, out.as_flattened_mut());
++            });
++            levels.push(parents);
++        }
++        MerkleTree { levels }
++    }
++
++    /// The tree, a pair at a time, against the source's batched levels: every level, from one leaf (no level above)
++    /// to levels of more than two tasks. A leaf count that is not a power of two panics in both.
++    #[test]
++    fn tree_a_pair_at_a_time_matches_the_batched_levels() {
++        let mut seed = 0x1319_8A2E_0370_7344u64;
++        for log_leaves in 0..=13 {
++            let leaves: Vec<Hash> = (0..1usize << log_leaves)
++                .map(|_| {
++                    seed = seed
++                        .wrapping_mul(0x5851_F42D_4C95_7F2D)
++                        .wrapping_add(0x1405_7B7E_F767_814F);
++                    core::array::from_fn(|j| (seed >> (j % 8 * 8)) as u8 ^ j as u8)
++                })
++                .collect();
++            let (got, want) = (MerkleTree::from_leaves(leaves.clone()), from_leaves_batched(leaves));
++            assert_eq!(got.levels, want.levels, "log_leaves={log_leaves}");
++            assert_eq!(got.levels.len(), log_leaves + 1);
++        }
++        for num_leaves in [0, 3, 6, 12] {
++            let by_pair = std::panic::catch_unwind(|| MerkleTree::from_leaves(vec![[1u8; OUT_LEN]; num_leaves]));
++            let batched = std::panic::catch_unwind(|| from_leaves_batched(vec![[1u8; OUT_LEN]; num_leaves]));
++            assert!(by_pair.is_err() && batched.is_err(), "num_leaves={num_leaves}");
++        }
++    }
++
+     /// The leaf digests, a leaf at a time, against the source's batched hash: no leaf, one, and counts on both
+     /// sides of a batch of every width, over leaves whose zeros are none, less than a block, whole blocks, and
+     /// blocks and a part, from outputs that start different. A row count that is not the outputs' panics in both.

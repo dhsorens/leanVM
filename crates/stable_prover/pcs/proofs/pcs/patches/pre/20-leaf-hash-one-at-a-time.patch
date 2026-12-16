@@ -1,0 +1,127 @@
+Gap: `LeafHasher::hash`'s `images.chunks_exact_mut(image).zip(rows.chunks_exact(row_bytes))`, its `primitives::cast_slice` of the rows to bytes, `as_flattened_mut`, and the batched `hash_many_from_state` - the hax Lean library has no `Iterator` for a mutable chunk iterator (Aeneas: `unreachable`), `cast_slice` is raw pointers and stays opaque in `stable_primitives`, and `keccak256` keeps its batched entry points opaque, their vector lane types not being extracted
+The leaves are hashed one at a time, by index, through the one-state hash, which is extracted and proved. `image_of`, new, is what one leaf hashes past the shared prefix: `image - row_bytes` zeros, then the row's words, each as its eight little-endian bytes, which are the bytes `cast_slice` gives on the little-endian targets the crate asserts. `hash` writes `out[q]` as `hash_from_state` of row `q`'s image from the hasher's state, where the source lays every image in one buffer and hashes them in batches from that state: `hash_many_from_state` is documented, and tested in `keccak256`, to give each input's `hash_from_state`. The length check is the source's, in words for bytes: `row_bytes` is `8 * row_words` by `new`.
+`keccak256::hash_from_state` becomes `pub`, the one line this patch changes outside the crate: it is the function the batched hash falls back to, and `primitives::hash` re-exports it. Nothing it computes changes.
+Tests: leaf_at_a_time_matches_the_batched_hash, against `hash` copied from the source: no leaf, one, and 2 to 33, on both sides of a batch of every width, over leaves whose zeros are none, less than a block, whole blocks, and blocks and a part, from outputs that start different; a row count that is not the outputs' panics in both.
+mutation: a zero too many before the row -> it fails, with tree_matches_the_sequential_reference; the words big-endian -> both fail; every leaf from row 0 -> both fail, with truncated_lanes_match_an_explicit_zero_tail; the last leaf not hashed -> the same three fail; from the zero state, not the hasher's -> the same three fail; the digests written in reverse -> the same three fail; the length check loosened to `>=` -> it fails, alone.
+diff --git a/crates/keccak256/src/lib.rs b/crates/keccak256/src/lib.rs
+index c66898a01d..f3e15b9809 100644
+--- a/crates/keccak256/src/lib.rs
++++ b/crates/keccak256/src/lib.rs
+@@ -367,7 +367,7 @@ pub fn zero_prefix_state(n_blocks: usize) -> [u64; STATE_LANES] {
+ 
+ /// [`hash`] continued from a sponge state that has absorbed whole blocks (see [`zero_prefix_state`]): `data` is the
+ /// rest of the message.
+-fn hash_from_state(data: &[u8], state: &[u64; STATE_LANES]) -> [u8; OUT_LEN] {
++pub fn hash_from_state(data: &[u8], state: &[u64; STATE_LANES]) -> [u8; OUT_LEN] {
+     let mut state = *state;
+     let blocks = data.len() / RATE;
+     for k in 0..blocks {
+diff --git a/crates/stable_prover/pcs/src/merkle.rs b/crates/stable_prover/pcs/src/merkle.rs
+index 45d67c7b98..cadda54c62 100644
+--- a/crates/stable_prover/pcs/src/merkle.rs
++++ b/crates/stable_prover/pcs/src/merkle.rs
+@@ -3,7 +3,7 @@
+ 
+ use fiat_shamir::merkle::Hash;
+ use primitives::field::F64;
+-use primitives::hash::{OUT_LEN, RATE, STATE_LANES, hash_many, hash_many_from_state, zero_prefix_state};
++use primitives::hash::{OUT_LEN, RATE, STATE_LANES, hash_from_state, hash_many, zero_prefix_state};
+ 
+ /// Nodes a task hashes at a time.
+ const CHUNK: usize = 1 << 10;
+@@ -30,16 +30,23 @@ impl LeafHasher {
+         }
+     }
+ 
++    /// What a leaf hashes past the shared prefix: the zeros left over, then `row`'s words, each little-endian.
++    fn image_of(&self, row: &[F64]) -> Vec<u8> {
++        let mut image = vec![0u8; self.image - self.row_bytes];
++        for word in row {
++            image.extend_from_slice(&word.0.to_le_bytes());
++        }
++        image
++    }
++
+     /// The leaf digests of `rows`, one per row, into `out`.
+     pub(crate) fn hash(&self, rows: &[F64], out: &mut [Hash]) {
+-        let (row_bytes, image) = (self.row_bytes, self.image);
+-        let rows: &[u8] = primitives::cast_slice(rows);
+-        assert_eq!(rows.len(), out.len() * row_bytes);
+-        let mut images = vec![0u8; out.len() * image];
+-        for (slot, row) in images.chunks_exact_mut(image).zip(rows.chunks_exact(row_bytes)) {
+-            slot[image - row_bytes..].copy_from_slice(row);
++        let row_words = self.row_bytes / 8;
++        assert_eq!(rows.len(), out.len() * row_words);
++        for q in 0..out.len() {
++            let image = self.image_of(&rows[q * row_words..(q + 1) * row_words]);
++            out[q] = hash_from_state(&image, &self.state);
+         }
+-        hash_many_from_state(&images, image, &self.state, out.as_flattened_mut());
+     }
+ }
+ 
+@@ -79,7 +86,63 @@ impl MerkleTree {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use primitives::hash::{hash, hash_pair};
++    use primitives::hash::{hash, hash_many_from_state, hash_pair};
++
++    /// `LeafHasher::hash` as the source has it: the leaves' images in one buffer, hashed in batches.
++    fn hash_batched(hasher: &LeafHasher, rows: &[F64], out: &mut [Hash]) {
++        let (row_bytes, image) = (hasher.row_bytes, hasher.image);
++        let rows: &[u8] = primitives::cast_slice(rows);
++        assert_eq!(rows.len(), out.len() * row_bytes);
++        let mut images = vec![0u8; out.len() * image];
++        for (slot, row) in images.chunks_exact_mut(image).zip(rows.chunks_exact(row_bytes)) {
++            slot[image - row_bytes..].copy_from_slice(row);
++        }
++        hash_many_from_state(&images, image, &hasher.state, out.as_flattened_mut());
++    }
++
++    /// The leaf digests, a leaf at a time, against the source's batched hash: no leaf, one, and counts on both
++    /// sides of a batch of every width, over leaves whose zeros are none, less than a block, whole blocks, and
++    /// blocks and a part, from outputs that start different. A row count that is not the outputs' panics in both.
++    #[test]
++    fn leaf_at_a_time_matches_the_batched_hash() {
++        let mut seed = 0x243F_6A88_85A3_08D3u64;
++        let mut next = || {
++            seed = seed
++                .wrapping_mul(0x5851_F42D_4C95_7F2D)
++                .wrapping_add(0x1405_7B7E_F767_814F);
++            F64(seed ^ seed >> 29)
++        };
++        for (row_words, leaf_words) in [
++            (4, 4),
++            (64, 64),
++            (37, 64),
++            (30, 64),
++            (1, 64),
++            (5, 8),
++            (3, 5),
++            (17, 17),
++            (1, 1),
++        ] {
++            let hasher = LeafHasher::new(row_words, leaf_words);
++            for num_leaves in [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33] {
++                let rows: Vec<F64> = (0..row_words * num_leaves).map(|_| next()).collect();
++                let (mut got, mut want) = (vec![[0xA5u8; OUT_LEN]; num_leaves], vec![[0x5Au8; OUT_LEN]; num_leaves]);
++                hasher.hash(&rows, &mut got);
++                hash_batched(&hasher, &rows, &mut want);
++                assert_eq!(
++                    got, want,
++                    "num_leaves={num_leaves} row_words={row_words} leaf_words={leaf_words}"
++                );
++            }
++            let rows = vec![F64(1); 3 * row_words + 1];
++            let by_leaf = std::panic::catch_unwind(|| hasher.hash(&rows, &mut [[0u8; OUT_LEN]; 3]));
++            let batched = std::panic::catch_unwind(|| hash_batched(&hasher, &rows, &mut [[0u8; OUT_LEN]; 3]));
++            assert!(
++                by_leaf.is_err() && batched.is_err(),
++                "row_words={row_words}: a word too many"
++            );
++        }
++    }
+ 
+     /// Every level agrees with the tree hashed one leaf and one pair at a time, whether the leaf's
+     /// zeros fill whole blocks, a block and a part, or less than a block.
