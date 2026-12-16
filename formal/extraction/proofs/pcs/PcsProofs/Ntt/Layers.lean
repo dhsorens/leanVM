@@ -4,12 +4,12 @@ import PcsProofs.Ntt.Butterfly
 /-!
 # The layers of the transform
 
-`layer` runs the butterflies of one layer over whole blocks, `layers` several layers in turn,
-`transform_block` every layer of a block of the split, and `transform` the layers the blocks
-share, then each block. A buffer of rows of `num` lanes is read through `Holds`: lane `l` of the
-row `q` holds a function `f l` at the position `r0 + q`. A layer over whole blocks maps `Holds` of
-`f` to `Holds` of the stage of `f`, whatever part of the buffer it runs on, so the split of the
-layers between the two phases, which follows the pool's thread count, does not show in the result.
+`layer` runs the butterflies of one layer over whole blocks, and `layers` several layers in turn.
+A buffer of rows of `num` lanes is read through `Holds`: lane `l` of the row `q` holds a function
+`f l` at the position `r0 + q`. A layer over whole blocks maps `Holds` of `f` to `Holds` of the
+stage of `f`, whatever part of the buffer it runs on, so the split of the layers between the two
+phases of `transform` (`Transform.lean`), which follows the pool's thread count, does not show in
+the result.
 -/
 
 open CoreModels Aeneas
