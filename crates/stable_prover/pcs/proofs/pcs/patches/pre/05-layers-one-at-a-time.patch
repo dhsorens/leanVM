@@ -1,0 +1,522 @@
+Gap: the schedule of `transform`, `top_layers`, `layers`, `transform_block` and `transform_in_cache`, built for the cache and the pool, and each call of `done` - a `Vec<&mut [F64]>` of runs with `split_at_mut` in a loop over it (Aeneas has no nested mutable borrows), `chunks_exact_mut(..).zip(..).collect()` and `parallel::chunks_mut` tasks over `&mut` blocks, recursion that hands out sub-blocks, `flat_map` and `find` over closures (internal errors, `unreachable`, "can't end abstraction"), and `done(rows, out)`, which Aeneas types as returning `out` written back where the hax Lean library's `Fn::call` returns the closure's output alone
+The source orders the butterflies for the cache and the pool. This patch runs the same butterflies one layer at a time over a buffer, by index, the order of `formal/Statement/Prover/Ntt.lean`'s `ntt`. The two orders give the same buffer: a butterfly reads and writes one pair of words, the pairs of a layer are disjoint, and in both orders a pair's butterfly of a layer comes after its two words' butterflies of the layer before. It holds on the buffers the callers pass, a power of two of whole rows, which `transform` and the in-place encode assert.
+- `layer`, new, is one layer over whole blocks of `2 * half` words: `butterfly` on the halves of block `b` under `twiddle(layer, first + b)`.
+- `layers` takes its block whole, with its length and its number of layers, where the source took the sub-blocks as `&mut` runs: `g` calls of `layer`, the blocks of layer `layer + i` being `len >> i` words and the first of them block `index << i`, the source's `index << i | j` at `j = 0`.
+- `top_layers` is `layers` over the whole buffer from block 0, with no task: block `b` of `start` holds the blocks `b << i | j` of layer `start + i`, the buffer's blocks of that layer in order.
+- `transform_block` runs its `log2(rows)` layers through `layers`, then hands the block to `done` in the runs of rows the source's recursion ends on: a run starts as the block and, while it is more than `CHUNK` words and more than one row, goes `min(log2(run), 3)` layers down. The runs go to `done` in order, as the depth-first recursion reaches them. `transform_in_cache`, which that recursion ended on, goes: its layers are `layers`'.
+- `transform` finds `split` by a loop in place of `find`, with `parallel::num_threads` called as before, and calls `transform_block` on the blocks of `split` in order, one of the orders in which the pool ran them.
+- `encode_interleaved_in_place` runs `layers` over the whole buffer from layer `log_inv_rate`, where the source ran `transform_block` on each coset under a `done` that does nothing.
+- `sink`, new, is the call `done(rows, out)` and nothing else. The scenario leaves it opaque, so the call is an axiom that returns `out`, and what calls it has a body.
+The constant `RUN` goes with the passes that read it.
+Tests: against the source's schedule copied whole into the tests (`scheduled_*`), over the `zip_rows` patch 03 copied. layers_by_index_match_the_runs: no layer to four, runs of 1 to 300 words, four blocks of four layers. top_layers_by_index_match_the_tasks: no layer to five, one block of `start` to eight, slabs of one task's run and of three. transform_block_by_index_matches_the_depth_first_passes: the block, the outputs and every call of `done` in order, on blocks of one row and of up to `2^14`, at most a `CHUNK` and larger, cut once and twice, by three layers and by fewer. transform_by_index_matches_the_two_phases: the buffer, and for each row the row `done` was handed and the rows of that call, on buffers under a `CHUNK`, of one and over, from the first layer, a middle one and the last. encode_in_place_by_index_matches_the_blocks: every rate from none to a row a coset.
+mutation: `layer` under `twiddle(layer, b)` -> the layers', the block's and the transform's tests fail, with the encodes'; `layer` without its last block -> all five fail; `layers` with `index` unshifted -> the layers', the block's and the transform's fail; with `layer` for `layer + i` -> all five fail; without its last layer -> all five fail; `top_layers` from block 1 -> its test and the transform's fail; with blocks of `slab` words -> the same two fail; `transform_block` cutting at `>= CHUNK` -> its test fails, alone; cutting by two layers (`.min(2)`) -> its test and the transform's fail; a row a run (`run = 1`) -> the same two fail; one layer fewer -> the same two fail; every run's outputs at `out[..run]` -> the same two fail; `transform` splitting at `<= tasks` -> its test fails, on a pool whose task count is a power of two, as where it was run; never splitting -> its test fails; splitting only over a `CHUNK` (`> CHUNK`) -> its test fails; every block as block 0 -> its test fails; the top layers from `start + 1` -> its test fails; the in-place encode from layer 0 -> its test fails; from block 1 -> its test fails.
+
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -24,9 +24,6 @@
+ /// Words of a block that a task transforms in cache and hands to the sink.
+ const CHUNK: usize = 1 << 14;
+ 
+-/// Words of each block a multi-layer pass takes at a time, so that they stay in L1 through every layer.
+-const RUN: usize = 1 << 7;
+-
+ /// Words of a codeword that its first, parallel write produces at a time.
+ const ITEM: usize = 1 << 12;
+ 
+@@ -100,6 +97,11 @@
+     })
+ }
+ 
++/// A block of finished rows and the run of outputs at the same place, handed to the caller's `done`.
++fn sink<O>(done: &impl Fn(&[F64], &mut [O]), rows: &[F64], out: &mut [O]) {
++    done(rows, out);
++}
++
+ /// Additive NTT over `K` on the standard polynomial-basis subspace `{1, x, x^2, ...}`: the integers under their
+ /// natural encoding.
+ #[derive(Clone, Debug)]
+@@ -155,7 +157,7 @@
+     }
+ 
+     /// Layers `start..log_d` over `data`, `2^log_d` rows of `num_ntts` words, handing `done` each block of finished
+-    /// rows while it is still in cache, with the run of `out`, one element per row, at the same place.
++    /// rows, with the run of `out`, one element per row, at the same place.
+     fn transform<O: Send>(
+         &self,
+         data: &mut [F64],
+@@ -170,72 +172,53 @@
+         assert_eq!(data.len(), out.len() * num_ntts, "one output per row");
+         // The first layer with as many blocks as the pool has tasks, `start` for a buffer too small to share out.
+         let tasks = 4 * parallel::num_threads();
+-        let split = if data.len() < CHUNK {
+-            start
+-        } else {
+-            (start..log_d).find(|&layer| 1 << layer >= tasks).unwrap_or(log_d)
+-        };
++        let mut split = start;
++        if data.len() >= CHUNK {
++            while split < log_d && (1 << split) < tasks {
++                split += 1;
++            }
++        }
+         self.top_layers(data, num_ntts << (log_d - split), start, split);
+         let rows = 1 << (log_d - split);
+-        let mut blocks: Vec<_> = data
+-            .chunks_exact_mut(rows * num_ntts)
+-            .zip(out.chunks_exact_mut(rows))
+-            .collect();
+-        parallel::chunks_mut(&mut blocks, 1, |b, block| {
+-            let (block, out) = &mut block[0];
+-            self.transform_block(block, out, num_ntts, split, b, &done);
+-        });
++        let mut b = 0;
++        while b < 1 << split {
++            let block = &mut data[b * rows * num_ntts..(b + 1) * rows * num_ntts];
++            self.transform_block(block, &mut out[b * rows..(b + 1) * rows], num_ntts, split, b, &done);
++            b += 1;
++        }
+     }
+ 
+-    /// Layers `start..split` in one pass, the blocks of `split` being `slab` words.
+-    ///
+-    /// Those layers pair rows at one place in different blocks of `split` inside one block of `start`, so a task takes
+-    /// the same run of words of each of those blocks and runs all the layers on it.
++    /// Layers `start..split` over `data`, one at a time, the blocks of `split` being `slab` words.
+     fn top_layers(&self, data: &mut [F64], slab: usize, start: usize, split: usize) {
+         let g = split - start;
+-        if g == 0 {
+-            return;
++        self.layers(data, slab << g, g, start, 0);
++    }
++
++    /// Layer `layer` over `data`, whole blocks of `2 * half` words, the first of them block `first` of the layer: each
++    /// block's top half is paired with its bottom half, row by row, under the block's twiddle.
++    fn layer(&self, data: &mut [F64], half: usize, layer: usize, first: usize) {
++        let blocks = data.len() / (2 * half);
++        let mut b = 0;
++        while b < blocks {
++            let (top, bot) = data[2 * half * b..2 * half * (b + 1)].split_at_mut(half);
++            butterfly(top, bot, self.twiddle(layer, first + b));
++            b += 1;
+         }
+-        let run = (CHUNK >> g).max(64);
+-        let mut tasks = Vec::new();
+-        for (b, block) in data.chunks_exact_mut(slab << g).enumerate() {
+-            let mut slabs: Vec<_> = block.chunks_exact_mut(slab).map(|s| s.chunks_mut(run)).collect();
+-            for _ in 0..slab.div_ceil(run) {
+-                let runs: Vec<&mut [F64]> = slabs.iter_mut().map(|s| s.next().expect("equal slabs")).collect();
+-                tasks.push((b, runs));
+-            }
+-        }
+-        parallel::chunks_mut(&mut tasks, 1, |_, task| {
+-            let (b, runs) = &mut task[0];
+-            self.layers(runs, start, *b);
+-        });
+     }
+ 
+-    /// Layers `layer..layer + g` over block `index` of `layer`, on equal runs of words at one place in each of its `2^g`
+-    /// blocks of `layer + g`, [`RUN`] words of each at a time.
+-    fn layers(&self, runs: &mut [&mut [F64]], layer: usize, index: usize) {
+-        let g = runs.len().ilog2() as usize;
+-        // Layer `layer + i` pairs the runs `2^(g - 1 - i)` apart, under one twiddle per `2^(g - i)` runs.
+-        let pairs: Vec<(usize, usize, F64)> = (0..g)
+-            .flat_map(|i| {
+-                let half = 1 << (g - 1 - i);
+-                (0..1usize << g)
+-                    .filter(move |j| j & half == 0)
+-                    .map(move |j| (j, half, self.twiddle(layer + i, index << i | j >> (g - i))))
+-            })
+-            .collect();
+-        let len = runs[0].len();
+-        for at in (0..len).step_by(RUN) {
+-            let at = at..(at + RUN).min(len);
+-            for &(j, half, t) in &pairs {
+-                let (lo, hi) = runs.split_at_mut(j + half);
+-                butterfly(&mut lo[j][at.clone()], &mut hi[0][at.clone()], t);
+-            }
++    /// Layers `layer..layer + g` over `data`, one at a time: whole blocks of `layer`, of `len` words each, the first of
++    /// them block `index`.
++    fn layers(&self, data: &mut [F64], len: usize, g: usize, layer: usize, index: usize) {
++        let mut i = 0;
++        while i < g {
++            self.layer(data, len >> (i + 1), layer + i, index << i);
++            i += 1;
+         }
+     }
+ 
+-    /// Layers `layer..` over block `index` of `layer`, depth first: three per pass while the block is larger than a
+-    /// task's [`CHUNK`], as each pass goes to memory, then the rest in cache, after which the block goes to `done`.
++    /// Layers `layer..` over block `index` of `layer`, one at a time, after which the block goes to `done` in runs of
++    /// rows: whole if it is at most a task's [`CHUNK`] or one row, else as its blocks three layers down (its rows, if
++    /// it has fewer layers), each cut again by the same rule.
+     fn transform_block<O>(
+         &self,
+         block: &mut [F64],
+@@ -246,29 +229,16 @@
+         done: &impl Fn(&[F64], &mut [O]),
+     ) {
+         let rows = block.len() / num_ntts;
+-        if block.len() <= CHUNK || rows == 1 {
+-            self.transform_in_cache(block, num_ntts, layer, index);
+-            return done(block, out);
++        self.layers(block, block.len(), rows.ilog2() as usize, layer, index);
++        let mut run = rows;
++        while run * num_ntts > CHUNK && run > 1 {
++            run >>= run.ilog2().min(3);
+         }
+-        let g = rows.ilog2().min(3) as usize;
+-        let sub = block.len() >> g;
+-        self.layers(&mut block.chunks_exact_mut(sub).collect::<Vec<_>>(), layer, index);
+-        for (j, (block, out)) in block
+-            .chunks_exact_mut(sub)
+-            .zip(out.chunks_exact_mut(rows >> g))
+-            .enumerate()
+-        {
+-            self.transform_block(block, out, num_ntts, layer + g, index << g | j, done);
+-        }
+-    }
+-
+-    /// Layers `layer..` over block `index` of `layer`, one at a time, depth first.
+-    fn transform_in_cache(&self, block: &mut [F64], num_ntts: usize, layer: usize, index: usize) {
+-        if block.len() > num_ntts {
+-            let (top, bot) = block.split_at_mut(block.len() / 2);
+-            butterfly(top, bot, self.twiddle(layer, index));
+-            self.transform_in_cache(top, num_ntts, layer + 1, 2 * index);
+-            self.transform_in_cache(bot, num_ntts, layer + 1, 2 * index + 1);
++        let mut j = 0;
++        while j < rows / run {
++            let rows = &block[j * run * num_ntts..(j + 1) * run * num_ntts];
++            sink(done, rows, &mut out[j * run..(j + 1) * run]);
++            j += 1;
+         }
+     }
+ 
+@@ -282,10 +252,8 @@
+         assert!(log_d == self.dim && log_inv_rate <= log_d);
+         let (msg, rest) = data.split_at_mut(data.len() >> log_inv_rate);
+         copy_cyclic(msg, 0, rest);
+-        let (coset, rows) = (msg.len(), msg.len() / num_ntts);
+-        for (b, block) in data.chunks_exact_mut(coset).enumerate() {
+-            self.transform_block(block, &mut vec![(); rows], num_ntts, log_inv_rate, b, &|_, _| {});
+-        }
++        let coset = msg.len();
++        self.layers(data, coset, log_d - log_inv_rate, log_inv_rate, 0);
+     }
+ 
+     /// The codeword of a row-major message held apart, `num_ntts` lanes a row, each block of its rows handed to `done`
+@@ -612,6 +580,314 @@
+             }
+             let ntt = AdditiveNttF64::standard(dim);
+             assert_eq!((ntt.rows, ntt.dim), (rows, dim), "dim={dim}");
++        }
++    }
++
++    /// The source's schedule, copied under other names, over the copied `zip_rows`: the two phases on the pool, the
++    /// multi-layer passes over runs of words, the depth-first passes.
++    impl AdditiveNttF64 {
++        /// Layers `start..log_d` over `data`, `2^log_d` rows of `num_ntts` words, handing `done` each block of finished
++        /// rows while it is still in cache, with the run of `out`, one element per row, at the same place.
++        fn scheduled_transform<O: Send>(
++            &self,
++            data: &mut [F64],
++            num_ntts: usize,
++            start: usize,
++            out: &mut [O],
++            done: impl Fn(&[F64], &mut [O]) + Sync,
++        ) {
++            let log_d = log2_strict_usize(data.len() / num_ntts);
++            // A table transforms exactly its own domain: a smaller one has other twiddles.
++            assert!(log_d == self.dim && start <= log_d);
++            assert_eq!(data.len(), out.len() * num_ntts, "one output per row");
++            // The first layer with as many blocks as the pool has tasks, `start` for a buffer too small to share out.
++            let tasks = 4 * parallel::num_threads();
++            let split = if data.len() < CHUNK {
++                start
++            } else {
++                (start..log_d).find(|&layer| 1 << layer >= tasks).unwrap_or(log_d)
++            };
++            self.scheduled_top_layers(data, num_ntts << (log_d - split), start, split);
++            let rows = 1 << (log_d - split);
++            let mut blocks: Vec<_> = data
++                .chunks_exact_mut(rows * num_ntts)
++                .zip(out.chunks_exact_mut(rows))
++                .collect();
++            parallel::chunks_mut(&mut blocks, 1, |b, block| {
++                let (block, out) = &mut block[0];
++                self.scheduled_transform_block(block, out, num_ntts, split, b, &done);
++            });
++        }
++
++        /// Layers `start..split` in one pass, the blocks of `split` being `slab` words.
++        ///
++        /// Those layers pair rows at one place in different blocks of `split` inside one block of `start`, so a task takes
++        /// the same run of words of each of those blocks and runs all the layers on it.
++        fn scheduled_top_layers(&self, data: &mut [F64], slab: usize, start: usize, split: usize) {
++            let g = split - start;
++            if g == 0 {
++                return;
++            }
++            let run = (CHUNK >> g).max(64);
++            let mut tasks = Vec::new();
++            for (b, block) in data.chunks_exact_mut(slab << g).enumerate() {
++                let mut slabs: Vec<_> = block.chunks_exact_mut(slab).map(|s| s.chunks_mut(run)).collect();
++                for _ in 0..slab.div_ceil(run) {
++                    let runs: Vec<&mut [F64]> = slabs.iter_mut().map(|s| s.next().expect("equal slabs")).collect();
++                    tasks.push((b, runs));
++                }
++            }
++            parallel::chunks_mut(&mut tasks, 1, |_, task| {
++                let (b, runs) = &mut task[0];
++                self.scheduled_layers(runs, start, *b);
++            });
++        }
++
++        /// Layers `layer..layer + g` over block `index` of `layer`, on equal runs of words at one place in each of its `2^g`
++        /// blocks of `layer + g`, `2^7` words of each at a time.
++        fn scheduled_layers(&self, runs: &mut [&mut [F64]], layer: usize, index: usize) {
++            let g = runs.len().ilog2() as usize;
++            // Layer `layer + i` pairs the runs `2^(g - 1 - i)` apart, under one twiddle per `2^(g - i)` runs.
++            let pairs: Vec<(usize, usize, F64)> = (0..g)
++                .flat_map(|i| {
++                    let half = 1 << (g - 1 - i);
++                    (0..1usize << g)
++                        .filter(move |j| j & half == 0)
++                        .map(move |j| (j, half, self.twiddle(layer + i, index << i | j >> (g - i))))
++                })
++                .collect();
++            let len = runs[0].len();
++            for at in (0..len).step_by(1 << 7) {
++                let at = at..(at + (1 << 7)).min(len);
++                for &(j, half, t) in &pairs {
++                    let (lo, hi) = runs.split_at_mut(j + half);
++                    zip_rows_by_iterators(&mut lo[j][at.clone()], &mut hi[0][at.clone()], t, forward, forward);
++                }
++            }
++        }
++
++        /// Layers `layer..` over block `index` of `layer`, depth first: three per pass while the block is larger than a
++        /// task's [`CHUNK`], as each pass goes to memory, then the rest in cache, after which the block goes to `done`.
++        fn scheduled_transform_block<O>(
++            &self,
++            block: &mut [F64],
++            out: &mut [O],
++            num_ntts: usize,
++            layer: usize,
++            index: usize,
++            done: &impl Fn(&[F64], &mut [O]),
++        ) {
++            let rows = block.len() / num_ntts;
++            if block.len() <= CHUNK || rows == 1 {
++                self.scheduled_transform_in_cache(block, num_ntts, layer, index);
++                return done(block, out);
++            }
++            let g = rows.ilog2().min(3) as usize;
++            let sub = block.len() >> g;
++            self.scheduled_layers(&mut block.chunks_exact_mut(sub).collect::<Vec<_>>(), layer, index);
++            for (j, (block, out)) in block
++                .chunks_exact_mut(sub)
++                .zip(out.chunks_exact_mut(rows >> g))
++                .enumerate()
++            {
++                self.scheduled_transform_block(block, out, num_ntts, layer + g, index << g | j, done);
++            }
+         }
++
++        /// Layers `layer..` over block `index` of `layer`, one at a time, depth first.
++        fn scheduled_transform_in_cache(&self, block: &mut [F64], num_ntts: usize, layer: usize, index: usize) {
++            if block.len() > num_ntts {
++                let (top, bot) = block.split_at_mut(block.len() / 2);
++                zip_rows_by_iterators(top, bot, self.twiddle(layer, index), forward, forward);
++                self.scheduled_transform_in_cache(top, num_ntts, layer + 1, 2 * index);
++                self.scheduled_transform_in_cache(bot, num_ntts, layer + 1, 2 * index + 1);
++            }
++        }
++
++        /// The source's in-place encode, copied, over the copied schedule.
++        fn scheduled_encode_interleaved_in_place(&self, data: &mut [F64], num_ntts: usize, log_inv_rate: usize) {
++            assert_eq!(data.len() % num_ntts, 0, "whole rows");
++            let log_d = log2_strict_usize(data.len() / num_ntts);
++            assert!(log_d == self.dim && log_inv_rate <= log_d);
++            let (msg, rest) = data.split_at_mut(data.len() >> log_inv_rate);
++            copy_cyclic(msg, 0, rest);
++            let (coset, rows) = (msg.len(), msg.len() / num_ntts);
++            for (b, block) in data.chunks_exact_mut(coset).enumerate() {
++                self.scheduled_transform_block(block, &mut vec![(); rows], num_ntts, log_inv_rate, b, &|_, _| {});
++            }
++        }
+     }
++
++    /// What a row's output records: the rows of the call that handed the row to the sink, and the row.
++    type Seen = (usize, Vec<F64>);
++
++    /// A sink that writes each row's output.
++    fn record(num_ntts: usize) -> impl Fn(&[F64], &mut [Seen]) + Sync {
++        move |rows, out| {
++            let run = out.len();
++            for (row, o) in rows.chunks_exact(num_ntts).zip(out) {
++                *o = (run, row.to_vec());
++            }
++        }
++    }
++
++    /// `layers`, one layer at a time over a block, against the source's pass over runs of words: no layer to four, on
++    /// runs shorter and longer than the pass takes at a time, at several blocks of several layers.
++    #[test]
++    fn layers_by_index_match_the_runs() {
++        let mut rng = StdRng::seed_from_u64(0x1A7E);
++        let ntt = AdditiveNttF64::standard(12);
++        for g in 0..=4 {
++            for sub in [1usize, 5, 64, 128, 300] {
++                for (layer, index) in [(0usize, 0usize), (2, 3), (5, 17), (8, 255)] {
++                    let block = random(&mut rng, sub << g);
++                    let mut want = block.clone();
++                    ntt.scheduled_layers(&mut want.chunks_exact_mut(sub).collect::<Vec<_>>(), layer, index);
++                    let mut got = block;
++                    ntt.layers(&mut got, sub << g, g, layer, index);
++                    assert_eq!(got, want, "g={g}, sub={sub}, layer={layer}, index={index}");
++                }
++            }
++        }
++    }
++
++    /// `top_layers`, one layer at a time over the buffer, against the source's tasks: no layer, one block and
++    /// several, slabs of one run and of several.
++    #[test]
++    fn top_layers_by_index_match_the_tasks() {
++        let mut rng = StdRng::seed_from_u64(0x70B);
++        let ntt = AdditiveNttF64::standard(9);
++        for (slab, start, split) in [
++            (3usize, 0usize, 0usize),
++            (7, 2, 2),
++            (5, 0, 3),
++            (64, 1, 4),
++            (300, 2, 5),
++            (1 << 12, 0, 2),
++            (5000, 1, 3),
++            (1, 3, 8),
++        ] {
++            let data = random(&mut rng, slab << split);
++            let mut want = data.clone();
++            ntt.scheduled_top_layers(&mut want, slab, start, split);
++            let mut got = data;
++            ntt.top_layers(&mut got, slab, start, split);
++            assert_eq!(got, want, "slab={slab}, start={start}, split={split}");
++        }
++    }
++
++    /// `transform_block`, its layers one at a time and then its sink, against the source's depth-first passes: the
++    /// block and every call of the sink, in order. Blocks of one row and of many, at most a `CHUNK` and larger, cut
++    /// once and twice, by three layers and by fewer.
++    #[test]
++    fn transform_block_by_index_matches_the_depth_first_passes() {
++        let mut rng = StdRng::seed_from_u64(0xB10C);
++        let ntt = AdditiveNttF64::standard(16);
++        for (log_rows, num_ntts) in [
++            (0usize, 5usize),
++            (3, 7),
++            (10, 16),
++            (11, 16),
++            (14, 3),
++            (0, CHUNK + 3),
++            (1, CHUNK),
++            (2, CHUNK - 1),
++            (2, CHUNK + 1),
++            (4, CHUNK / 2),
++            (5, CHUNK / 2 + 1),
++            (7, CHUNK / 16 + 1),
++        ] {
++            for (layer, index) in [(0usize, 0usize), (2, 3)] {
++                let block = random(&mut rng, num_ntts << log_rows);
++                let mut runs = Vec::new();
++                for scheduled in [true, false] {
++                    let (mut block, mut out) = (block.clone(), vec![0; 1 << log_rows]);
++                    let calls = std::sync::Mutex::new(Vec::new());
++                    let done = |rows: &[F64], out: &mut [usize]| {
++                        calls.lock().unwrap().push(rows.to_vec());
++                        let run = out.len();
++                        out.fill(run);
++                    };
++                    if scheduled {
++                        ntt.scheduled_transform_block(&mut block, &mut out, num_ntts, layer, index, &done);
++                    } else {
++                        ntt.transform_block(&mut block, &mut out, num_ntts, layer, index, &done);
++                    }
++                    runs.push((block, out, calls.into_inner().unwrap()));
++                }
++                assert!(
++                    runs[0] == runs[1],
++                    "log_rows={log_rows}, num_ntts={num_ntts}, layer={layer}, index={index}: sink called with {:?} rows, the source's with {:?}",
++                    runs[1].2.iter().map(|rows| rows.len() / num_ntts).collect::<Vec<_>>(),
++                    runs[0].2.iter().map(|rows| rows.len() / num_ntts).collect::<Vec<_>>()
++                );
++            }
++        }
++    }
++
++    /// `transform` against the source's two phases on the pool: the buffer, and for every row the row its sink was
++    /// handed and the rows of that call. Buffers under a `CHUNK`, of one and over, from the first layer, a middle one
++    /// and the last, with fewer layers than the pool's split and with more.
++    #[test]
++    fn transform_by_index_matches_the_two_phases() {
++        let mut rng = StdRng::seed_from_u64(0x7A5C);
++        for (log_d, lanes, start) in [
++            (0usize, 1usize, 0usize),
++            (1, 1, 0),
++            (3, 2, 3),
++            (7, 3, 0),
++            (8, 40, 1),
++            (12, 8, 2),
++            (14, 5, 1),
++            (16, 2, 4),
++            (16, 2, 9),
++            (14, 1, 0),
++            (10, CHUNK >> 10, 0),
++            (2, CHUNK / 2, 0),
++            (3, CHUNK, 1),
++            (11, 37, 11),
++            (13, 40, 4),
++            (18, 24, 1),
++        ] {
++            let ntt = AdditiveNttF64::standard(log_d);
++            let data = random(&mut rng, lanes << log_d);
++            let (mut want, mut want_out) = (data.clone(), vec![(0, Vec::new()); 1 << log_d]);
++            ntt.scheduled_transform(&mut want, lanes, start, &mut want_out, record(lanes));
++            let (mut got, mut got_out) = (data, vec![(0, Vec::new()); 1 << log_d]);
++            ntt.transform(&mut got, lanes, start, &mut got_out, record(lanes));
++            assert!(got == want, "the buffer, log_d={log_d}, lanes={lanes}, start={start}");
++            assert!(
++                got_out == want_out,
++                "its sink, log_d={log_d}, lanes={lanes}, start={start}"
++            );
++        }
++    }
++
++    /// The in-place encode, its layers one at a time over the buffer, against the source's blocks: every rate from
++    /// none to one row a coset, buffers under a `CHUNK` and over.
++    #[test]
++    fn encode_in_place_by_index_matches_the_blocks() {
++        let mut rng = StdRng::seed_from_u64(0x1B9);
++        for (log_d, lanes, rate) in [
++            (0usize, 3usize, 0usize),
++            (1, 1, 0),
++            (3, 1, 1),
++            (4, 2, 4),
++            (7, 3, 0),
++            (12, 8, 2),
++            (14, 5, 1),
++            (15, 3, 0),
++            (16, 2, 4),
++            (3, CHUNK, 1),
++        ] {
++            let ntt = AdditiveNttF64::standard(log_d);
++            let mut data = random(&mut rng, lanes << log_d);
++            data[(lanes << log_d) >> rate..].fill(F64::ZERO);
++            let mut want = data.clone();
++            ntt.scheduled_encode_interleaved_in_place(&mut want, lanes, rate);
++            let mut got = data;
++            ntt.encode_interleaved_in_place(&mut got, lanes, rate);
++            assert!(got == want, "log_d={log_d}, lanes={lanes}, rate={rate}");
++        }
++    }
+ }

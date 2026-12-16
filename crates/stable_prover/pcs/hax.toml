@@ -13,12 +13,14 @@ opaque = [
   # A closure that takes a `&mut` argument (a pool task's chunk, an encode's `done(rows, out)`):
   # Aeneas returns the argument written back, which the hax Lean library's `Fn` has no place for.
   "crate::merkle::_::from_leaves",  # Lean: type mismatch
-  "crate::ntt::_::encode_interleaved_in_place",  # Lean: type mismatch
   "crate::ntt::_::encode_rows",  # Lean: type mismatch
   "crate::ntt::written",  # Lean: expected a product type, got
   "crate::whir::commit",  # Lean: type mismatch
   "crate::whir::commit_ext",  # Lean: type mismatch
   "crate::whir_induce::tensor",  # Lean: type mismatch
+  # The call of such a closure, for the same reason: the NTT's one call of its caller's `done`,
+  # which patches/pre/05 puts in a function of its own.
+  "crate::ntt::sink",  # Lean: expected a product type, got
   # The same closures, around loops over borrowed tables that Aeneas cannot join or end.
   "crate::ntt::_::encode_lane_major",  # Aeneas: there should be no bottoms in the value
   "crate::stack_open::basis::_::lift",  # Aeneas: can't end abstraction 19 as it is set as non-endable
@@ -29,12 +31,8 @@ opaque = [
   # The level loop: a `return` inside it, and a pool task that writes the weight's chunks.
   "crate::whir::open",  # Aeneas: unreachable
 
-  # Mutable iterators (`iter_mut`, `chunks_exact_mut`, a `Vec<&mut [F64]>`): the
-  # hax Lean library has no `Iterator for IterMut`, and Aeneas no nested mutable borrows.
-  "crate::ntt::_::layers",  # Aeneas: internal error, please file an issue
-  "crate::ntt::_::top_layers",  # Aeneas: can't end abstraction 16 as it is set as non-endable
-  "crate::ntt::_::transform",  # Aeneas: internal error: please file an issue
-  "crate::ntt::_::transform_block",  # Aeneas: unreachable
+  # Mutable iterators (`iter_mut`, `chunks_exact_mut`): the hax Lean library has no
+  # `Iterator for IterMut`.
   "crate::merkle::_::hash",  # Aeneas: unreachable
   "crate::stack_open::basis::_::end_run",  # Aeneas: unimplemented
 
