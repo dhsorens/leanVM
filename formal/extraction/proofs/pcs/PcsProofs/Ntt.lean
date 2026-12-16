@@ -17,21 +17,22 @@ point is specified by what it returns, lane by lane.
 * `twiddle layer block` is the statement's twiddle of the block `block` at the stage
   `dim - layer - 1`.
 * `butterfly` is a stage's map on a pair of runs: `(u, v) ↦ (u + t·v, u + t·v + v)`.
-* `encode_rows`, the codeword of a row-major message: lane `l` of row `p` is entry `p` of the
+* `transform_whole` runs the layers from `start` on over a whole buffer, one at a time.
+* `rows_codeword`, the codeword of a row-major message: lane `l` of row `p` is entry `p` of the
   transform of the message's lane `l`.
-* `encode_lane_major`, the codeword of a lane-major message: lane `t` of row `p` is entry `p`
+* `lane_major_codeword`, the codeword of a lane-major message: lane `t` of row `p` is entry `p`
   of the transform of the message's block `n_lanes - 1 - t`.
 
-The encodes hand each finished block of rows to a closure with the run of an output slice at the
-same place, through `ntt.sink`, which the extraction leaves opaque. The theorems are about the
-codeword they return, for any closure whose `sink` returns (`hsink`). The split of the layers
-between the pool's tasks follows `num_threads`, and the codeword is the same for every count the
-pool reports whose fourfold fits a `usize` (`hthreads`). `hfit` asks that the codeword's bytes fit
-a `usize`, as any buffer of the Rust does.
+The codewords are built on the pool from items of 4096 words and flattened, so `hfit` asks that
+the codeword's bytes fit a `usize`, as any buffer of the Rust does. `encode_rows` and
+`encode_lane_major`, which hand the rows to a sink while they transform, have no theorem here:
+`Ntt/Transform.lean` proves their `transform` for every thread count the pool reports
+(`transform_holds`).
 
 The proofs are in `PcsProofs/Ntt/`: `Stage` (the statement's stages, point by point), `Lib`
 (slices, loops, scalars), `Table` (`standard` and `twiddle`), `Butterfly`, `Layers` (`layer` and
-`layers` on whole blocks), `Transform` (the blocks of the split), `Written` (the buffer).
+`layers` on whole blocks), `Transform` (`transform_whole`, and the blocks of the split),
+`Written` (the buffer).
 -/
 
 open CoreModels Aeneas
@@ -105,19 +106,25 @@ theorem row_mod (κ num q l : ℕ) (hl : l < num) :
       _ = _ := by ring
   rw [hq, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hlt]
 
-/-- **`encode_rows` returns the codeword of a row-major message**: for `2^κ` rows of `num_ntts`
+/-- **`transform_whole` runs the layers `start..dim` over a whole buffer** of `2^dim` rows of
+`num_ntts` lanes: where lane `l` of the row `q` held `f l q` (`Holds`), it holds the stages
+`dim - start - 1, …, 0` of `f l` at `q` (`stagesDown`, the statement's `nttStage` point by
+point). -/
+theorem transform_whole_spec (n : ntt.AdditiveNttF64) (hn : NttIs n) (data : Slice F64)
+    (num_ntts start : Std.Usize) (top : ℕ) (f : ℕ → ℕ → K) (htop : n.dim.val = start.val + top)
+    (hlanes : 0 < num_ntts.val) (h : Holds num_ntts.val 0 (2 ^ n.dim.val) data.val f) :
+    ∃ data', ntt.AdditiveNttF64.transform_whole n data num_ntts start = ok data' ∧
+      Holds num_ntts.val 0 (2 ^ n.dim.val) data'.val (fun l ↦ stagesDown top top (f l)) :=
+  transform_whole_holds n hn data num_ntts start top f htop hlanes h
+
+/-- **`rows_codeword` is the codeword of a row-major message**: for `2^κ` rows of `num_ntts`
 lanes at the rate exponent `R`, lane `l` of row `p` is entry `p` of the statement's transform of
 the message's lane `l`. -/
-theorem encode_rows_spec {O T1 : Type}
-    (inst : core.ops.function.Fn T1 ((Slice F64) × (Slice O)) Unit) (n : ntt.AdditiveNttF64)
-    (hn : NttIs n) (message : Slice F64) (num_ntts log_inv_rate : Std.Usize) (out : Slice O)
-    (done : T1) (κ : Nat) (hdim : n.dim.val = κ + log_inv_rate.val) (hlanes : 0 < num_ntts.val)
-    (hmsg : message.length = 2 ^ κ * num_ntts.val) (hout : out.length = 2 ^ n.dim.val)
-    (hfit : 8 * (2 ^ n.dim.val * num_ntts.val) ≤ Usize.max)
-    (hsink : ∀ rows run, ∃ run', ntt.sink inst done rows run = ok run')
-    (hthreads : ∃ t, stable_parallel.num_threads = ok t ∧ 4 * t.val ≤ Usize.max) :
-    ∃ codeword out', ntt.AdditiveNttF64.encode_rows inst n message num_ntts log_inv_rate out done =
-        ok (codeword, out') ∧
+theorem rows_codeword_spec (n : ntt.AdditiveNttF64) (hn : NttIs n) (message : Slice F64)
+    (num_ntts log_inv_rate : Std.Usize) (κ : Nat) (hdim : n.dim.val = κ + log_inv_rate.val)
+    (hlanes : 0 < num_ntts.val) (hmsg : message.length = 2 ^ κ * num_ntts.val)
+    (hfit : 8 * (2 ^ n.dim.val * num_ntts.val) ≤ Usize.max) :
+    ∃ codeword, ntt.AdditiveNttF64.rows_codeword n message num_ntts log_inv_rate = ok codeword ∧
       codeword.length = 2 ^ n.dim.val * num_ntts.val ∧
       ∀ p l, p < 2 ^ n.dim.val → l < num_ntts.val →
         (tableK codeword.val).getD (p * num_ntts.val + l) 0 =
@@ -138,11 +145,12 @@ theorem encode_rows_spec {O T1 : Type}
     show message.val.length * _ ≤ _; rw [hmsg', hlen]; omega) (by omega)
   have hi1v' : i1.val = 2 ^ n.dim.val * num_ntts.val := by
     rw [hi1v]; show message.val.length * _ = _; rw [hmsg', hlen]
-  obtain ⟨data, hdata, hdl, hdk⟩ := cyclic_fill inst message i1
+  obtain ⟨data, hdata, hdl, hdk⟩ := cyclic_fill
+    ntt.AdditiveNttF64.rows_codeword.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096
+    (fun _ _ ↦ rfl) message i1
     (by rw [hmsg']; exact Nat.mul_pos hpos hlanes) (by omega)
-  obtain ⟨⟨s1, out1⟩, htr, -, hH⟩ := transform_holds inst n hn data num_ntts log_inv_rate out
-    done κ (fun l q ↦ kAt message.val (q % 2 ^ κ * num_ntts.val + l)) hsink hthreads
-    (by omega) hlanes hout ⟨by rw [hdl, hi1v'], fun q l hq hl ↦ by
+  obtain ⟨s1, htr, hH⟩ := transform_whole_holds n hn data num_ntts log_inv_rate κ
+    (fun l q ↦ kAt message.val (q % 2 ^ κ * num_ntts.val + l)) (by omega) hlanes ⟨by rw [hdl, hi1v'], fun q l hq hl ↦ by
       have hw : q * num_ntts.val + l < i1.val := by
         have := Nat.mul_le_mul_right num_ntts.val (show q + 1 ≤ 2 ^ n.dim.val from hq)
         rw [Nat.add_mul, Nat.one_mul] at this
@@ -150,9 +158,8 @@ theorem encode_rows_spec {O T1 : Type}
       show kAt data.val (q * num_ntts.val + l) =
         kAt message.val ((0 + q) % 2 ^ κ * num_ntts.val + l)
       rw [Nat.zero_add, kAt_def, kAt_def, hdk _ hw, hmsg', row_mod κ _ q l hl]⟩
-  dsimp only at hH
-  refine ⟨s1, out1, ?_, hH.1, fun p l hp hl ↦ ?_⟩
-  · unfold ntt.AdditiveNttF64.encode_rows
+  refine ⟨s1, ?_, hH.1, fun p l hp hl ↦ ?_⟩
+  · unfold ntt.AdditiveNttF64.rows_codeword
     rsteps [VerifierProofs.Library.slice_len message, hi1, hdata,
       VerifierProofs.Bus.vec_deref_mut data, htr]
     rfl
@@ -164,19 +171,15 @@ theorem encode_rows_spec {O T1 : Type}
     rw [getD_ofFn _ _ (Nat.mod_lt q hpos)]
     rfl
 
-/-- **`encode_lane_major` returns the codeword of a lane-major message**: for `n_lanes` blocks
+/-- **`lane_major_codeword` is the codeword of a lane-major message**: for `n_lanes` blocks
 of `2^κ` words at the rate exponent `R`, lane `t` of row `p` is entry `p` of the statement's
 transform of the block `n_lanes - 1 - t`. -/
-theorem encode_lane_major_spec {O T1 : Type}
-    (inst : core.ops.function.Fn T1 ((Slice F64) × (Slice O)) Unit) (n : ntt.AdditiveNttF64)
-    (hn : NttIs n) (message : Slice F64) (n_lanes log_inv_rate : Std.Usize) (out : Slice O)
-    (done : T1) (κ : Nat) (hdim : n.dim.val = κ + log_inv_rate.val) (hlanes : 0 < n_lanes.val)
-    (hmsg : message.length = n_lanes.val * 2 ^ κ) (hout : out.length = 2 ^ n.dim.val)
-    (hfit : 8 * (2 ^ n.dim.val * n_lanes.val) ≤ Usize.max)
-    (hsink : ∀ rows run, ∃ run', ntt.sink inst done rows run = ok run')
-    (hthreads : ∃ t, stable_parallel.num_threads = ok t ∧ 4 * t.val ≤ Usize.max) :
-    ∃ codeword out', ntt.AdditiveNttF64.encode_lane_major inst n message n_lanes log_inv_rate out
-        done = ok (codeword, out') ∧
+theorem lane_major_codeword_spec (n : ntt.AdditiveNttF64) (hn : NttIs n) (message : Slice F64)
+    (n_lanes log_inv_rate : Std.Usize) (κ : Nat) (hdim : n.dim.val = κ + log_inv_rate.val)
+    (hlanes : 0 < n_lanes.val) (hmsg : message.length = n_lanes.val * 2 ^ κ)
+    (hfit : 8 * (2 ^ n.dim.val * n_lanes.val) ≤ Usize.max) :
+    ∃ codeword, ntt.AdditiveNttF64.lane_major_codeword n message n_lanes log_inv_rate =
+        ok codeword ∧
       codeword.length = 2 ^ n.dim.val * n_lanes.val ∧
       ∀ p t, p < 2 ^ n.dim.val → t < n_lanes.val →
         (tableK codeword.val).getD (p * n_lanes.val + t) 0 =
@@ -209,11 +212,12 @@ theorem encode_lane_major_spec {O T1 : Type}
   obtain ⟨i2, hi2, hi2v⟩ := usize_shl (Slice.len message) log_inv_rate (by
     rw [hml, hlen]; omega) (by omega)
   have hi2v' : i2.val = 2 ^ n.dim.val * n_lanes.val := by rw [hi2v, hml, hlen]
-  obtain ⟨data, hdata, hdl, hdk⟩ := lane_fill inst message n_lanes rows i2 κ hrowsv' hlanes
+  obtain ⟨data, hdata, hdl, hdk⟩ := lane_fill
+    ntt.AdditiveNttF64.lane_major_codeword.closure.Insts.CoreOpsFunctionFnTupleUsizeArrayF644096
+    (fun _ _ _ _ ↦ rfl) message n_lanes rows i2 κ hrowsv' hlanes
     (by rw [hmsg', hrowsv']) (by omega)
-  obtain ⟨⟨s1, out1⟩, htr, -, hH⟩ := transform_holds inst n hn data n_lanes log_inv_rate out
-    done κ (fun t q ↦ kAt message.val (q % 2 ^ κ + 2 ^ κ * (n_lanes.val - 1 - t))) hsink hthreads
-    (by omega) hlanes hout ⟨by rw [hdl, hi2v'], fun q t hq ht ↦ by
+  obtain ⟨s1, htr, hH⟩ := transform_whole_holds n hn data n_lanes log_inv_rate κ
+    (fun t q ↦ kAt message.val (q % 2 ^ κ + 2 ^ κ * (n_lanes.val - 1 - t))) (by omega) hlanes ⟨by rw [hdl, hi2v'], fun q t hq ht ↦ by
       have hw : q * n_lanes.val + t < i2.val := by
         have := Nat.mul_le_mul_right n_lanes.val (show q + 1 ≤ 2 ^ n.dim.val from hq)
         rw [Nat.add_mul, Nat.one_mul] at this
@@ -225,9 +229,8 @@ theorem encode_lane_major_spec {O T1 : Type}
         Nat.add_mul_div_right _ _ hlanes, Nat.mod_eq_of_lt ht, Nat.div_eq_of_lt ht, Nat.zero_add,
         hrowsv', Nat.add_comm ((n_lanes.val - 1 - t) * 2 ^ κ),
         Nat.mul_comm (n_lanes.val - 1 - t)]⟩
-  dsimp only at hH
-  refine ⟨s1, out1, ?_, hH.1, fun p t hp ht ↦ ?_⟩
-  · unfold ntt.AdditiveNttF64.encode_lane_major
+  refine ⟨s1, ?_, hH.1, fun p t hp ht ↦ ?_⟩
+  · unfold ntt.AdditiveNttF64.lane_major_codeword
     rsteps [VerifierProofs.Library.slice_len message, hrows, hi1, hm1, hpow, hm2, hi2, hdata,
       VerifierProofs.Bus.vec_deref_mut data, htr]
     rfl

@@ -6,6 +6,7 @@ import PcsProofs.Ntt.Layers
 `transform_block` runs every layer of a block of the split and hands its rows to the sink in
 runs, and `transform` runs the layers the blocks share, then each block. The split between the
 two phases follows the pool's thread count; the result is the same stages for every count.
+`transform_whole` runs the same layers one at a time over the whole buffer, with no sink.
 -/
 
 open CoreModels Aeneas
@@ -485,5 +486,41 @@ theorem transform_holds {O T1 : Type}
     rw [ite_eq_right hic]
     simp only [loop2_eq]
     exact hr
+
+/-! ## `transform_whole` -/
+
+/-- **`transform_whole`** runs the layers `start..dim` over the whole buffer of `2^dim` rows: the
+stages below `2^(dim - start)` of what the buffer holds. -/
+theorem transform_whole_holds (n : ntt.AdditiveNttF64) (hn : NttIs n) (data : Slice F64)
+    (num start : Std.Usize) (top : ℕ) (f : ℕ → ℕ → K) (htop : n.dim.val = start.val + top)
+    (hnum : 0 < num.val) (h : Holds num.val 0 (2 ^ n.dim.val) data.val f) :
+    ∃ data', ntt.AdditiveNttF64.transform_whole n data num start = ok data' ∧
+      Holds num.val 0 (2 ^ n.dim.val) data'.val (fun l ↦ stagesDown top top (f l)) := by
+  have hdl := data.property
+  have hlen : (Slice.len data).val = 2 ^ n.dim.val * num.val := h.1
+  have hmax : 2 ^ n.dim.val * num.val ≤ Usize.max := by rw [← h.1]; exact hdl
+  have hfit : 2 ^ n.dim.val ≤ Usize.max := Nat.le_trans (Nat.le_mul_of_pos_right _ hnum) hmax
+  have hbits := pow_fit _ hfit
+  obtain ⟨i1, hi1, hi1v⟩ := VerifierProofs.KeccakGkr.usize_div (Slice.len data) num hnum
+  have hi1v' : i1.val = 2 ^ n.dim.val := by rw [hi1v, hlen, Nat.mul_div_cancel _ hnum]
+  obtain ⟨log_d, hlog, hlogv⟩ := log2_strict_pow i1 n.dim.val hi1v'
+  obtain rfl : log_d = n.dim := by scalar_tac
+  have hm1 := massert_true (n.dim = n.dim) rfl
+  have hm2 := massert_true (start ≤ n.dim) (by scalar_tac)
+  obtain ⟨i2, hi2, hi2v⟩ := usize_shr (Slice.len data) start (by omega)
+  have e1 : 2 ^ start.val * 2 ^ top = 2 ^ n.dim.val := by rw [← Nat.pow_add, htop]
+  have hi2v' : i2.val = num.val * 2 ^ top := by
+    have e2 : 2 ^ n.dim.val * num.val = num.val * 2 ^ top * 2 ^ start.val := by rw [← e1]; ring
+    rw [hi2v, hlen, e2, Nat.mul_div_cancel _ (Nat.two_pow_pos _)]
+  obtain ⟨i3, hi3, hi3v⟩ := VerifierProofs.Field.usize_sub n.dim start (by omega)
+  have e0 : (0#usize : Std.Usize).val * 2 ^ top = 0 := Nat.zero_mul _
+  obtain ⟨data', hd, hdv⟩ := layers_holds n hn data i2 i3 start 0#usize num.val top
+    (2 ^ start.val) f htop (by omega) hi2v' hnum (Nat.two_pow_pos _) hfit
+    (by show 0 + _ ≤ _; omega) (by rw [e0, e1]; exact h)
+  rw [e0, e1, show i3.val = top by omega] at hdv
+  refine ⟨data', ?_, hdv⟩
+  unfold ntt.AdditiveNttF64.transform_whole
+  rsteps [VerifierProofs.Library.slice_len data, hi1, hlog, hm1, hm2, hi2, hi3]
+  exact hd
 
 end PcsProofs.Ntt
