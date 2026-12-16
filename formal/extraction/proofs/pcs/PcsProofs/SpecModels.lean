@@ -8,12 +8,12 @@ import PcsProofs.GrindSpec
 shows that they can hold together: a specification that asked too much would prove everything.
 This file shows they cannot contradict each other.
 
-Each axiom has a predicate here over the type of its item, the axiom's statement with the item
+Each specification has a predicate here over the type of its item, its statement with the item
 made a variable (`MapCollectSpec`, `MapReduceSpec`, `FilledSpec`, `NumThreadsSpec`,
-`GrindZeroSpec`, `GrindLeastSpec`). A theorem `..._of_axiom` gives the predicate at the opaque
-item by the axiom itself, with no rewriting: the predicate at the item and the axiom's statement
-are one proposition up to unfolding, so a change to an axiom that its predicate does not follow
-stops this file from building.
+`GrindZeroSpec`, `GrindLeastSpec`). A theorem `..._at_item` gives the predicate at the opaque
+item by the specification itself, with no rewriting: the predicate at the item and the
+specification's statement are one proposition up to unfolding, so a change to a specification
+that its predicate does not follow stops this file from building.
 
 Each item then has a sequential model, a Lean definition of the item's type that uses no opaque
 item: the list of the tasks' results in order, their fold from the identity, a list of copies, a
@@ -64,7 +64,8 @@ def MapReduceSpec
 
 /-- `Pool.filled_spec`'s statement of an item `fl` of `stable_parallel.filled`'s type. -/
 def FilledSpec
-    (fl : ∀ {T : Type}, core.marker.Copy T → Std.Usize → T → RustM (alloc.vec.Vec T)) : Prop :=
+    (fl : ∀ {T : Type}, core.marker.Copy T → Std.Usize → T → RustM (alloc.vec.Vec T)) :
+    Prop :=
   ∀ {T : Type} (inst : core.marker.Copy T) (n : Std.Usize) (x : T),
     ∃ v, fl inst n x = ok v ∧ v.val = List.replicate n.val x
 
@@ -93,27 +94,27 @@ def GrindLeastSpec
       let (c, fs2) ← FiatShamirState.duplex sc fs1
       ok (some n, { fs2 with ground := some c }))
 
-/-! ## Each axiom is its predicate at the opaque item
+/-! ## Each specification is its predicate at the opaque item
 
-Each proof is the axiom with every argument left as it is (`@`), so the elaborator fills nothing
-in: the kernel takes the axiom's statement for the predicate at the item. -/
+Each proof is the specification with every argument left as it is (`@`), so the elaborator fills
+nothing in: the kernel takes the specification's statement for the predicate at the item. -/
 
-theorem mapCollectSpec_of_axiom : MapCollectSpec stable_parallel.map_collect :=
+theorem mapCollectSpec_at_item : MapCollectSpec stable_parallel.map_collect :=
   @Pool.map_collect_spec
 
-theorem mapReduceSpec_of_axiom : MapReduceSpec stable_parallel.map_reduce :=
+theorem mapReduceSpec_at_item : MapReduceSpec stable_parallel.map_reduce :=
   @Pool.map_reduce_spec
 
-theorem filledSpec_of_axiom : FilledSpec stable_parallel.filled :=
+theorem filledSpec_at_item : FilledSpec stable_parallel.filled :=
   @Pool.filled_spec
 
-theorem numThreadsSpec_of_axiom : NumThreadsSpec stable_parallel.num_threads :=
+theorem numThreadsSpec_at_item : NumThreadsSpec stable_parallel.num_threads :=
   @Pool.num_threads_spec
 
-theorem grindZeroSpec_of_axiom : GrindZeroSpec FiatShamirState.grind :=
+theorem grindZeroSpec_at_item : GrindZeroSpec FiatShamirState.grind :=
   @Grind.grind_zero
 
-theorem grindLeastSpec_of_axiom : GrindLeastSpec FiatShamirState.grind :=
+theorem grindLeastSpec_at_item : GrindLeastSpec FiatShamirState.grind :=
   @Grind.grind_least
 
 /-! ## The sequential models -/
@@ -268,7 +269,8 @@ theorem seqGrind_least : GrindLeastSpec seqGrind := by
 /-! ## Together -/
 
 /-- **The trusted specifications have a model**: one assignment of sequential models to the pool's
-entry points and the grind satisfies every axiom of `PoolSpec.lean` and `GrindSpec.lean`. -/
+entry points and the grind satisfies every specification of `PoolSpec.lean` and
+`GrindSpec.lean`. -/
 theorem specs_satisfiable :
     ∃ (mc : ∀ {T F : Type}, core.ops.function.Fn F Std.Usize T → Std.Usize → F →
         RustM (alloc.vec.Vec T))
