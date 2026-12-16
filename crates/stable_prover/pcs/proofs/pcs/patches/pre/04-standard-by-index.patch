@@ -1,0 +1,57 @@
+Gap: `(0..dim).map(|j| F64(1 << j)).collect()`, then `while let Some((&first, rest)) = s.split_first()` around `rows.extend(rest.iter().map(..))` and `s` reassigned from a borrow of itself, in `AdditiveNttF64::standard` - Aeneas reports an internal error
+The basis is pushed in a loop over `j`. Each round reads the row's first value, `s[0]`, and walks the others by index: `s[k] * inv` goes onto the table and `s[k] * (s[k] + first)` onto a fresh vector, which becomes `s`. The rounds end when `s` is empty, where `split_first` gives `None`. The values and their order are the chains'.
+Tests: standard_by_index_matches_the_iterators, against the construction copied from the source: the table of every dimension from 0 to 63. twiddles_match_the_subspace_polynomials checks the table against the polynomials' definition.
+mutation: a row left unnormalized (`s[k]` pushed) -> both fail; `+ inv` for `+ first` in the next row -> both fail; the basis with a low bit set (`(1 << j) | 1`) -> both fail; a row's last value left out (`k + 1 < s.len()`) -> both fail; the basis scaled (`2 << j`) -> NOT caught, by any test: the table is the same, as the normalized polynomials of a scaled basis take on it the values they took, so this break changes nothing `standard` returns.
+
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -117,11 +117,23 @@
+         // `s_0(v) = v` and `s_(i+1)(v) = s_i(v) (s_i(v) + s_i(x^i))`; row `i` is scaled so that `s_i(x^i) = 1`, which
+         // it leaves out.
+         let mut rows = Vec::with_capacity(dim * (dim + 1) / 2);
+-        let mut s: Vec<F64> = (0..dim).map(|j| F64(1 << j)).collect();
+-        while let Some((&first, rest)) = s.split_first() {
++        let mut s = Vec::with_capacity(dim);
++        let mut j = 0;
++        while j < dim {
++            s.push(F64(1 << j));
++            j += 1;
++        }
++        while !s.is_empty() {
++            let first = s[0];
+             let inv = first.inv();
+-            rows.extend(rest.iter().map(|&v| v * inv));
+-            s = rest.iter().map(|&v| v * (v + first)).collect();
++            let mut next = Vec::with_capacity(s.len() - 1);
++            let mut k = 1;
++            while k < s.len() {
++                rows.push(s[k] * inv);
++                next.push(s[k] * (s[k] + first));
++                k += 1;
++            }
++            s = next;
+         }
+         Self { rows, dim }
+     }
+@@ -586,4 +598,20 @@
+             assert_eq!(got, want, "log_d={log_d}, lanes={lanes}");
+         }
+     }
++
++    /// `standard` by index against the iterators it replaces, copied here: the table of every dimension.
++    #[test]
++    fn standard_by_index_matches_the_iterators() {
++        for dim in 0..=63 {
++            let mut rows = Vec::with_capacity(dim * (dim + 1) / 2);
++            let mut s: Vec<F64> = (0..dim).map(|j| F64(1 << j)).collect();
++            while let Some((&first, rest)) = s.split_first() {
++                let inv = first.inv();
++                rows.extend(rest.iter().map(|&v| v * inv));
++                s = rest.iter().map(|&v| v * (v + first)).collect();
++            }
++            let ntt = AdditiveNttF64::standard(dim);
++            assert_eq!((ntt.rows, ntt.dim), (rows, dim), "dim={dim}");
++        }
++    }
+ }

@@ -40,7 +40,6 @@ opaque = [
 
   # Iterator chains with closures (`map`, `chain`, `flat_map`, `position`, `find`, `from_fn`), a
   # function item as a closure (`Vec::len`, `F192x8::splat`), `get_or_insert_with`.
-  "crate::ntt::_::standard",  # Aeneas: internal error, please file an issue
   "crate::ring_switch::_::apply",  # Aeneas: internal error: please file an issue
   "crate::ring_switch::transpose_s_hat",  # Aeneas: internal error: please file an issue
   "crate::stack_open::_::qkeccak_vars",  # Aeneas: unimplemented
