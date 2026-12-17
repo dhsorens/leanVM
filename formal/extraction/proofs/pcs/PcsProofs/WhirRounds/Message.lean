@@ -140,12 +140,16 @@ theorem message_task_spec (f w : Slice F192) (pairs t : Std.Usize)
   obtain ⟨r, hr, c, hc4, hc, hrz, hri⟩ := PcsProofs.Ntt.loop_measure
     (fun x : Acc8 × Acc8 × Std.Usize ↦ whir.message_task_loop.body f w e x.1 x.2.1 x.2.2)
     (fun x ↦ ∃ c, x.2.2.val = t.val * 4096 + 8 * c ∧ 8 * c ≤ 4096 ∧
-      Field.sumA x.1 = ∑ l ∈ Finset.range (8 * c), atZero (tableE w.val) (tableE f.val) (t.val * 4096 + l) ∧
-      Field.sumA x.2.1 = ∑ l ∈ Finset.range (8 * c), atInf (tableE w.val) (tableE f.val) (t.val * 4096 + l))
+      Field.sumA x.1 = ∑ l ∈ Finset.range (8 * c),
+        atZero (tableE w.val) (tableE f.val) (t.val * 4096 + l) ∧
+      Field.sumA x.2.1 = ∑ l ∈ Finset.range (8 * c),
+        atInf (tableE w.val) (tableE f.val) (t.val * 4096 + l))
     (fun r : Acc8 × Acc8 ↦ ∃ c, 8 * c ≤ 4096 ∧
       (8 * c = 4096 ∨ pairs.val ≤ t.val * 4096 + 8 * c) ∧
-      Field.sumA r.1 = ∑ l ∈ Finset.range (8 * c), atZero (tableE w.val) (tableE f.val) (t.val * 4096 + l) ∧
-      Field.sumA r.2 = ∑ l ∈ Finset.range (8 * c), atInf (tableE w.val) (tableE f.val) (t.val * 4096 + l))
+      Field.sumA r.1 = ∑ l ∈ Finset.range (8 * c),
+        atZero (tableE w.val) (tableE f.val) (t.val * 4096 + l) ∧
+      Field.sumA r.2 = ∑ l ∈ Finset.range (8 * c),
+        atInf (tableE w.val) (tableE f.val) (t.val * 4096 + l))
     (fun x ↦ t.val * 4096 + 4096 + 8 - x.2.2.val) (by
       rintro ⟨z, i, q⟩ ⟨c, hqc, hc, hz, hi⟩
       replace hqc : q.val = t.val * 4096 + 8 * c := hqc
