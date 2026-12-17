@@ -7,7 +7,6 @@
  stable_parallel.map_reduce,
  stable_parallel.num_threads,
  fiat_shamir_prover.FiatShamirState.grind,
- fiat_shamir_prover.merkle.open,
  stable_primitives.transcript.Pool.Insts.Fiat_shamir_proverSearch.find_first]
 'PcsProofs.commit_eq' depends on axioms: [propext,
  sorryAx,
