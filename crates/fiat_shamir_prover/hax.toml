@@ -15,8 +15,6 @@ opaque = [
   # `(0..n).find(..)` over a `&dyn Fn`: `find` is excluded below.
   "crate::_::find_first",  # Aeneas: internal error: please file an issue
   "{impl crate::Search for crate::Sequential}::find_first",  # Aeneas: internal error: please file an issue
-  # Closures over the callers' `node` and `row`, `flat_map`, `dedup_by_key`, `binary_search`.
-  "crate::merkle::open",  # Aeneas: unreachable
 ]
 exclude = [
   # Their signatures crash Aeneas while translating the `Iterator` trait.
