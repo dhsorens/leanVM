@@ -1,0 +1,171 @@
+Gap: `merkle::open`'s `sort_unstable`, `dedup`, `binary_search` and `dedup_by_key` on the known nodes, and its tokens as chains (`row(q).into_iter().flat_map(u64::to_le_bytes).collect()`, `into_iter().rev().flatten().collect()`) - the hax Lean library has no model of the four `Vec` and slice methods and no `flat_map`, and Aeneas hands `flatten` the items' `IntoIterator` where the library takes an `Iterator`, so Aeneas stops on the body (`unreachable`)
+The known nodes are built by `insert`, which puts each position into an increasing `Vec` unless
+`contains` finds it there: the positions sorted, each once, what `sort_unstable` and `dedup` leave.
+A sibling is sent when `contains` does not find it among the known nodes, which is when
+`binary_search` fails on a sorted slice. The parents are pushed in order, each unless `contains`
+finds it among those pushed: on increasing nodes equal halves are adjacent, so these are the halves
+`dedup_by_key` keeps, already shifted. A row's token is its words' little-endian bytes appended a
+word at a time, and the opening is the tokens appended from the last to the first, each whole: the
+bytes of the two chains, in their order. `node` and `row` are called on the same arguments in the
+same order.
+Tests: open_by_index_matches_the_chains, against the body copied from the source: no position, and
+1 to 12 positions in any order with repeats, in trees of 1 to 32 leaves, rows of 0 to 2 words,
+under a `node` and a `row` that tell apart the level, the index, the position and the word.
+mutation: `insert` descending (`nodes[k - 1] < x`) -> it fails; `insert` keeping a repeat (no
+`contains`) -> it fails; `insert` at the end, nothing shifted -> it fails; every sibling sent -> it
+fails; a sibling sent when it is known -> it fails; `node(level, i)` for `node(level, i ^ 1)` -> it
+fails; `node(level + 1, ..)` -> it fails; every parent pushed, repeats too -> it fails; the parents
+not halved -> it fails; the tokens from the first to the last -> it fails; `contains` answering for
+the last node only -> it fails; `contains` skipping the first node -> it fails; `to_be_bytes` -> it
+fails; the rows in the positions' order, not the sorted nodes' -> it fails. Each also fails
+open_gives_the_rows_then_the_unknown_siblings.
+
+diff --git a/crates/fiat_shamir_prover/src/merkle.rs b/crates/fiat_shamir_prover/src/merkle.rs
+index 80d0411c32..51d3103c14 100644
+--- a/crates/fiat_shamir_prover/src/merkle.rs
++++ b/crates/fiat_shamir_prover/src/merkle.rs
+@@ -29,24 +29,63 @@ pub fn open<R: IntoIterator<Item = u64>>(
+ ) -> Vec<u8> {
+     assert!(num_leaves.is_power_of_two());
+     let height = num_leaves.trailing_zeros() as usize;
+-    let mut nodes = positions.to_vec();
+-    nodes.sort_unstable();
+-    nodes.dedup();
++    let mut nodes: Vec<usize> = Vec::new();
++    for k in 0..positions.len() {
++        insert(&mut nodes, positions[k]);
++    }
+     // The tokens in the order they are read.
+-    let mut tokens: Vec<Vec<u8>> = nodes
+-        .iter()
+-        .map(|&q| row(q).into_iter().flat_map(u64::to_le_bytes).collect())
+-        .collect();
++    let mut tokens: Vec<Vec<u8>> = Vec::new();
++    for k in 0..nodes.len() {
++        let mut token = Vec::new();
++        for word in row(nodes[k]) {
++            token.extend_from_slice(&word.to_le_bytes());
++        }
++        tokens.push(token);
++    }
+     for level in 0..height {
+-        for &i in &nodes {
+-            if nodes.binary_search(&(i ^ 1)).is_err() {
++        let mut parents: Vec<usize> = Vec::new();
++        for k in 0..nodes.len() {
++            let i = nodes[k];
++            if !contains(&nodes, i ^ 1) {
+                 tokens.push(node(level, i ^ 1).to_vec());
+             }
++            if !contains(&parents, i >> 1) {
++                parents.push(i >> 1);
++            }
++        }
++        nodes = parents;
++    }
++    let mut out = Vec::new();
++    let mut k = tokens.len();
++    while k > 0 {
++        k -= 1;
++        out.extend_from_slice(&tokens[k]);
++    }
++    out
++}
++
++/// Whether `x` is among `nodes`.
++fn contains(nodes: &[usize], x: usize) -> bool {
++    let mut found = false;
++    for k in 0..nodes.len() {
++        if nodes[k] == x {
++            found = true;
++        }
++    }
++    found
++}
++
++/// `x` put into the increasing `nodes` at its place, unless it is there.
++fn insert(nodes: &mut Vec<usize>, x: usize) {
++    if !contains(nodes, x) {
++        nodes.push(x);
++        let mut k = nodes.len() - 1;
++        while k > 0 && nodes[k - 1] > x {
++            nodes[k] = nodes[k - 1];
++            k -= 1;
+         }
+-        nodes.dedup_by_key(|i| *i >> 1);
+-        nodes.iter_mut().for_each(|i| *i >>= 1);
++        nodes[k] = x;
+     }
+-    tokens.into_iter().rev().flatten().collect()
+ }
+ 
+ #[cfg(test)]
+@@ -54,6 +93,68 @@ mod tests {
+     use super::*;
+     use std::collections::BTreeSet;
+ 
++    /// `open` by insertion and by index against the chains it replaces, copied here: no position, one, and up to
++    /// twelve in any order with repeats, in trees of 1 to 32 leaves, with rows of 0 to 2 words, under a `node` and
++    /// a `row` that tell apart the level, the index and the position.
++    #[test]
++    fn open_by_index_matches_the_chains() {
++        fn open_by_chains<R: IntoIterator<Item = u64>>(
++            num_leaves: usize,
++            positions: &[usize],
++            node: impl Fn(usize, usize) -> Hash,
++            row: impl Fn(usize) -> R,
++        ) -> Vec<u8> {
++            assert!(num_leaves.is_power_of_two());
++            let height = num_leaves.trailing_zeros() as usize;
++            let mut nodes = positions.to_vec();
++            nodes.sort_unstable();
++            nodes.dedup();
++            let mut tokens: Vec<Vec<u8>> = nodes
++                .iter()
++                .map(|&q| row(q).into_iter().flat_map(u64::to_le_bytes).collect())
++                .collect();
++            for level in 0..height {
++                for &i in &nodes {
++                    if nodes.binary_search(&(i ^ 1)).is_err() {
++                        tokens.push(node(level, i ^ 1).to_vec());
++                    }
++                }
++                nodes.dedup_by_key(|i| *i >> 1);
++                nodes.iter_mut().for_each(|i| *i >>= 1);
++            }
++            tokens.into_iter().rev().flatten().collect()
++        }
++        let node = |level: usize, i: usize| {
++            let mut hash = [(37 * level + i) as u8; 32];
++            hash[0] = level as u8;
++            hash[31] = i as u8;
++            hash
++        };
++        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
++        let mut next = move || {
++            seed ^= seed << 13;
++            seed ^= seed >> 7;
++            seed ^= seed << 17;
++            seed as usize
++        };
++        for height in 0..=5 {
++            let num_leaves = 1usize << height;
++            for width in 0..3usize {
++                let row = |q: usize| (0..width).map(move |w| ((q as u64) << 40) + (w as u64) * 0x0102_0304_0506 + 7);
++                for count in 0..=12 {
++                    for _ in 0..40 {
++                        let positions: Vec<usize> = (0..count).map(|_| next() % num_leaves).collect();
++                        assert_eq!(
++                            open(num_leaves, &positions, node, row),
++                            open_by_chains(num_leaves, &positions, node, row),
++                            "{positions:?} of {num_leaves}, {width} words a row"
++                        );
++                    }
++                }
++            }
++        }
++    }
++
+     /// Every query set of a tree of up to 16 leaves, out of order and with a duplicate, opens to the rows of its
+     /// distinct positions, then level by level the siblings of the known nodes that are not known themselves, last
+     /// first.
