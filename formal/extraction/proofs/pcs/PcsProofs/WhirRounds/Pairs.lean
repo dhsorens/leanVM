@@ -33,6 +33,20 @@ theorem usize_half : ∃ N, Usize.max + 1 = 2 * N ∧ 4096 ∣ N := by
   · exact ⟨2 ^ 31, by rw [hmax, h]; norm_num, ⟨2 ^ 19, by norm_num⟩⟩
   · exact ⟨2 ^ 63, by rw [hmax, h]; norm_num, ⟨2 ^ 51, by norm_num⟩⟩
 
+/-- `CHUNK` is `4096`. -/
+theorem chunk_eq : whir.CHUNK = ok 4096#usize := by
+  unfold whir.CHUNK
+  have hb : (12#i32).toNat < System.Platform.numBits := by
+    rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
+  have : (1#usize <<< 12#i32) ⦃ z => z.val = 4096 ⦄ := by
+    step*
+    rw [z_post]
+    have : (4096 : ℕ) < Usize.size := by scalar_tac
+    exact Nat.mod_eq_of_lt this
+  obtain ⟨c, hc, hv⟩ := WP.spec_imp_exists this
+  rw [hc]
+  exact congrArg ok ((UScalar.eq_equiv _ _).2 hv)
+
 /-- An entry of a lane value, read as the statement's. -/
 theorem es_getD (l : List F192) (n : ℕ) (h : n < l.length) : (es l).getD n 0 = toE l[n]! := by
   simp [es, h]
@@ -41,6 +55,15 @@ theorem es_getD (l : List F192) (n : ℕ) (h : n < l.length) : (es l).getD n 0 =
 theorem zipWith_getD (f : E → E → E) (a b : List E) (n : ℕ) (ha : n < a.length)
     (hb : n < b.length) : (List.zipWith f a b).getD n 0 = f (a.getD n 0) (b.getD n 0) := by
   simp [List.getD_eq_getElem?_getD, ha, hb]
+
+/-- A sum over whole tasks of `4096` is the sum over the pairs, where nothing lies past them. -/
+theorem sum_tasks (n pairs : ℕ) (g : ℕ → E) (hn : pairs ≤ n * 4096)
+    (hg : ∀ u, pairs ≤ u → g u = 0) :
+    ∑ t ∈ Finset.range n, ∑ l ∈ Finset.range 4096, g (t * 4096 + l) =
+      ∑ u ∈ Finset.range pairs, g u := by
+  obtain ⟨d, hd⟩ : ∃ d, n * 4096 = pairs + d := ⟨n * 4096 - pairs, by omega⟩
+  rw [← Multilinear.sum_range_rows, hd, Finset.sum_range_add,
+    Finset.sum_eq_zero (s := Finset.range d) (fun l _ ↦ hg _ (by omega)), add_zero]
 
 /-! ## The pool -/
 

@@ -41,20 +41,6 @@ theorem atInf_past (W F : Array E) (u : ℕ) (hW : W.size ≤ 2 * u) (hF : F.siz
   have hF1 : F.size ≤ 2 * u + 1 := by omega
   simp [atInf, Array.getD_eq_getD_getElem?, hW, hF, hW1, hF1]
 
-/-- `CHUNK` is `4096`. -/
-theorem chunk_eq : whir.CHUNK = ok 4096#usize := by
-  unfold whir.CHUNK
-  have hb : (12#i32).toNat < System.Platform.numBits := by
-    rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> decide
-  have : (1#usize <<< 12#i32) ⦃ z => z.val = 4096 ⦄ := by
-    step*
-    rw [z_post]
-    have : (4096 : ℕ) < Usize.size := by scalar_tac
-    exact Nat.mod_eq_of_lt this
-  obtain ⟨c, hc, hv⟩ := WP.spec_imp_exists this
-  rw [hc]
-  exact congrArg ok ((UScalar.eq_equiv _ _).2 hv)
-
 /-- The sum of the products of two lane values, entry by entry. -/
 theorem sumE_zipWith_mul (a b : F192x8) :
     sumE (List.zipWith (· * ·) (es a.val) (es b.val)) =
@@ -199,7 +185,7 @@ theorem message_task_spec (f w : Slice F192) (pairs t : Std.Usize)
         Finset.sum_eq_zero (s := Finset.range d) (fun l _ ↦ hg _ (by omega)), add_zero]
   refine ⟨Array.make 2#usize [y0, y1], ?_, ?_, ?_⟩
   · unfold whir.message_task whir.message_task_loop
-    refine (bind_of_eq hzero _).trans ((bind_of_eq ht1 _).trans ((bind_of_eq chunk_eq _).trans
+    refine (bind_of_eq hzero _).trans ((bind_of_eq ht1 _).trans ((bind_of_eq WhirRounds.chunk_eq _).trans
       ((bind_of_eq hi2 _).trans ((bind_of_eq he _).trans ((bind_of_eq hq0 _).trans ?_)))))
     exact (bind_of_eq hr _).trans ((bind_of_eq hy0 _).trans ((bind_of_eq hy1 _).trans rfl))
   · show toE y0 = _
