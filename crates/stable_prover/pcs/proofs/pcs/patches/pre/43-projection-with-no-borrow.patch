@@ -1,0 +1,465 @@
+Gap: `Projection<'a>`, which keeps `&'a Terms` and the block before as `Option<&'a [F64; BLOCK]>`, its `get_or_insert_with` closures, the `iter_mut().zip(..)` chains of `end_run` and `finish`, and the loop over it inside `Terms::project`'s pool task - Aeneas cannot match the contexts of `feed`'s branches once one stores a borrow in the struct, nor join the task's loop over a value that holds borrows ("joining region abstractions containing shared loans"), has no `Iterator for IterMut`, and the hax Lean library has no `Range::is_empty`
+`Projection` holds no borrow. `feed` and `finish` take the terms as an argument, `new`'s caller passing the same ones, and `last` is a copy of the block before: `feed` compared the blocks' words through the references, so the comparison with the copy is the same. Each `get_or_insert_with` is a `match` or an `is_none` test that computes the dot or the fold where there is none and stores it. `end_run` walks the rings by index, where the source zipped `folds`, `masses` and `sigmas`, all of one length by `new`. `finish` takes pattern `p`'s dots as `q[p * len..][..len]`, the chunk the source's `chunks_exact(len).zip(patterns)` pairs it with, and asserts the range is not empty, where `chunks_exact(0)` panicked; a claim's range is tested by `start < end`; a ring's slices are written lane by lane into a block, the flattening of the source's array of lanes, and its 192 terms are stored by index from `first`, the ring's terms lying inside the row (`initial_basis`). `project`'s task is `project_range`, new: the source's loop over a range of one lane's blocks, given the lane's blocks where the source indexed the stack's by `lane * n_blocks + h`. The rows are then summed by index, each part a row long as `finish` returns it.
+Tests: projection_by_index_matches_the_borrowed, against `Projection` (`new`, `feed`, `end_run`, `finish`) and `project` copied from the source: over openings with one block to 64 a lane and one lane to 37, patterns active on some blocks only, no ring and two, rings over every block and over a part, and stacks with runs of equal blocks, a lane's row over the whole lane, each single block, prefixes, suffixes and random ranges, the state after every block (the block kept, the dots, the folds, the masses, `q`, the sums), `finish`'s row, and `project`'s table; an empty range panics in both.
+mutation: a new block never ends the run (`last.is_none()`) -> it fails, with projected_lane_rounds_match_the_dense_rounds and truncated_lanes_match_an_explicit_zero_tail; the dots kept across blocks (no `fill`) -> the same three fail; `q` written at `h`, not `h - start` -> the same three fail; a dot not stored -> it fails, alone; the block not kept -> it fails, alone; the mass set, not added -> it fails, with projected_lane_rounds_match_the_dense_rounds; the fold recomputed only where there is one (`is_some`) -> both fail; the mass not cleared after a run -> both fail; the fold not taken -> both fail; lane 0 of the sums skipped -> both fail; every pattern on pattern 0's dots -> both fail; the slices written `8 j + k` -> both fail; the terms in reverse order -> both fail; the assertion on the range dropped -> it fails, alone; a part overwriting its row (`=`) -> it fails, with projected_lane_rounds_match_the_dense_rounds and truncated_lanes_match_an_explicit_zero_tail; the row `task % n_ranges` -> the same three fail; every lane on lane 0's blocks -> the same three fail; block `h ^ 1` fed -> it fails, with projected_lane_rounds_match_the_dense_rounds.
+diff --git a/crates/stable_prover/pcs/src/stack_open/basis.rs b/crates/stable_prover/pcs/src/stack_open/basis.rs
+index 7146835601..7dc8e64cb9 100644
+--- a/crates/stable_prover/pcs/src/stack_open/basis.rs
++++ b/crates/stable_prover/pcs/src/stack_open/basis.rs
+@@ -141,6 +141,15 @@ impl Terms {
+         self.claims.len() + DEGREE_E * self.rings.len()
+     }
+ 
++    /// One lane's row of projections over the blocks `range` of the lane's `blocks`.
++    fn project_range(&self, blocks: &[[F64; BLOCK]], range: Range<usize>) -> Vec<F192> {
++        let mut projection = Projection::new(self, range.clone());
++        for h in range {
++            projection.feed(self, h, &blocks[h]);
++        }
++        projection.finish(self)
++    }
++
+     /// The projections of the lanes of `stack`, lanes of `2^lane_vars` words end to end, onto the terms: a row of
+     /// [`Self::n_terms`] per lane.
+     pub(crate) fn project(&self, stack: &[F64]) -> Vec<F192> {
+@@ -156,17 +165,16 @@ impl Terms {
+         let n_ranges = n_blocks.div_ceil(per);
+         let parts = parallel::map_collect(lanes * n_ranges, |task| {
+             let (lane, k) = (task / n_ranges, task % n_ranges);
+-            let range = k * per..((k + 1) * per).min(n_blocks);
+-            let mut projection = Projection::new(self, range.clone());
+-            for h in range {
+-                projection.feed(h, &blocks[lane * n_blocks + h]);
+-            }
+-            projection.finish()
++            self.project_range(
++                &blocks[lane * n_blocks..][..n_blocks],
++                k * per..((k + 1) * per).min(n_blocks),
++            )
+         });
+         let mut rows = vec![F192::ZERO; lanes * row];
+-        for (task, part) in parts.iter().enumerate() {
+-            let rows = &mut rows[task / n_ranges * row..][..row];
+-            rows.iter_mut().zip(part).for_each(|(r, &p)| *r += p);
++        for task in 0..parts.len() {
++            for t in 0..row {
++                rows[task / n_ranges * row + t] += parts[task][t];
++            }
+         }
+         rows
+     }
+@@ -210,12 +218,11 @@ impl Terms {
+ }
+ 
+ /// One lane's projections over a range of blocks.
+-struct Projection<'a> {
+-    terms: &'a Terms,
++struct Projection {
+     blocks: Range<usize>,
+     /// The block before, and its dot with each pattern and fold by each ring once one is needed: an equal block
+     /// shares them.
+-    last: Option<&'a [F64; BLOCK]>,
++    last: Option<[F64; BLOCK]>,
+     dots: Vec<Option<F192>>,
+     folds: Vec<Option<[F192x8; LANES]>>,
+     /// Each pattern's dot with every block of the range.
+@@ -225,11 +232,10 @@ struct Projection<'a> {
+     sigmas: Vec<[Acc8; LANES]>,
+ }
+ 
+-impl<'a> Projection<'a> {
+-    fn new(terms: &'a Terms, blocks: Range<usize>) -> Self {
++impl Projection {
++    fn new(terms: &Terms, blocks: Range<usize>) -> Self {
+         let (n_patterns, n_rings) = (terms.patterns.len(), terms.rings.len());
+         Self {
+-            terms,
+             last: None,
+             dots: vec![None; n_patterns],
+             folds: vec![None; n_rings],
+@@ -240,52 +246,59 @@ impl<'a> Projection<'a> {
+         }
+     }
+ 
+-    fn feed(&mut self, h: usize, words: &'a [F64; BLOCK]) {
+-        if self.last != Some(words) {
++    fn feed(&mut self, terms: &Terms, h: usize, words: &[F64; BLOCK]) {
++        if self.last != Some(*words) {
+             self.end_run();
+-            self.last = Some(words);
++            self.last = Some(*words);
+             self.dots.fill(None);
+         }
+-        let terms = self.terms;
+         for (p, pattern) in terms.patterns.iter().enumerate() {
+             if pattern.active[h] {
+-                let dot = *self.dots[p].get_or_insert_with(|| dot_block(&pattern.pi, words));
++                let dot = match self.dots[p] {
++                    Some(dot) => dot,
++                    None => dot_block(&pattern.pi, words),
++                };
++                self.dots[p] = Some(dot);
+                 self.q[p * self.blocks.len() + h - self.blocks.start] = dot;
+             }
+         }
+         for (r, ring) in terms.rings.iter().enumerate() {
+             if ring.e_hi[h] != F192::ZERO {
+                 self.masses[r] += ring.e_hi[h];
+-                self.folds[r].get_or_insert_with(|| ring.fold(words));
++                if self.folds[r].is_none() {
++                    self.folds[r] = Some(ring.fold(words));
++                }
+             }
+         }
+     }
+ 
+     /// Adds each ring's fold of the run, weighted by its mass, to its sum.
+     fn end_run(&mut self) {
+-        for ((fold, mass), sigma) in self.folds.iter_mut().zip(&mut self.masses).zip(&mut self.sigmas) {
+-            if let Some(fold) = fold.take() {
+-                let mass = F192x8::splat(*mass);
+-                sigma
+-                    .iter_mut()
+-                    .zip(fold)
+-                    .for_each(|(s, f)| *s += f.mul_unreduced(mass));
++        for r in 0..self.folds.len() {
++            if let Some(fold) = self.folds[r].take() {
++                let mass = F192x8::splat(self.masses[r]);
++                for k in 0..LANES {
++                    self.sigmas[r][k] += fold[k].mul_unreduced(mass);
++                }
+             }
+-            *mass = F192::ZERO;
++            self.masses[r] = F192::ZERO;
+         }
+     }
+ 
+     /// The lane's row of projections over the range.
+-    fn finish(mut self) -> Vec<F192> {
++    fn finish(mut self, terms: &Terms) -> Vec<F192> {
+         self.end_run();
+-        let (terms, blocks) = (self.terms, &self.blocks);
++        let blocks = &self.blocks;
+         let mut row = vec![F192::ZERO; terms.n_terms()];
+         // `P(c) = sum_h gamma_c(h) * Q(h)` over the claim's blocks, `Q(h)` its pattern's dot with block `h`.
+-        for (q, pattern) in self.q.chunks_exact(blocks.len()).zip(&terms.patterns) {
++        assert!(blocks.start < blocks.end, "a range of blocks");
++        for p in 0..terms.patterns.len() {
++            let pattern = &terms.patterns[p];
++            let q = &self.q[p * blocks.len()..][..blocks.len()];
+             for &c in &pattern.claims {
+                 let claim = &terms.claims[c];
+                 let range = claim.range.start.max(blocks.start)..claim.range.end.min(blocks.end);
+-                if !range.is_empty() {
++                if range.start < range.end {
+                     row[c] = primitives::field::dot(
+                         &claim.gamma[range.clone()],
+                         &q[range.start - blocks.start..range.end - blocks.start],
+@@ -294,11 +307,18 @@ impl<'a> Projection<'a> {
+             }
+         }
+         // A ring's 192 terms are the transpose of its 64 bit slices.
+-        for (ring, sigma) in terms.rings.iter().zip(&self.sigmas) {
+-            let slices: [[F192; 8]; LANES] = sigma.map(|s| s.reduce().to_array());
+-            let slices = slices.as_flattened().try_into().expect("a block");
+-            for (term, k) in row[ring.first..].iter_mut().zip(transpose_s_hat(slices)) {
+-                *term = F192::from(k);
++        for r in 0..terms.rings.len() {
++            let mut slices = [F192::ZERO; BLOCK];
++            for k in 0..LANES {
++                let lane = self.sigmas[r][k].reduce().to_array();
++                for j in 0..8 {
++                    slices[8 * k + j] = lane[j];
++                }
++            }
++            let column = transpose_s_hat(&slices);
++            let first = terms.rings[r].first;
++            for w in 0..DEGREE_E {
++                row[first + w] = F192::from(column[w]);
+             }
+         }
+         row
+@@ -408,6 +428,283 @@ mod tests {
+         out
+     }
+ 
++    /// An opening's shape and a stack to project: what `initial_basis` takes, and the committed lanes.
++    struct Case {
++        log_n: usize,
++        lane_vars: usize,
++        claims: Vec<StackClaim>,
++        lambdas: Vec<F192>,
++        ring_offset: usize,
++        rings: Vec<RingWeight>,
++        stack: Vec<F64>,
++    }
++
++    /// Openings over lane blocks of one block to 64, of one lane to 37: claims inside a lane and over several, on
++    /// shared and on distinct low points, two on one low point at separated offsets (a pattern active on some blocks
++    /// only), one over the whole stack past its lanes; no ring claim, or two, over every block or over those the
++    /// offset selects; stacks with runs of equal blocks, which share their projections.
++    fn cases(rng: &mut StdRng) -> Vec<Case> {
++        const LANE_ROUNDS: usize = 6;
++        let mut cases = Vec::new();
++        for (lane_vars, n_lanes, qkeccak_vars) in [
++            (6usize, 1usize, 6usize),
++            (6, 3, 7),
++            (8, 13, 10),
++            (8, 13, 8),
++            (8, 5, 6),
++            (10, 37, 12),
++            (12, 5, 13),
++        ] {
++            let lane_block = 1usize << lane_vars;
++            let mut stack: Vec<F64> = (0..n_lanes * lane_block).map(|_| rng.random()).collect();
++            for b in (1..stack.len() >> LOW_VARS).filter(|b| b % 4 != 0) {
++                stack.copy_within((b - 1) << LOW_VARS..b << LOW_VARS, b << LOW_VARS);
++            }
++            let qkeccak_len = 1usize << qkeccak_vars;
++            for (ring_offset, n_rings) in [(0, 2), (qkeccak_len, 2), (0, 0)] {
++                if ring_offset + qkeccak_len > stack.len() {
++                    continue;
++                }
++                let rings: Vec<RingWeight> = (0..n_rings)
++                    .map(|_| RingWeight {
++                        phi: rng.random(),
++                        point: (0..qkeccak_vars).map(|_| rng.random()).collect(),
++                    })
++                    .collect();
++                let last_lane = (n_lanes - 1) * lane_block;
++                let shared: Vec<F192> = (0..lane_vars).map(|_| rng.random()).collect();
++                let separated: Vec<F192> = (0..7).map(|_| rng.random()).collect();
++                let mut shapes = vec![
++                    (128, 7, Some(separated.clone())),
++                    (768, 7, Some(separated)),
++                    (last_lane, lane_vars, Some(shared.clone())),
++                    (0, lane_vars, Some(shared)),
++                    (last_lane, lane_vars, None),
++                    (8, 3, None),
++                    (8, 3, None),
++                    (0, 0, None),
++                    (last_lane + 4, 2, None),
++                    (0, lane_vars + 1, None),
++                    (0, lane_vars + 2, None),
++                ];
++                shapes.retain(|&(offset, vars, _)| offset + (1 << vars) <= stack.len());
++                shapes.push((0, lane_vars + LANE_ROUNDS, None));
++                let claims: Vec<StackClaim> = shapes
++                    .into_iter()
++                    .map(|(offset, vars, point)| StackClaim {
++                        offset,
++                        low_point: point.unwrap_or_else(|| (0..vars).map(|_| rng.random()).collect()),
++                    })
++                    .collect();
++                cases.push(Case {
++                    log_n: lane_vars + LANE_ROUNDS,
++                    lane_vars,
++                    lambdas: (0..claims.len()).map(|_| rng.random()).collect(),
++                    claims,
++                    ring_offset,
++                    rings,
++                    stack: stack.clone(),
++                });
++            }
++        }
++        cases
++    }
++
++    /// `Projection` as the source has it: the terms and the block before by reference.
++    struct ProjectionByRef<'a> {
++        terms: &'a Terms,
++        blocks: Range<usize>,
++        last: Option<&'a [F64; BLOCK]>,
++        dots: Vec<Option<F192>>,
++        folds: Vec<Option<[F192x8; LANES]>>,
++        q: Vec<F192>,
++        masses: Vec<F192>,
++        sigmas: Vec<[Acc8; LANES]>,
++    }
++
++    impl<'a> ProjectionByRef<'a> {
++        fn new(terms: &'a Terms, blocks: Range<usize>) -> Self {
++            let (n_patterns, n_rings) = (terms.patterns.len(), terms.rings.len());
++            Self {
++                terms,
++                last: None,
++                dots: vec![None; n_patterns],
++                folds: vec![None; n_rings],
++                q: vec![F192::ZERO; n_patterns * blocks.len()],
++                masses: vec![F192::ZERO; n_rings],
++                sigmas: vec![[Acc8::ZERO; LANES]; n_rings],
++                blocks,
++            }
++        }
++
++        fn feed(&mut self, h: usize, words: &'a [F64; BLOCK]) {
++            if self.last != Some(words) {
++                self.end_run();
++                self.last = Some(words);
++                self.dots.fill(None);
++            }
++            let terms = self.terms;
++            for (p, pattern) in terms.patterns.iter().enumerate() {
++                if pattern.active[h] {
++                    let dot = *self.dots[p].get_or_insert_with(|| dot_block(&pattern.pi, words));
++                    self.q[p * self.blocks.len() + h - self.blocks.start] = dot;
++                }
++            }
++            for (r, ring) in terms.rings.iter().enumerate() {
++                if ring.e_hi[h] != F192::ZERO {
++                    self.masses[r] += ring.e_hi[h];
++                    self.folds[r].get_or_insert_with(|| ring.fold(words));
++                }
++            }
++        }
++
++        fn end_run(&mut self) {
++            for ((fold, mass), sigma) in self.folds.iter_mut().zip(&mut self.masses).zip(&mut self.sigmas) {
++                if let Some(fold) = fold.take() {
++                    let mass = F192x8::splat(*mass);
++                    sigma
++                        .iter_mut()
++                        .zip(fold)
++                        .for_each(|(s, f)| *s += f.mul_unreduced(mass));
++                }
++                *mass = F192::ZERO;
++            }
++        }
++
++        fn finish(mut self) -> Vec<F192> {
++            self.end_run();
++            let (terms, blocks) = (self.terms, &self.blocks);
++            let mut row = vec![F192::ZERO; terms.n_terms()];
++            for (q, pattern) in self.q.chunks_exact(blocks.len()).zip(&terms.patterns) {
++                for &c in &pattern.claims {
++                    let claim = &terms.claims[c];
++                    let range = claim.range.start.max(blocks.start)..claim.range.end.min(blocks.end);
++                    if !range.is_empty() {
++                        row[c] = primitives::field::dot(
++                            &claim.gamma[range.clone()],
++                            &q[range.start - blocks.start..range.end - blocks.start],
++                        );
++                    }
++                }
++            }
++            for (ring, sigma) in terms.rings.iter().zip(&self.sigmas) {
++                let slices: [[F192; 8]; LANES] = sigma.map(|s| s.reduce().to_array());
++                let slices = slices.as_flattened().try_into().expect("a block");
++                for (term, k) in row[ring.first..].iter_mut().zip(transpose_s_hat(slices)) {
++                    *term = F192::from(k);
++                }
++            }
++            row
++        }
++    }
++
++    /// `Terms::project` as the source has it.
++    fn project_by_ref(terms: &Terms, stack: &[F64]) -> Vec<F192> {
++        let (row, n_blocks) = (terms.n_terms(), terms.n_blocks());
++        let (blocks, rest) = stack.as_chunks::<BLOCK>();
++        assert!(
++            rest.is_empty() && blocks.len().is_multiple_of(n_blocks),
++            "the stack is whole lanes"
++        );
++        let lanes = blocks.len() / n_blocks;
++        let per = n_blocks.div_ceil((8 * parallel::num_threads()).div_ceil(lanes.max(1)));
++        let n_ranges = n_blocks.div_ceil(per);
++        let parts = parallel::map_collect(lanes * n_ranges, |task| {
++            let (lane, k) = (task / n_ranges, task % n_ranges);
++            let range = k * per..((k + 1) * per).min(n_blocks);
++            let mut projection = ProjectionByRef::new(terms, range.clone());
++            for h in range {
++                projection.feed(h, &blocks[lane * n_blocks + h]);
++            }
++            projection.finish()
++        });
++        let mut rows = vec![F192::ZERO; lanes * row];
++        for (task, part) in parts.iter().enumerate() {
++            let rows = &mut rows[task / n_ranges * row..][..row];
++            rows.iter_mut().zip(part).for_each(|(r, &p)| *r += p);
++        }
++        rows
++    }
++
++    /// The projections by index against the source's, which keeps the terms and the block before by reference: a
++    /// lane's row over the whole lane, over each single block, over every prefix and suffix of its blocks up to
++    /// sixteen and random ranges past that, the state after every block (the block, the dots and folds it shares, the
++    /// masses and the sums), and `project`'s table; an empty range panics in both.
++    #[test]
++    fn projection_by_index_matches_the_borrowed() {
++        let mut rng = StdRng::seed_from_u64(0x9801EC7);
++        for (i, case) in cases(&mut rng).iter().enumerate() {
++            let (terms, _) = initial_basis(
++                case.log_n,
++                case.lane_vars,
++                &case.claims,
++                &case.lambdas,
++                case.ring_offset,
++                &case.rings,
++            );
++            let n_blocks = terms.n_blocks();
++            let blocks = case.stack.as_chunks::<BLOCK>().0;
++            // The whole lane is the suffix from block 0.
++            let mut ranges: Vec<Range<usize>> = (0..n_blocks.min(16))
++                .flat_map(|h| [h..h + 1, 0..h + 1, h..n_blocks])
++                .collect();
++            for _ in 0..8 {
++                let (a, b) = (rng.random_range(0..n_blocks), rng.random_range(0..n_blocks));
++                ranges.push(a.min(b)..a.max(b) + 1);
++            }
++            for lane in blocks.chunks_exact(n_blocks) {
++                for range in &ranges {
++                    let mut by_ref = ProjectionByRef::new(&terms, range.clone());
++                    let mut by_index = Projection::new(&terms, range.clone());
++                    for h in range.clone() {
++                        by_ref.feed(h, &lane[h]);
++                        by_index.feed(&terms, h, &lane[h]);
++                        // The state a block leaves: the block, the dots and folds it shares, the sums.
++                        let folds = |folds: &[Option<[F192x8; LANES]>]| -> Vec<_> {
++                            folds.iter().map(|fold| fold.map(|f| f.map(F192x8::to_array))).collect()
++                        };
++                        let sigmas = |sigmas: &[[Acc8; LANES]]| -> Vec<_> {
++                            sigmas.iter().map(|s| s.map(|acc| acc.reduce().to_array())).collect()
++                        };
++                        assert_eq!(by_index.last.as_ref(), by_ref.last, "case {i}, {range:?}, block {h}");
++                        assert_eq!(by_index.dots, by_ref.dots, "case {i}, {range:?}, block {h}");
++                        assert_eq!(by_index.q, by_ref.q, "case {i}, {range:?}, block {h}");
++                        assert_eq!(by_index.masses, by_ref.masses, "case {i}, {range:?}, block {h}");
++                        assert_eq!(
++                            folds(&by_index.folds),
++                            folds(&by_ref.folds),
++                            "case {i}, {range:?}, block {h}"
++                        );
++                        assert_eq!(
++                            sigmas(&by_index.sigmas),
++                            sigmas(&by_ref.sigmas),
++                            "case {i}, {range:?}, block {h}"
++                        );
++                    }
++                    let row = by_ref.finish();
++                    assert_eq!(by_index.finish(&terms), row, "case {i}, {range:?}");
++                    assert_eq!(terms.project_range(lane, range.clone()), row, "case {i}, {range:?}");
++                }
++            }
++            assert_eq!(
++                terms.project(&case.stack),
++                project_by_ref(&terms, &case.stack),
++                "case {i}"
++            );
++            for (start, end) in [(0, 0), (1, 1), (1, 0)] {
++                let range = start..end;
++                let lane = &blocks[..n_blocks];
++                let by_index = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                    terms.project_range(lane, range.clone())
++                }));
++                let by_ref = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                    ProjectionByRef::new(&terms, range.clone()).finish()
++                }));
++                assert!(by_index.is_err() && by_ref.is_err(), "case {i}, {range:?}");
++            }
++        }
++    }
++
+     /// `Ring::fold` as the source has it: the transposed words read as bytes in place.
+     fn fold_cast(ring: &Ring, words: &[F64; BLOCK]) -> [F192x8; LANES] {
+         let cols: [[u64; 8]; BLOCK / 8] =

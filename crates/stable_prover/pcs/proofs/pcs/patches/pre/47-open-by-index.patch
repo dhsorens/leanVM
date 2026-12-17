@@ -1,0 +1,211 @@
+Gap: `stack_open::open`'s `unwrap_or_else(|e| panic!(..))`, `[point_claims, &[ood]].concat()`, `iter().all(..)`, `std::array::from_fn(|_| ps.sample())`, a closure that captures the transcript by `&mut`, and the `zip(..).map(..).collect()` that builds the ring weights around `phi.map(..)` - Aeneas cannot match the contexts
+The same steps in the same order. The configuration is a `match` on `derive_config`'s result, which panics where the source did; the message no longer prints the error, whose `Display` the verifier's scenario keeps opaque and the opening's theorem would then name. The claims are the caller's, copied, with the OOD sample's pushed last, which is the concatenation. The check that every ring point has `qkeccak_vars()` coordinates is a flag, `on_qkeccak && ..` for each point, so a point past the first that differs is not tested, as in `all`; the claims are asserted inside the stack one at a time, by their fields. The map's sixteen challenges are sampled in a loop, challenge `i` the `i`-th sample, the order `from_fn` calls its closure in. Ring claim `i` takes `ring_lambdas[i]`, its weight `ring_lambdas[i] * phi[w]` at every coordinate, and its point: `ring_lambdas` is as long as the points, by `split_at`, so the source's `zip` pairs the same.
+Tests: open_by_index_matches_the_chains, against `open` copied from the source, by the bytes of the proof of a commitment and its opening: no point claim but the OOD sample's, one and four, with no ring claim, one, two and three, `q_keccak` at the start of the stack, inside it and past its committed lanes; and the inputs both refuse: `q_keccak` off its alignment, past the stack, a ring point of another length, the second of three and the last, a claim past the stack, a claim over `MAX_STACKED_CLAIMS` (one under is accepted by both), and a rate with no configuration.
+mutation: the OOD claim first -> it fails; only the last ring point's length checked -> it fails; a claim's offset left out of its bound -> it fails; the challenges stored in reverse -> it fails; a challenge fewer sampled -> it fails; every ring weight scaled by the first `lambda` -> it fails; coordinate 0 not scaled -> it fails; every ring claim on the first point -> it fails; `phi[w ^ 1]` -> it fails; the caller's claims past the third dropped -> it fails. No other test of the crate fails on any of them.
+diff --git a/crates/stable_prover/pcs/src/stack_open.rs b/crates/stable_prover/pcs/src/stack_open.rs
+index 7fad7569fd..71b2117656 100644
+--- a/crates/stable_prover/pcs/src/stack_open.rs
++++ b/crates/stable_prover/pcs/src/stack_open.rs
+@@ -98,35 +98,45 @@ pub fn open(
+         log_inv_rate,
+         ood,
+     } = committed;
+-    let config = verifier::derive_config(log_n, log_inv_rate)
+-        .unwrap_or_else(|e| panic!("whir config for log_n={log_n}, log_inv_rate={log_inv_rate}: {e}"));
+-    let point_claims = [point_claims, &[ood]].concat();
++    let config = match verifier::derive_config(log_n, log_inv_rate) {
++        Ok(config) => config,
++        Err(_) => panic!("whir config for log_n={log_n}, log_inv_rate={log_inv_rate}"),
++    };
++    let mut point_claims = point_claims.to_vec();
++    point_claims.push(ood);
+     let qkeccak = 1usize << ring.qkeccak_vars();
+     assert!(ring.offset.is_multiple_of(qkeccak), "q_keccak is aligned");
+     assert!(ring.offset + qkeccak <= 1 << log_n, "q_keccak lies inside the stack");
+-    assert!(
+-        ring.points.iter().all(|point| point.len() == ring.qkeccak_vars()),
+-        "every ring claim is on q_keccak"
+-    );
+-    for StackClaim { offset, low_point } in &point_claims {
++    let mut on_qkeccak = true;
++    for point in &ring.points {
++        on_qkeccak = on_qkeccak && point.len() == ring.qkeccak_vars();
++    }
++    assert!(on_qkeccak, "every ring claim is on q_keccak");
++    for claim in &point_claims {
+         assert!(
+-            offset + (1 << low_point.len()) <= 1 << log_n,
++            claim.offset + (1 << claim.low_point.len()) <= 1 << log_n,
+             "every claim lies inside the stack"
+         );
+     }
+     assert!(ring.points.len() + point_claims.len() <= MAX_STACKED_CLAIMS);
+-    let phi = ring_switch::coordinate_weights(&std::array::from_fn(|_| ps.sample()));
++    let mut challenges = [F192::ZERO; ring_switch::MAP_CHALLENGES];
++    for i in 0..ring_switch::MAP_CHALLENGES {
++        challenges[i] = ps.sample();
++    }
++    let phi = ring_switch::coordinate_weights(&challenges);
+     let lambdas = powers(ps.sample(), ring.points.len() + point_claims.len());
+     let (ring_lambdas, point_lambdas) = lambdas.split_at(ring.points.len());
+-    let rings: Vec<RingWeight> = ring
+-        .points
+-        .iter()
+-        .zip(ring_lambdas)
+-        .map(|(point, &lambda)| RingWeight {
+-            phi: phi.map(|w| lambda * w),
+-            point: point.clone(),
+-        })
+-        .collect();
++    let mut rings: Vec<RingWeight> = Vec::with_capacity(ring.points.len());
++    for i in 0..ring.points.len() {
++        let mut scaled = phi;
++        for w in 0..ring_switch::DEGREE_E {
++            scaled[w] = ring_lambdas[i] * phi[w];
++        }
++        rings.push(RingWeight {
++            phi: scaled,
++            point: ring.points[i].clone(),
++        });
++    }
+ 
+     let lane_vars = log_n - INITIAL_FOLDING_FACTOR;
+     let (terms, a) = basis::initial_basis(log_n, lane_vars, &point_claims, point_lambdas, ring.offset, &rings);
+@@ -141,6 +151,137 @@ mod tests {
+     use primitives::multilinear::eq_table_serial;
+     use rand::{Rng, SeedableRng, rngs::StdRng};
+ 
++    /// `open`'s type.
++    type Open = fn(&mut ProverState, Committed, Vec<F64>, &[StackClaim], &RingSwitchOpen);
++
++    /// `open` as the source has it.
++    fn open_chained(
++        ps: &mut ProverState,
++        committed: Committed,
++        stack: Vec<F64>,
++        point_claims: &[StackClaim],
++        ring: &RingSwitchOpen,
++    ) {
++        let Committed {
++            prover_data,
++            log_n,
++            log_inv_rate,
++            ood,
++        } = committed;
++        let config = verifier::derive_config(log_n, log_inv_rate)
++            .unwrap_or_else(|e| panic!("whir config for log_n={log_n}, log_inv_rate={log_inv_rate}: {e}"));
++        let point_claims = [point_claims, &[ood]].concat();
++        let qkeccak = 1usize << ring.qkeccak_vars();
++        assert!(ring.offset.is_multiple_of(qkeccak), "q_keccak is aligned");
++        assert!(ring.offset + qkeccak <= 1 << log_n, "q_keccak lies inside the stack");
++        assert!(
++            ring.points.iter().all(|point| point.len() == ring.qkeccak_vars()),
++            "every ring claim is on q_keccak"
++        );
++        for StackClaim { offset, low_point } in &point_claims {
++            assert!(
++                offset + (1 << low_point.len()) <= 1 << log_n,
++                "every claim lies inside the stack"
++            );
++        }
++        assert!(ring.points.len() + point_claims.len() <= MAX_STACKED_CLAIMS);
++        let phi = ring_switch::coordinate_weights(&std::array::from_fn(|_| ps.sample()));
++        let lambdas = powers(ps.sample(), ring.points.len() + point_claims.len());
++        let (ring_lambdas, point_lambdas) = lambdas.split_at(ring.points.len());
++        let rings: Vec<RingWeight> = ring
++            .points
++            .iter()
++            .zip(ring_lambdas)
++            .map(|(point, &lambda)| RingWeight {
++                phi: phi.map(|w| lambda * w),
++                point: point.clone(),
++            })
++            .collect();
++
++        let lane_vars = log_n - INITIAL_FOLDING_FACTOR;
++        let (terms, a) = basis::initial_basis(log_n, lane_vars, &point_claims, point_lambdas, ring.offset, &rings);
++        whir::open(ps, &config, LaneRounds::new(stack, terms, a), prover_data);
++    }
++
++    /// The proof of a commitment to `stack` and of its opening by `open`.
++    fn proof_of(open: Open, stack: &[F64], log_n: usize, claims: &[StackClaim], ring: &RingSwitchOpen) -> Vec<u8> {
++        let mut ps = ProverState::new([1; 4], [2; 4]);
++        let committed = commit(&mut ps, stack, log_n, 1);
++        open(&mut ps, committed, stack.to_vec(), claims, ring);
++        ps.into_proof()
++    }
++
++    /// The opening by index against the source's chains, by the proof's bytes: no point claim but the OOD sample's
++    /// and several, no ring claim, one, two and three, `q_keccak` at the start of the stack and past it; and the
++    /// inputs both refuse: `q_keccak` off its alignment, past the stack, a ring point of another length (the second
++    /// of three, the last), a claim past the stack, a claim too many, a rate with no configuration.
++    #[test]
++    fn open_by_index_matches_the_chains() {
++        let mut rng = StdRng::seed_from_u64(0x09E1);
++        let (log_n, lane_vars) = (16usize, 10usize);
++        let stack: Vec<F64> = (0..5 << lane_vars).map(|_| rng.random()).collect();
++        let mut point = |vars: usize| -> Vec<F192> { (0..vars).map(|_| rng.random()).collect() };
++        let claims: Vec<StackClaim> = [(0, lane_vars), (4 << lane_vars, lane_vars), (8, 3), (0, log_n)]
++            .into_iter()
++            .map(|(offset, vars)| StackClaim {
++                offset,
++                low_point: point(vars),
++            })
++            .collect();
++        let rings =
++            [(0, 0, 0), (0, 1, 10), (1 << 11, 2, 11), (0, 3, 12), (1 << 15, 2, 15)].map(|(offset, n_points, vars)| {
++                RingSwitchOpen {
++                    offset,
++                    points: (0..n_points).map(|_| point(vars)).collect(),
++                }
++            });
++        for (i, ring) in rings.iter().enumerate() {
++            for claims in [&claims[..0], &claims[..1], &claims[..]] {
++                assert_eq!(
++                    proof_of(open, &stack, log_n, claims, ring),
++                    proof_of(open_chained, &stack, log_n, claims, ring),
++                    "ring {i}, {} claims",
++                    claims.len()
++                );
++            }
++        }
++
++        let refused = |open: Open| {
++            let ring = |offset: usize, lens: &[usize]| RingSwitchOpen {
++                offset,
++                points: lens.iter().map(|&len| vec![F192::ONE; len]).collect(),
++            };
++            let claim = |offset: usize, vars: usize| StackClaim {
++                offset,
++                low_point: vec![F192::ONE; vars],
++            };
++            let caught = |claims: &[StackClaim], ring: &RingSwitchOpen, log_inv_rate: usize| {
++                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                    let mut ps = ProverState::new([1; 4], [2; 4]);
++                    let committed = Committed {
++                        log_inv_rate,
++                        ..commit(&mut ps, &stack, log_n, 1)
++                    };
++                    open(&mut ps, committed, stack.clone(), claims, ring);
++                }))
++                .is_err()
++            };
++            [
++                caught(&[], &ring(8, &[4]), 1),
++                caught(&[], &ring(1 << 16, &[4]), 1),
++                caught(&[], &ring(0, &[4, 3, 4]), 1),
++                caught(&[], &ring(0, &[4, 4, 3]), 1),
++                caught(&[claim(0, 3), claim(1 << 16, 0)], &ring(0, &[]), 1),
++                caught(&vec![claim(0, 0); MAX_STACKED_CLAIMS - 2], &ring(0, &[4, 4]), 1),
++                caught(&[], &ring(0, &[4]), 9),
++                // Accepted: one claim under the bound.
++                caught(&vec![claim(0, 0); MAX_STACKED_CLAIMS - 3], &ring(0, &[4, 4]), 1),
++            ]
++        };
++        assert_eq!(refused(open), [true, true, true, true, true, true, true, false]);
++        assert_eq!(refused(open_chained), [true, true, true, true, true, true, true, false]);
++    }
++
+     /// The length of the first ring point by a `match`, against the source's `map_or`: no point, one, several, of
+     /// lengths from zero up, the first unlike the rest.
+     #[test]

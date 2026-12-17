@@ -35,6 +35,27 @@ abbrev core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.fold
   core.iter.traits.iterator.Iterator.fold.default
     (core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator BackInst) FnInst self init f
 
+/-- `array::IntoIter::fold`: the default fold over the array's elements, in order. -/
+abbrev core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold
+    {T B F : Type} {N : Std.Usize} (FnInst : core.ops.function.FnMut F (B × T) B) :=
+  core.iter.traits.iterator.Iterator.fold.default
+    (core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator T N) FnInst
+
+/-! ## `ExactSizeIterator` -/
+
+/-- `ExactSizeIterator::len`, projected from the dictionary. -/
+abbrev core.iter.traits.exact_size.ExactSizeIterator.len.default {Self Item : Type}
+    (Inst : core.iter.traits.exact_size.ExactSizeIterator Self Item) (self : Self) :
+    RustM Std.Usize :=
+  Inst.len self
+
+/-- `ExactSizeIterator for Range<usize>`: `end - start` items, none when `start > end`. -/
+def core.ops.range.RangeUsize.Insts.CoreIterTraitsExact_sizeExactSizeIteratorUsize :
+    core.iter.traits.exact_size.ExactSizeIterator (core.ops.range.Range Std.Usize) Std.Usize where
+  iteratorIteratorInst :=
+    core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator core.Usize.Insts.CoreIterRangeStep
+  len := fun r => if r.start ≤ r.«end» then r.«end» - r.start else ok 0#usize
+
 /-! ## `RangeInclusive` -/
 
 /-- `Iterator::next` of `RangeInclusive`: `start` until it reaches `end`, then `end` once

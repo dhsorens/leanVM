@@ -1,0 +1,221 @@
+Gap: `whir::open`'s level loop - a `return` from inside the loop at the last level, which Aeneas does not translate (`unreachable`); `parallel::chunks_mut(&mut w, CHUNK, |i, w| ..)`, a pool task that takes its chunk as a `&mut`, which Aeneas returns written back and the hax Lean library's `Fn` has no place for; and a loop in a function that holds `config: &WhirConfig`, whose `queries` is itself a borrow: Aeneas reports that it cannot join region abstractions containing shared loans whose shared value contains borrows
+The loop runs the levels below the last, and the last level's steps stand after it, so nothing returns from inside. The loop is in a function of its own, `levels_below_the_last`, which takes the configuration's three lists as slices and returns the last level's oracle, so no loop holds the `&WhirConfig`; `open` runs level 0's rounds, calls it, and runs the last level. A deeper level's fold rounds, which the source runs at the head of that level's iteration (`if level > 0`), close the iteration before it: the iteration of `level` ends with the rounds of `level + 1`, on `k = folds[level + 1]`, which it has read for the commitment. The polynomial and the weight stay in one `Dense` from level 0's `finish` on, where the source moves them into a `Dense` for each level's rounds and back out. The transcript sees the same steps in the same order: level 0's rounds, then for each level below the last its commitment, OOD value, grind, queries, `lambda`, opening and weight update followed by the next level's rounds, then the last level's scalars, grind, queries, opening and tail sumcheck. The lists are read at the same indices in the same order. The last level's `mu`, which the source computes and does not use, stays as `let _ = dense.w.len().ilog2()`: it panics on an empty weight, as the source does.
+The pool's pass over the weight is the function `add_weights`, a loop over the weight's indices: chunk `i`'s entry `j` is the weight's entry `i * CHUNK + j`, so `w[j] += lambda * eq[j] + induced[j]` for every `j` is what the tasks write.
+Tests: open_with_the_last_level_after_the_loop_matches_the_return, against `open` copied from the source, by the proof's bytes, on configurations of one level (the loop not entered), two, three, and two with a weight longer than a pool task's chunk. It builds its `LaneRounds` with the helper patch 33 adds.
+mutation: the weight update without the queries' weights (no `induced[j]`) -> it fails; without `lambda` on the OOD weight -> it fails; the OOD weight's first entry for every entry (`eq[0]`) -> it fails; the weight overwritten (`w[j] = ..`) -> it fails; the weight's first entry not updated (`1..w.len()`) -> it fails; only the first chunk updated (`0..w.len().min(CHUNK)`) -> it fails; the update on the polynomial (`&mut dense.f`) -> it fails; the next level's rounds as many as this level's (`folds[level]`) -> it fails; the oracle not replaced by the next level's (no `oracle = next`) -> it fails; the levels without level 0 (`1..folds.len() - 1`) -> it fails; the last level's queries as many as level 0's (`config.queries[0]`) -> it fails; the last level's `ilog2` removed -> NOT caught: the tests reach the last level with a weight that is not empty, where the line computes nothing that is used.
+diff --git a/crates/stable_prover/pcs/src/whir.rs b/crates/stable_prover/pcs/src/whir.rs
+index a4bbd06b84..c9342d9391 100644
+--- a/crates/stable_prover/pcs/src/whir.rs
++++ b/crates/stable_prover/pcs/src/whir.rs
+@@ -219,44 +219,40 @@ fn sample_queries(ps: &mut ProverState, block_len: usize, count: usize) -> Vec<u
+     out
+ }
+ 
+-/// Prove the weighted claim `<W, f>` on the stack `f` committed in `committed`, `level0` holding its lanes and the
+-/// weight `W` as terms. The caller has bound the commitment and every claim the weight batches.
+-pub(crate) fn open(ps: &mut ProverState, config: &WhirConfig, mut level0: LaneRounds, committed: ProverData) {
+-    let levels = config.folds.len();
+-    fold_rounds(ps, &mut level0, 0, config.folds[0]);
+-    // `p`: the folded polynomial; `w`: the weight.
+-    let (mut p, mut w) = level0.finish();
+-    let mut oracle = committed;
+-    for level in 0..levels {
+-        if level > 0 {
+-            let mut dense = Dense { f: p, w };
+-            fold_rounds(ps, &mut dense, level, config.folds[level]);
+-            (p, w) = (dense.f, dense.w);
+-        }
+-        let mu = w.len().ilog2() as usize;
+-        let block_len = oracle.block_len();
++/// `w[j] += lambda eq[j] + induced[j]` for every entry of the weight.
++fn add_weights(w: &mut [F192], lambda: F192, eq: &[F192], induced: &[F192]) {
++    for j in 0..w.len() {
++        w[j] += lambda * eq[j] + induced[j];
++    }
++}
+ 
+-        if level == levels - 1 {
+-            ps.add_scalars(&p);
+-            ps.grind(QUERY_GRINDING_BITS);
+-            let queries = sample_queries(ps, block_len, config.queries[level]);
+-            ps.add_merkle_opening(oracle.open(&queries));
+-            product_sumcheck(ps, p, w, 1, F192::ONE);
+-            return;
+-        }
++/// The levels below the last, each after its fold rounds, and each followed by the next level's fold rounds: the last
++/// level's oracle. `oracle` is level 0's, `dense` holds the folded polynomial and the weight, and `folds`,
++/// `log_inv_rates` and `n_queries` are the configuration's lists.
++fn levels_below_the_last(
++    ps: &mut ProverState,
++    folds: &[usize],
++    log_inv_rates: &[usize],
++    n_queries: &[usize],
++    dense: &mut Dense,
++    mut oracle: ProverData,
++) -> ProverData {
++    for level in 0..folds.len() - 1 {
++        let mu = dense.w.len().ilog2() as usize;
++        let block_len = oracle.block_len();
+ 
+         // (commit) The folded polynomial is the next level's message.
+-        let k = config.folds[level + 1];
+-        let next = commit_ext(&p, mu - k, k, config.log_inv_rates[level + 1]);
++        let k = folds[level + 1];
++        let next = commit_ext(&dense.f, mu - k, k, log_inv_rates[level + 1]);
+         ps.add_root(&next.root());
+ 
+         // (ood) The message's value at a point the next level's list is bound by.
+         let eq = eq_table(&ps.sample_vec(mu));
+-        ps.add_scalar(dot_par(&p, &eq));
++        ps.add_scalar(dot_par(&dense.f, &eq));
+ 
+         // (query) The queries and lambda, one message; then the oracle's rows there.
+         ps.grind(QUERY_GRINDING_BITS);
+-        let queries = sample_queries(ps, block_len, config.queries[level]);
++        let queries = sample_queries(ps, block_len, n_queries[level]);
+         let lambda = ps.sample();
+         ps.add_merkle_opening(oracle.open(&queries));
+         oracle = next;
+@@ -264,13 +260,39 @@ pub(crate) fn open(ps: &mut ProverState, config: &WhirConfig, mut level0: LaneRo
+         // (next level) `W += lambda eq(z, .) + sum_q lambda^(q+2) W_(x_q)`.
+         let scalars = &powers(lambda, queries.len() + 2)[2..];
+         let induced = induce_basis(mu, &queries, scalars);
+-        parallel::chunks_mut(&mut w, CHUNK, |i, w| {
+-            let at = i * CHUNK;
+-            for (j, w) in w.iter_mut().enumerate() {
+-                *w += lambda * eq[at + j] + induced[at + j];
+-            }
+-        });
++        add_weights(&mut dense.w, lambda, &eq, &induced);
++
++        // The next level's fold rounds.
++        fold_rounds(ps, dense, level + 1, k);
+     }
++    oracle
++}
++
++/// Prove the weighted claim `<W, f>` on the stack `f` committed in `committed`, `level0` holding its lanes and the
++/// weight `W` as terms. The caller has bound the commitment and every claim the weight batches.
++pub(crate) fn open(ps: &mut ProverState, config: &WhirConfig, mut level0: LaneRounds, committed: ProverData) {
++    let levels = config.folds.len();
++    fold_rounds(ps, &mut level0, 0, config.folds[0]);
++    // `f`: the folded polynomial; `w`: the weight.
++    let (f, w) = level0.finish();
++    let mut dense = Dense { f, w };
++    let oracle = levels_below_the_last(
++        ps,
++        &config.folds,
++        &config.log_inv_rates,
++        config.queries,
++        &mut dense,
++        committed,
++    );
++
++    // The last level, whose weight is not empty.
++    let _ = dense.w.len().ilog2();
++    let block_len = oracle.block_len();
++    ps.add_scalars(&dense.f);
++    ps.grind(QUERY_GRINDING_BITS);
++    let queries = sample_queries(ps, block_len, config.queries[levels - 1]);
++    ps.add_merkle_opening(oracle.open(&queries));
++    product_sumcheck(ps, dense.f, dense.w, 1, F192::ONE);
+ }
+ 
+ #[cfg(test)]
+@@ -536,4 +558,96 @@ mod tests {
+             }
+         }
+     }
++
++    /// `open` as the source has it: the last level returns from inside the loop, and a pool task adds the weights.
++    fn open_with_return(ps: &mut ProverState, config: &WhirConfig, mut level0: LaneRounds, committed: ProverData) {
++        let levels = config.folds.len();
++        fold_rounds(ps, &mut level0, 0, config.folds[0]);
++        // `p`: the folded polynomial; `w`: the weight.
++        let (mut p, mut w) = level0.finish();
++        let mut oracle = committed;
++        for level in 0..levels {
++            if level > 0 {
++                let mut dense = Dense { f: p, w };
++                fold_rounds(ps, &mut dense, level, config.folds[level]);
++                (p, w) = (dense.f, dense.w);
++            }
++            let mu = w.len().ilog2() as usize;
++            let block_len = oracle.block_len();
++
++            if level == levels - 1 {
++                ps.add_scalars(&p);
++                ps.grind(QUERY_GRINDING_BITS);
++                let queries = sample_queries(ps, block_len, config.queries[level]);
++                ps.add_merkle_opening(oracle.open(&queries));
++                product_sumcheck(ps, p, w, 1, F192::ONE);
++                return;
++            }
++
++            // (commit) The folded polynomial is the next level's message.
++            let k = config.folds[level + 1];
++            let next = commit_ext(&p, mu - k, k, config.log_inv_rates[level + 1]);
++            ps.add_root(&next.root());
++
++            // (ood) The message's value at a point the next level's list is bound by.
++            let eq = eq_table(&ps.sample_vec(mu));
++            ps.add_scalar(dot_par(&p, &eq));
++
++            // (query) The queries and lambda, one message; then the oracle's rows there.
++            ps.grind(QUERY_GRINDING_BITS);
++            let queries = sample_queries(ps, block_len, config.queries[level]);
++            let lambda = ps.sample();
++            ps.add_merkle_opening(oracle.open(&queries));
++            oracle = next;
++
++            // (next level) `W += lambda eq(z, .) + sum_q lambda^(q+2) W_(x_q)`.
++            let scalars = &powers(lambda, queries.len() + 2)[2..];
++            let induced = induce_basis(mu, &queries, scalars);
++            parallel::chunks_mut(&mut w, CHUNK, |i, w| {
++                let at = i * CHUNK;
++                for (j, w) in w.iter_mut().enumerate() {
++                    *w += lambda * eq[at + j] + induced[at + j];
++                }
++            });
++        }
++    }
++
++    /// A shape of the opening's test: the lane variables, the lanes, and the configuration's folds, rates and query
++    /// counts.
++    type Shape = (usize, usize, &'static [usize], &'static [usize], &'static [usize]);
++
++    /// `open`'s type.
++    type Open = fn(&mut ProverState, &WhirConfig, LaneRounds, ProverData);
++
++    /// The proof of a commitment to the stack of `rounds(seed, ..)` and of its opening by `open` under `config`.
++    fn proof_of(open: Open, seed: u64, lane_vars: usize, n_lanes: usize, config: &WhirConfig) -> Vec<u8> {
++        let (stack, level0) = crate::whir_lanes::tests::rounds(seed, lane_vars, n_lanes, seed as usize % 2);
++        let committed = super::commit(&stack, lane_vars + INITIAL_FOLDING_FACTOR, config.log_inv_rates[0]);
++        let mut ps = ProverState::new([1; 4], [2; 4]);
++        ps.add_root(&committed.root());
++        open(&mut ps, config, level0, committed);
++        ps.into_proof()
++    }
++
++    /// The opening with its last level after the loop, against the source's return from inside it, by the proof's
++    /// bytes: one level (the loop not entered), two, three, and two with a weight longer than a pool task's chunk.
++    #[test]
++    fn open_with_the_last_level_after_the_loop_matches_the_return() {
++        let shapes: [Shape; 4] = [
++            (6, 3, &[6], &[1], &[5]),
++            (7, 5, &[6, 2], &[1, 3], &[7, 4]),
++            (8, 2, &[6, 4, 3], &[2, 1, 2], &[9, 6, 3]),
++            (13, 1, &[6, 4], &[1, 1], &[6, 5]),
++        ];
++        for (seed, (lane_vars, n_lanes, folds, log_inv_rates, queries)) in shapes.into_iter().enumerate() {
++            let config = WhirConfig {
++                log_inv_rates: log_inv_rates.to_vec(),
++                folds: folds.to_vec(),
++                queries,
++            };
++            let got = proof_of(super::open, seed as u64, lane_vars, n_lanes, &config);
++            let want = proof_of(open_with_return, seed as u64, lane_vars, n_lanes, &config);
++            assert_eq!(got, want, "lane_vars={lane_vars}, lanes={n_lanes}, folds={folds:?}");
++        }
++    }
+ }

@@ -1,0 +1,70 @@
+Gap: `self.ground.take().unwrap_or_else(|| self.duplex())` and `(0..n).map(|_| self.sample()).collect()` - a closure that captures `&mut self`: Aeneas gives it a `call_once` and a `call_mut` that return the state written back, which the hax Lean library's `FnOnce` and `FnMut` have no place for, so Lean rejects both bodies
+`sample` matches on the challenge a grind kept: that one if there is one, a permutation's if not,
+which is what `unwrap_or_else` does. `sample_vec` pushes `n` samples in order, what the `map` over
+`0..n` collects.
+Tests: sample_by_match_and_sample_vec_by_loop_match_the_closures, against the two closures copied
+from the source: the challenges and the state left, with a challenge kept by a grind and without,
+at 0 to 6 challenges.
+mutation: `sample` permuting past a kept challenge (`Some(_) => self.duplex()`) -> it fails, and so
+does pow_predicate; `sample_vec` one challenge short (`1..n`) -> it fails.
+
+diff --git a/crates/fiat_shamir_prover/src/lib.rs b/crates/fiat_shamir_prover/src/lib.rs
+index 3f4baf6cdc..a642ebe94e 100644
+--- a/crates/fiat_shamir_prover/src/lib.rs
++++ b/crates/fiat_shamir_prover/src/lib.rs
+@@ -128,12 +128,19 @@ impl<F: Scalar> FiatShamirState<F> {
+     /// public; soundness comes from each challenge being a random-oracle image of
+     /// the entire prior transcript.
+     pub fn sample(&mut self) -> F {
+-        self.ground.take().unwrap_or_else(|| self.duplex())
++        match self.ground.take() {
++            Some(challenge) => challenge,
++            None => self.duplex(),
++        }
+     }
+ 
+     /// Squeeze `n` challenges, in order.
+     pub fn sample_vec(&mut self, n: usize) -> Vec<F> {
+-        (0..n).map(|_| self.sample()).collect()
++        let mut out = Vec::with_capacity(n);
++        for _ in 0..n {
++            out.push(self.sample());
++        }
++        out
+     }
+ 
+     /// Prover-side PoW grind: find the smallest `u64` nonce whose permutation, the one drawing the next challenge,
+@@ -252,6 +259,33 @@ mod tests {
+         }
+     }
+ 
++    /// `sample` and `sample_vec` as loops against the closures they replace, copied here: before and after a grind
++    /// (a kept challenge, then fresh ones), with scalars waiting, and at every length up to past a rate.
++    #[test]
++    fn sample_by_match_and_sample_vec_by_loop_match_the_closures() {
++        fn sample(fs: &mut State) -> E {
++            fs.ground.take().unwrap_or_else(|| fs.duplex())
++        }
++        fn sample_vec(fs: &mut State, n: usize) -> Vec<E> {
++            (0..n).map(|_| sample(fs)).collect()
++        }
++        for ground in [false, true] {
++            for n in 0..7 {
++                let mut a = State::from_label(b"t");
++                a.observe(f(3));
++                if ground {
++                    a.grind::<Sequential>(3);
++                    assert!(a.ground.is_some());
++                }
++                let mut b = a.clone();
++                assert_eq!(a.sample_vec(n), sample_vec(&mut b, n), "{n} challenges");
++                assert_eq!((a.state, a.n_pending, a.ground), (b.state, b.n_pending, b.ground));
++                assert_eq!(a.sample(), sample(&mut b));
++                assert_eq!((a.state, a.n_pending, a.ground), (b.state, b.n_pending, b.ground));
++            }
++        }
++    }
++
+     /// A grind of no bits is nothing: no nonce sent, the next challenge unchanged.
+     #[test]
+     fn a_zero_bit_grind_is_nothing() {

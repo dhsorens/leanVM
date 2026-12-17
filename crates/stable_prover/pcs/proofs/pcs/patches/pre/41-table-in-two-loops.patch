@@ -1,0 +1,64 @@
+Gap: `table`'s `out = out.iter().map(|&v| v * lo).chain(out.iter().map(|&v| v * hi)).collect()` - a chain of two `map`s over closures that capture, collected into the `Vec` they borrow, in a loop that reassigns it: Aeneas reports an internal error
+Each factor's step builds a fresh `next`: every entry of `out` times `lo`, pushed in order, then every entry times `hi`, which is the chain's order, the low half before the high. `out` then takes `next`. The capacity asked for is the length the chain's `collect` reaches.
+Tests: table_in_two_loops_matches_the_chain, against `table` copied from the source: no factor, and one to twelve, random and with the factors `[0, 1]` and `[1, 0]` of an offset's bit among them.
+mutation: the low half times `hi` -> it fails, with projected_lane_rounds_match_the_dense_rounds; the high half times `lo` -> it fails; the halves swapped (`hi` first) -> it fails, with projected_lane_rounds_match_the_dense_rounds; the high half without its first entry (`1..out.len()`) -> it fails, with projected_lane_rounds_match_the_dense_rounds and truncated_lanes_match_an_explicit_zero_tail.
+diff --git a/crates/stable_prover/pcs/src/stack_open/basis.rs b/crates/stable_prover/pcs/src/stack_open/basis.rs
+index 0b6bce75b5..8c80802bed 100644
+--- a/crates/stable_prover/pcs/src/stack_open/basis.rs
++++ b/crates/stable_prover/pcs/src/stack_open/basis.rs
+@@ -52,7 +52,14 @@ type Factor = [F192; 2];
+ fn table(factors: &[Factor]) -> Vec<F192> {
+     let mut out = vec![F192::ONE];
+     for &[lo, hi] in factors {
+-        out = out.iter().map(|&v| v * lo).chain(out.iter().map(|&v| v * hi)).collect();
++        let mut next = Vec::with_capacity(2 * out.len());
++        for j in 0..out.len() {
++            next.push(out[j] * lo);
++        }
++        for j in 0..out.len() {
++            next.push(out[j] * hi);
++        }
++        out = next;
+     }
+     out
+ }
+@@ -380,3 +387,39 @@ pub(super) fn initial_basis(
+     }
+     (terms, a)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use rand::{Rng, SeedableRng, rngs::StdRng};
++
++    /// `table` as the source has it: each factor's two halves chained.
++    fn table_chained(factors: &[Factor]) -> Vec<F192> {
++        let mut out = vec![F192::ONE];
++        for &[lo, hi] in factors {
++            out = out.iter().map(|&v| v * lo).chain(out.iter().map(|&v| v * hi)).collect();
++        }
++        out
++    }
++
++    /// The table, its halves pushed in two loops, against the source's chain: no factor, and one to twelve, with
++    /// zeros and ones among them.
++    #[test]
++    fn table_in_two_loops_matches_the_chain() {
++        let mut rng = StdRng::seed_from_u64(0x7AB1E);
++        for bits in 0..=12 {
++            for round in 0..4 {
++                let factors: Vec<Factor> = (0..bits)
++                    .map(|b| match (round + b) % 4 {
++                        0 if round > 0 => [F192::ZERO, F192::ONE],
++                        1 if round > 1 => [F192::ONE, F192::ZERO],
++                        _ => rng.random(),
++                    })
++                    .collect();
++                let got = table(&factors);
++                assert_eq!(got.len(), 1 << bits);
++                assert_eq!(got, table_chained(&factors), "bits={bits}, round={round}");
++            }
++        }
++    }
++}

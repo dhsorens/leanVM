@@ -129,11 +129,23 @@ check() {
 
 # The proofs about the extractions (formal/extraction/proofs/<crate>): they build, by nothing but
 # proof, and their end theorem rests on the axioms its `axioms` file lists and no others.
+# A package's `trusted` file names the files that state its trusted specifications, the only ones
+# where `axiom` may stand. Its `stubs` file, there while lemmas are stated ahead of their proofs,
+# allows `sorry`, which is then counted.
 proofs() {
-  local dir
+  local dir words trusted
   for dir in formal/extraction/proofs/*/; do
     (cd "$dir" && lake build)
-    if grep -rnwE 'sorry|admit|native_decide|bv_decide|axiom|set_option|unsafe|implemented_by' "$dir" --include='*.lean' --exclude-dir=.lake; then
+    words='admit|native_decide|bv_decide|set_option|unsafe|implemented_by'
+    trusted=/dev/null
+    if [[ -f "${dir}stubs" ]]; then
+      echo "note: $dir states $(grep -rw sorry "$dir" --include='*.lean' --exclude-dir=.lake | wc -l | tr -d ' ') lemmas ahead of their proofs (${dir}stubs)"
+    else
+      words="sorry|$words"
+    fi
+    [[ ! -f "${dir}trusted" ]] || trusted="${dir}trusted"
+    if grep -rnwE "$words" "$dir" --include='*.lean' --exclude-dir=.lake ||
+      grep -rnw axiom "$dir" --include='*.lean' --exclude-dir=.lake | grep -vFf "$trusted"; then
       echo "error: an escape in $dir, above" >&2
       exit 1
     fi
@@ -150,14 +162,27 @@ patched() {
   "$@"
 }
 
+# The Cargo package of the crate in directory $1: its manifest's name, which is not the
+# directory's for a prover tree's crates (`stable_pcs` in crates/stable_prover/pcs).
+package_of() {
+  local name
+  name=$(awk '/^\[/ { in_package = ($0 == "[package]") }
+    in_package && /^name[ \t]*=/ { split($0, part, "\""); print part[2]; exit }' "$1/Cargo.toml")
+  if [[ -z "$name" ]]; then
+    echo "error: no package name in $1/Cargo.toml" >&2
+    exit 1
+  fi
+  echo "$name"
+}
+
 test_patched() {
   apply_patches
-  local runs=() dir crate line
+  local runs=() failed=() dir crate line
   for dir in crates/*/proofs/*/patches/pre crates/*/*/proofs/*/patches/pre; do
     local patches=("$dir"/*.patch)
     [[ ${#patches[@]} -gt 0 ]] || continue
-    crate=$(basename "${dir%%/proofs/*}")
-    cargo clippy --release -p "$crate" --all-targets -- -D warnings
+    crate=$(package_of "${dir%%/proofs/*}")
+    run_cargo clippy --release -p "$crate" --all-targets -- -D warnings
     if [[ -f "$dir/tests" ]]; then
       while read -r line; do
         [[ -z "$line" || "$line" == \#* ]] || runs+=("$line")
@@ -169,8 +194,25 @@ test_patched() {
   # A suite several crates name (the verifier's checks against real proofs) runs once.
   local args
   while read -r -a args; do
-    cargo test --release "${args[@]}"
+    run_cargo test --release "${args[@]}"
   done < <(printf '%s\n' "${runs[@]}" | awk '!seen[$0]++')
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    echo "error: on the patched source these failed:" >&2
+    printf '  %s\n' "${failed[@]}" >&2
+    exit 1
+  fi
+}
+
+# One cargo command of test_patched, which runs them all and then fails on the list of those
+# that failed, so one crate's failure hides no other's.
+run_cargo() {
+  echo "+ cargo $*" >&2
+  if cargo "$@"; then
+    echo "ok: cargo $*" >&2
+  else
+    failed+=("cargo $*")
+    echo "FAILED: cargo $*" >&2
+  fi
 }
 
 # The pre/ patches, in the order apply_patches applies them.

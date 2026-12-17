@@ -1,0 +1,61 @@
+Gap: `row.iter().enumerate().filter(|(j, _)| (block >> j) & 1 == 1).map(|(_, &s)| s).sum()` in `AdditiveNttF64::twiddle` - `Iterator::filter` is excluded (its signature crashes Aeneas on the `Iterator` trait) and the hax Lean library has no `Iterator::sum`, so Lean rejects the body
+The subset sum is a loop over the row's indices: `row[j]` is added where bit `j` of `block` is
+set, from zero, in the row's order. The row has `layer` values, so the loop's bound is the chain's.
+Tests: twiddle_by_index_matches_the_chain, against the chain copied from the source: every block of
+every layer at dimension 9. twiddles_match_the_subspace_polynomials checks the same function
+against the subspace polynomials' definition.
+mutation: the bit test flipped (`== 0`) -> both fail, and so does
+folded_lane_matches_the_folded_codeword_rows; the row's last value left out (`j + 1 < layer`) ->
+the same three fail.
+
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+index b71dd0b92f..67d872dd66 100644
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -121,11 +121,14 @@ impl AdditiveNttF64 {
+         let i = self.dim - layer - 1;
+         // Row `i` starts after `(dim - 1) + (dim - 2) + ... + (dim - i)` values.
+         let row = &self.rows[i * self.dim - i * (i + 1) / 2..][..layer];
+-        row.iter()
+-            .enumerate()
+-            .filter(|(j, _)| (block >> j) & 1 == 1)
+-            .map(|(_, &s)| s)
+-            .sum()
++        let (mut sum, mut j) = (F64::ZERO, 0);
++        while j < layer {
++            if (block >> j) & 1 == 1 {
++                sum += row[j];
++            }
++            j += 1;
++        }
++        sum
+     }
+ 
+     /// Layers `start..log_d` over `data`, `2^log_d` rows of `num_ntts` words, handing `done` each block of finished
+@@ -387,6 +390,26 @@ mod tests {
+         }
+     }
+ 
++    /// `twiddle` by index against the iterator chain it replaces, copied here: every block of every layer.
++    #[test]
++    fn twiddle_by_index_matches_the_chain() {
++        let dim = 9;
++        let ntt = AdditiveNttF64::standard(dim);
++        for layer in 0..dim {
++            let i = dim - layer - 1;
++            let row = &ntt.rows[i * dim - i * (i + 1) / 2..][..layer];
++            for block in 0..1usize << layer {
++                let chain: F64 = row
++                    .iter()
++                    .enumerate()
++                    .filter(|(j, _)| (block >> j) & 1 == 1)
++                    .map(|(_, &s)| s)
++                    .sum();
++                assert_eq!(ntt.twiddle(layer, block), chain, "layer {layer}, block {block}");
++            }
++        }
++    }
++
+     /// The transform and the encodes equal the scalar reference on replicated messages, and the inverse undoes it.
+     #[test]
+     fn encodes_match_the_scalar_transform() {

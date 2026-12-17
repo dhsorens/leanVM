@@ -1,0 +1,218 @@
+Gap: `commit` and `commit_ext` hashing their leaves in the encode's sink, `|rows, out| hasher.hash(rows, out)`, a closure with a `&mut` argument, `commit_ext`'s `primitives::cast_slice` of the message to words, and `1 << INITIAL_FOLDING_FACTOR` - Aeneas returns the closure's `&mut` argument written back, which the hax Lean library's `Fn` has no place for (Lean: type mismatch), `cast_slice` is raw pointers and stays opaque in `stable_primitives`, and the shift by a constant is emitted as a `wrapping_shl` by a `usize` where Lean wants a `u32`
+The commitments take the codeword with no sink (`lane_major_codeword`, `rows_codeword`, patch 22), then hash every row into a fresh buffer of leaves with one call of `hasher.hash`. The source's encode hands each block of finished rows to the sink once, with the outputs at the same place (the crate's `sunk` checks it of every encode), and `hash` writes each row's digest from the row alone, so hashing the rows in one call after the encode gives the same leaves. `commit_ext` writes the message's words out, the three limbs of each element in order, which is what `cast_slice` gives of a `repr(C)` struct of three `u64`. `commit` shifts by a local that holds the constant, which Aeneas emits as a checked shift.
+The two encodes with a sink become `pub`, as nothing outside the tests calls them now.
+Tests: commitments_hashed_after_the_encode_match_the_sink, against `commit` and `commit_ext` copied from the source, over the encodes with a sink: the codeword, the row's width, the root, and the openings of the first and the last row, which carry a node of every level. `commit`: one lane, some and all sixty-four, codewords under a task's chunk and over, rates 1, 2 and 4. `commit_ext`: one lane to sixty-four, one row to `2^11`, at rates 1 to 4, on random limbs. A rate of zero, a stack of one lane's variables, no lane, more than sixty-four, a part of a lane, and a deeper message of another length panic in both.
+mutation: `commit` not hashing -> it fails; a leaf of `n_lanes` words (`LeafHasher::new(n_lanes, n_lanes)`) -> it fails, with truncated_lanes_match_an_explicit_zero_tail; the row-major codeword -> both fail; sixty-four lanes refused (`1..1 << fold`) -> both fail; no lane allowed (`0..=1 << fold`) -> NOT caught, by any test: the same panic, as `LeafHasher::new` refuses a row of no word; `commit_ext` with two limbs swapped -> it fails, with folded_lane_matches_the_folded_codeword_rows; a limb twice -> both fail; the lane-major codeword -> both fail; half the rows hashed -> it fails, alone.
+diff --git a/crates/stable_prover/pcs/src/ntt.rs b/crates/stable_prover/pcs/src/ntt.rs
+index f1c1964d8c..2887bd9491 100644
+--- a/crates/stable_prover/pcs/src/ntt.rs
++++ b/crates/stable_prover/pcs/src/ntt.rs
+@@ -281,7 +281,7 @@ impl AdditiveNttF64 {
+ 
+     /// The codeword of a row-major message held apart, `num_ntts` lanes a row, each block of its rows handed to `done`
+     /// once finished, with their outputs in `out`, one per row.
+-    pub(crate) fn encode_rows<O: Send>(
++    pub fn encode_rows<O: Send>(
+         &self,
+         msg: &[F64],
+         num_ntts: usize,
+@@ -296,7 +296,7 @@ impl AdditiveNttF64 {
+ 
+     /// The codeword of a lane-major message, `n_lanes` blocks of `2^log_rows` words: a row of the codeword holds one
+     /// word of every block, block `n_lanes - 1 - t` in lane `t`. Its rows go to `done` as in [`Self::encode_rows`].
+-    pub(crate) fn encode_lane_major<O: Send>(
++    pub fn encode_lane_major<O: Send>(
+         &self,
+         msg: &[F64],
+         n_lanes: usize,
+diff --git a/crates/stable_prover/pcs/src/whir.rs b/crates/stable_prover/pcs/src/whir.rs
+index 9a075c9706..e1c7f12e36 100644
+--- a/crates/stable_prover/pcs/src/whir.rs
++++ b/crates/stable_prover/pcs/src/whir.rs
+@@ -103,22 +103,16 @@ pub(crate) fn commit(message: &[F64], log_n: usize, log_inv_rate: usize) -> Prov
+     assert!(log_inv_rate >= MIN_LOG_INV_RATE && log_n > INITIAL_FOLDING_FACTOR);
+     let log_rows = log_n - INITIAL_FOLDING_FACTOR;
+     let n_lanes = message.len() >> log_rows;
++    let fold = INITIAL_FOLDING_FACTOR;
+     assert!(
+-        message.len() == n_lanes << log_rows && (1..=1 << INITIAL_FOLDING_FACTOR).contains(&n_lanes),
++        message.len() == n_lanes << log_rows && (1..=1 << fold).contains(&n_lanes),
+         "the message is whole lane blocks of the stack"
+     );
+     let log_domain = log_rows + log_inv_rate;
+-    let hasher = LeafHasher::new(n_lanes, 1 << INITIAL_FOLDING_FACTOR);
++    let hasher = LeafHasher::new(n_lanes, 1 << fold);
++    let codeword = AdditiveNttF64::standard(log_domain).lane_major_codeword(message, n_lanes, log_inv_rate);
+     let mut leaves = parallel::filled(1 << log_domain, [0u8; OUT_LEN]);
+-    let codeword = {
+-        AdditiveNttF64::standard(log_domain).encode_lane_major(
+-            message,
+-            n_lanes,
+-            log_inv_rate,
+-            &mut leaves,
+-            |rows, out| hasher.hash(rows, out),
+-        )
+-    };
++    hasher.hash(&codeword, &mut leaves);
+     let tree = MerkleTree::from_leaves(leaves);
+     ProverData {
+         codeword,
+@@ -132,18 +126,16 @@ fn commit_ext(message: &[F192], log_msg_cols: usize, log_lanes: usize, log_inv_r
+     assert_eq!(message.len(), 1 << (log_msg_cols + log_lanes));
+     let (log_domain, row_words) = (log_msg_cols + log_inv_rate, 3 << log_lanes);
+     let hasher = LeafHasher::new(row_words, row_words);
++    let mut words = Vec::with_capacity(3 * message.len());
++    for value in message {
++        let limbs = value.to_limbs();
++        words.push(F64(limbs[0]));
++        words.push(F64(limbs[1]));
++        words.push(F64(limbs[2]));
++    }
++    let codeword = AdditiveNttF64::standard(log_domain).rows_codeword(&words, row_words, log_inv_rate);
+     let mut leaves = parallel::filled(1 << log_domain, [0u8; OUT_LEN]);
+-    let codeword =
+-        {
+-            let words = primitives::cast_slice(message);
+-            AdditiveNttF64::standard(log_domain).encode_rows(
+-                words,
+-                row_words,
+-                log_inv_rate,
+-                &mut leaves,
+-                |rows, out| hasher.hash(rows, out),
+-            )
+-        };
++    hasher.hash(&codeword, &mut leaves);
+     let tree = MerkleTree::from_leaves(leaves);
+     ProverData {
+         codeword,
+@@ -283,6 +275,130 @@ mod tests {
+     use rand::{Rng, SeedableRng, rngs::StdRng};
+     use verifier::Subspace;
+ 
++    /// `commit` as the source has it: the leaves hashed by the encode's sink.
++    fn commit_sunk(message: &[F64], log_n: usize, log_inv_rate: usize) -> ProverData {
++        assert!(log_inv_rate >= MIN_LOG_INV_RATE && log_n > INITIAL_FOLDING_FACTOR);
++        let log_rows = log_n - INITIAL_FOLDING_FACTOR;
++        let n_lanes = message.len() >> log_rows;
++        assert!(
++            message.len() == n_lanes << log_rows && (1..=1 << INITIAL_FOLDING_FACTOR).contains(&n_lanes),
++            "the message is whole lane blocks of the stack"
++        );
++        let log_domain = log_rows + log_inv_rate;
++        let hasher = LeafHasher::new(n_lanes, 1 << INITIAL_FOLDING_FACTOR);
++        let mut leaves = parallel::filled(1 << log_domain, [0u8; OUT_LEN]);
++        let codeword = AdditiveNttF64::standard(log_domain).encode_lane_major(
++            message,
++            n_lanes,
++            log_inv_rate,
++            &mut leaves,
++            |rows, out| hasher.hash(rows, out),
++        );
++        let tree = MerkleTree::from_leaves(leaves);
++        ProverData {
++            codeword,
++            row_words: n_lanes,
++            tree,
++        }
++    }
++
++    /// `commit_ext` as the source has it: the message's words by a cast, the leaves hashed by the encode's sink.
++    fn commit_ext_sunk(message: &[F192], log_msg_cols: usize, log_lanes: usize, log_inv_rate: usize) -> ProverData {
++        assert_eq!(message.len(), 1 << (log_msg_cols + log_lanes));
++        let (log_domain, row_words) = (log_msg_cols + log_inv_rate, 3 << log_lanes);
++        let hasher = LeafHasher::new(row_words, row_words);
++        let mut leaves = parallel::filled(1 << log_domain, [0u8; OUT_LEN]);
++        let words = primitives::cast_slice(message);
++        let codeword = AdditiveNttF64::standard(log_domain).encode_rows(
++            words,
++            row_words,
++            log_inv_rate,
++            &mut leaves,
++            |rows, out| hasher.hash(rows, out),
++        );
++        let tree = MerkleTree::from_leaves(leaves);
++        ProverData {
++            codeword,
++            row_words,
++            tree,
++        }
++    }
++
++    /// Whether two oracles are one: the codeword, the row's width, the tree's root, and the openings of its first and
++    /// last rows, which carry a node of every level.
++    fn same(got: &ProverData, want: &ProverData) -> bool {
++        let ends = [0, got.block_len() - 1];
++        got.codeword == want.codeword
++            && got.row_words == want.row_words
++            && got.root() == want.root()
++            && got.open(&ends) == want.open(&ends)
++    }
++
++    /// The commitments, their leaves hashed after the encode, against the source's, hashed by its sink. `commit`: one
++    /// lane, some and all sixty-four, stacks whose codeword is under a task's chunk and over, at both ends of the
++    /// rates. `commit_ext`: one lane to sixty-four, one row to many, limbs that all differ. A message the source
++    /// refuses panics in both.
++    #[test]
++    fn commitments_hashed_after_the_encode_match_the_sink() {
++        let mut rng = StdRng::seed_from_u64(0xC0DE);
++        for (log_n, log_inv_rate, lanes) in [
++            (7usize, 1usize, &[1usize, 2, 37, 64][..]),
++            (9, 4, &[1, 64]),
++            (12, 2, &[3, 17, 64]),
++            (15, 1, &[1, 5, 63, 64]),
++        ] {
++            for &n_lanes in lanes {
++                let message: Vec<F64> = (0..n_lanes << (log_n - INITIAL_FOLDING_FACTOR))
++                    .map(|_| rng.random())
++                    .collect();
++                let (got, want) = (
++                    super::commit(&message, log_n, log_inv_rate),
++                    commit_sunk(&message, log_n, log_inv_rate),
++                );
++                assert!(
++                    same(&got, &want),
++                    "log_n={log_n}, log_inv_rate={log_inv_rate}, n_lanes={n_lanes}"
++                );
++            }
++        }
++        for (log_msg_cols, log_lanes, log_inv_rate) in [
++            (0usize, 0usize, 1usize),
++            (0, 3, 4),
++            (3, 1, 1),
++            (5, 6, 2),
++            (10, 3, 1),
++            (11, 0, 3),
++        ] {
++            let message: Vec<F192> = (0..1usize << (log_msg_cols + log_lanes))
++                .map(|_| rng.random())
++                .collect();
++            let got = commit_ext(&message, log_msg_cols, log_lanes, log_inv_rate);
++            let want = commit_ext_sunk(&message, log_msg_cols, log_lanes, log_inv_rate);
++            assert!(
++                same(&got, &want),
++                "log_msg_cols={log_msg_cols}, log_lanes={log_lanes}, log_inv_rate={log_inv_rate}"
++            );
++        }
++        let panics =
++            |run: &(dyn Fn() -> ProverData + std::panic::RefUnwindSafe)| std::panic::catch_unwind(run).is_err();
++        let message = vec![F64(7); 65 << 3];
++        for (len, log_n, log_inv_rate) in [(8, 9, 0), (8, 6, 1), (0, 9, 1), (12, 9, 1), (65 << 3, 9, 1)] {
++            assert!(
++                panics(&|| super::commit(&message[..len], log_n, log_inv_rate)),
++                "len={len}, log_n={log_n}"
++            );
++            assert!(
++                panics(&|| commit_sunk(&message[..len], log_n, log_inv_rate)),
++                "len={len}, log_n={log_n}"
++            );
++        }
++        let message = vec![F192::from_limbs([1, 2, 3]); 9];
++        for len in [7, 9] {
++            assert!(panics(&|| commit_ext(&message[..len], 2, 1, 1)), "len={len}");
++            assert!(panics(&|| commit_ext_sunk(&message[..len], 2, 1, 1)), "len={len}");
++        }
++    }
++
+     /// Committing only the lanes that carry data is indistinguishable from committing the whole `2^log_n` witness
+     /// with an explicit zero tail: the same transcript, root included. Only the level-0 rows differ, by those lanes.
+     #[test]
