@@ -1,6 +1,7 @@
-import PcsProofs.Reps
-import PcsProofs.Multilinear
-import PcsProofs.Lanes
+import PcsProofs.WhirRounds.Dense
+import PcsProofs.WhirRounds.Dot
+import PcsProofs.WhirRounds.Rounds
+import PcsProofs.WhirRounds.Queries
 
 /-!
 # `whir.rs`: the fold rounds and the queries
@@ -10,6 +11,17 @@ import PcsProofs.Lanes
   script's `foldRoundsA` against the program's plain sumcheck of degree two, for any object of
   rounds (`Rounds`, `Reps.lean`): level 0's, on the weight's terms, and a deeper level's.
 * The queries. `sample_queries` is the program's `sampleQueries`, which the script follows.
+
+Two theorems carry a hypothesis on the tables' size, which the Rust needs. `dot_par` computes a
+task's bound `(t + 1)·CHUNK` before the `min` with the length, so its tables are `CHUNK` entries
+short of `usize::MAX`. `Dense::message` reads whole blocks of eight pairs, so past the pairs
+where they are not a multiple of eight: on a table of an odd size it reads the last entry as
+half a pair, which the round polynomial leaves out. So `Dense` has `k` rounds to go where `2^k`
+divides the tables' size.
+
+The proofs are in `WhirRounds/`: `Pairs.lean` (`pairs8`, `fold_pairs`), `Message.lean` (a task
+of `Dense::message`), `Dense.lean` (the message and the rounds), `Dot.lean` (`dot_par`),
+`Rounds.lean` (`fold_rounds`), `Queries.lean` (`sample_queries`).
 -/
 
 open CoreModels Aeneas
@@ -27,20 +39,24 @@ namespace PcsProofs.WhirRounds
 
 /-- **`fold_pairs` is `foldPairsA`.** -/
 theorem fold_pairs_spec (x : Slice F192) (r : F192) :
-    ∃ v, whir.fold_pairs x r = ok v ∧ tableE v.val = foldPairsA (toE r) (tableE x.val) := by
-  sorry
+    ∃ v, whir.fold_pairs x r = ok v ∧ tableE v.val = foldPairsA (toE r) (tableE x.val) :=
+  fold_pairs_eq x r
 
-/-- **`dot_par` is `dotA`**, on slices as long as each other. -/
-theorem dot_par_spec (a b : Slice F192) (h : a.length = b.length) :
-    ∃ c, whir.dot_par a b = ok c ∧ toE c = dotA (tableE a.val) (tableE b.val) := by
-  sorry
+/-- **`dot_par` is `dotA`**, on slices as long as each other and `CHUNK` entries short of
+`usize::MAX`: the last task computes `(t + 1)·CHUNK` before its `min` with the length. -/
+theorem dot_par_spec (a b : Slice F192) (h : a.length = b.length)
+    (hfit : a.length + 4096 ≤ Usize.max) :
+    ∃ c, whir.dot_par a b = ok c ∧ toE c = dotA (tableE a.val) (tableE b.val) :=
+  dot_par_eq a b h hfit
 
 /-! ## The rounds -/
 
-/-- **`Dense` stands for its two tables**, of one size, with any number of rounds to go. -/
+/-- **`Dense` stands for its two tables**, of one size that `2^k` divides, with `k` rounds to
+go: a round's message is the round polynomial's on tables of an even size. -/
 theorem dense_rounds (k : Nat) (d : whir.Dense) (st : Array E × Array E) (hd : DenseIs d st)
-    (hsize : st.1.size = st.2.size) : Rounds denseRounds DenseIs k d st := by
-  sorry
+    (hsize : st.1.size = st.2.size) (hpow : 2 ^ k ∣ st.1.size) :
+    Rounds denseRounds DenseIs k d st :=
+  dense_rounds_of k d st hd hsize hpow
 
 variable {α β : Type}
 
@@ -57,7 +73,9 @@ theorem fold_rounds_at {T : Type} (inst : whir.FoldRounds T)
     ∃ ps' lanes' out, whir.fold_rounds inst ps lanes level k = ok (ps', lanes') ∧
       out.1.length = k.val ∧ done lanes' (out.1.foldl prodFold st) ∧
       At fuel ps' (kP out) (kS (out.1.foldl prodFold st)) cs proof := by
-  sorry
+  rw [foldRoundsA, script_bind_assoc] at h
+  exact rounds_loop inst done fuel k cs proof k.val 0#usize ps lanes st claim kP
+    (fun r ↦ kS r.2) (Nat.zero_add _) hr h
 
 /-! ## The queries -/
 
@@ -72,7 +90,7 @@ theorem sample_queries_at (fuel : Nat) (ps : PS) (block_len count : Std.Usize) (
       ((Script.follow (sampleQueries depth count.val)).bind kS) cs proof) :
     ∃ queries ps', whir.sample_queries ps block_len count = ok (queries, ps') ∧
       queries.length = count.val ∧ (∀ q ∈ queries.val, q.val < 2 ^ depth) ∧
-      At fuel ps' (kP (nats queries.val)) (kS (nats queries.val)) cs proof := by
-  sorry
+      At fuel ps' (kP (nats queries.val)) (kS (nats queries.val)) cs proof :=
+  sample_queries_eq fuel ps block_len count depth hblock hdepth hcount kP kS cs proof h
 
 end PcsProofs.WhirRounds
